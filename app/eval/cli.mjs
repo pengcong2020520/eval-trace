@@ -16,6 +16,8 @@ export function liveApplicationConfig() {
 }
 export function liveJudgeConfig() {
   return { baseUrl: process.env.EVAL_JUDGE_URL, apiKey: process.env.EVAL_JUDGE_API_KEY,
-    model: process.env.EVAL_JUDGE_MODEL, modelRevision: process.env.EVAL_JUDGE_MODEL_REVISION };
+    model: process.env.EVAL_JUDGE_MODEL, modelRevision: process.env.EVAL_JUDGE_MODEL_REVISION,
+    revisionPolicy: process.env.EVAL_JUDGE_REVISION_POLICY || 'response-revision', catalogBaseUrl: process.env.EVAL_JUDGE_CATALOG_BASE_URL,
+    trustedGatewayBaseUrl: process.env.AGENT_GATEWAY_URL, billingProvider: process.env.MODEL_BILLING_PROVIDER };
 }
 export function cliFailure(error) { console.error(error.code || 'EVAL_COMMAND_FAILED'); process.exitCode = 1; }

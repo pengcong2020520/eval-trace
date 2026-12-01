@@ -9,7 +9,7 @@ async function mockGateway(t, mutate = (x) => x) {
   let calls = 0; const requests = [];
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
-    const body = JSON.parse(raw), prompt = JSON.parse(body.messages[0].content); calls++; requests.push(prompt);
+    const body = JSON.parse(raw), prompt = JSON.parse(body.messages[0].content); calls++; requests.push({ ...prompt, requestHeaders: req.headers });
     const verdict = { A: { pass: prompt.A.includes('valid'), evidenceQuotes: [prompt.A] }, B: { pass: prompt.B.includes('valid'), evidenceQuotes: [prompt.B] } };
     const reply = mutate({ id: `protocol-test-${calls}`, model: 'test-model', system_fingerprint: 'test-v1', choices: [{ message: { content: JSON.stringify(verdict) } }] }, calls, prompt);
     res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(reply));
@@ -25,6 +25,9 @@ test('binary judge swaps order, preserves candidate mapping and verifies actual 
   assert.equal(result.pass, true); assert.equal(result.baselinePass, false); assert.equal(result.agreement, true);
   // The gateway is a local protocol test, not a measured model calibration.
   assert.equal(result.requestIds.length, 2);
+  assert.equal(gateway.requests[0].requestHeaders['user-agent'], 'eval-trace/0.2.0');
+  assert.match(gateway.requests[0].requestHeaders['x-opencode-session'], /^[a-f0-9]{64}$/);
+  assert.equal(gateway.requests[0].requestHeaders['x-opencode-session'], gateway.requests[1].requestHeaders['x-opencode-session']);
 });
 test('judge order disagreement fails closed', async (t) => {
   const gateway = await mockGateway(t, (reply, call) => { if (call === 2) { const v = JSON.parse(reply.choices[0].message.content); v.B.pass = false; reply.choices[0].message.content = JSON.stringify(v); } return reply; });

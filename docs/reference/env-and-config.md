@@ -40,6 +40,8 @@
 | `EVAL_JUDGE_API_KEY` | String / unset | Judge gateway credential | Secret |
 | `EVAL_JUDGE_MODEL` | String / unset | Exact judge model | Public configuration |
 | `EVAL_JUDGE_MODEL_REVISION` | String / unset | Expected gateway response fingerprint | Public configuration |
+| `EVAL_JUDGE_REVISION_POLICY` | Policy / response-revision | Strict response or explicit Go catalog attestation | Operator configuration |
+| `EVAL_JUDGE_CATALOG_BASE_URL` | URL / unset | Catalog sidecar base matching trusted gateway | Operator configuration |
 | `EVAL_MODEL_URL` | URL / unset | Offline DSPy model gateway | Operator configuration |
 | `EVAL_MODEL_API_KEY` | String / unset | Offline DSPy model credential | Secret |
 
@@ -55,3 +57,5 @@ Native details and unknown-price behavior are listed in [runtime-observability.m
 Go inference defaults to `https://opencode.ai/inference/go/openai/v1`. The gateway validates that exact HTTPS endpoint and model. Its public model catalog maps to the separate official `/inference/go/v1/models` endpoint. Credentials are never included in health, model metadata or receipts. See [Go setup](../guides/opencode-go.md).
 
 Live evaluation and DSPy compilation require explicit configuration. The shipped fixtures do not need these keys. Missing live variables cause failure, rather than a successful skipped stage. Credentials remain in the process environment and are excluded from report fields.
+
+Catalog attestation accepts the exact official Go HTTPS base, or an explicitly configured Go sidecar with the same judge/catalog bases as `AGENT_GATEWAY_URL` and `MODEL_BILLING_PROVIDER=opencode-go`. It never takes an endpoint from task input. With this policy, `EVAL_JUDGE_MODEL_REVISION` is the catalog canonical ID. With the default policy, it remains the response fingerprint. See [ADR-0006](../adr/0006-go-catalog-attested-judge-identity.md).

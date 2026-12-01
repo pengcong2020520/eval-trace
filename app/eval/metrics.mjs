@@ -4,7 +4,8 @@ import { validateCalibrationArtifact } from './calibration.mjs';
 function checkCalibration(candidates, { requireLive = false, calibration } = {}) {
   if (!requireLive) return;
   if (!calibration) fail('EVAL_CALIBRATION_REQUIRED');
-  validateCalibrationArtifact(calibration, { rubric: calibration.rubric, model: calibration.model, modelRevision: calibration.modelRevision, requireLive: true });
+  validateCalibrationArtifact(calibration, { rubric: calibration.rubric, model: calibration.model, modelRevision: calibration.modelRevision,
+    revisionPolicy: calibration.revisionPolicy, revisionContext: calibration.revisionContext, requireLive: true });
   if (candidates.some((c) => c.calibrationFingerprint !== calibration.artifactSha256)) fail('EVAL_CALIBRATION_MISMATCH');
 }
 

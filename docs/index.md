@@ -17,6 +17,7 @@ Choose the page that answers the question you have now.
 - [0003: End execution at the review boundary](adr/0003-hitl-span-cut-and-late-hydration.md)
 - [0004: Fixed evaluation slots](adr/0004-fixed-eval-slots-under-nosuperuser.md)
 - [0005: User-cluster experiment decisions](adr/0005-cluster-permutation-for-ab-adoption.md)
+- [0006: Go catalog-attested judge identity](adr/0006-go-catalog-attested-judge-identity.md)
 
 ## By lifecycle stage
 

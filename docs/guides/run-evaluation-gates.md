@@ -26,7 +26,7 @@ node app/scripts/eval-runner.mjs --mode live --dataset artifacts/reviewed-cases.
 
 The application must advertise a native runtime and evaluation lease/reset capabilities. Each trial claims a server lease, resets its dedicated workspace, opens a fresh session and verifies the artifact bytes. The runner renews the lease and releases it after cleanup. A conflicting evaluator cannot reset the same slot.
 
-The runner sums only the turns belonging to the trial's task. Human review time stays outside net execution latency. Unpriced usage, a different variant or mixed currencies invalidate cost evidence. It never substitutes a user's accumulated daily spending for one task's cost.
+The runner sums only the turns belonging to the trial's task. Human review time stays outside net execution latency. Unpriced usage, a different variant or mixed currencies invalidate cost evidence. It never substitutes a user's accumulated daily spending for one task's cost. Verified Go cash/list/allowance data stays distinct from subscription allocation; zero cash or unknown allocation cannot produce an ROI denominator.
 
 ## Test repeated success and injection boundaries
 

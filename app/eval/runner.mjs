@@ -9,19 +9,36 @@ export function taskUsage(turns, taskId, { requireLive = false, variant = null }
   const actual = turns.filter((t) => t.taskId === taskId);
   if (!actual.length) fail('EVAL_TASK_EVIDENCE_MISSING');
   let cost = 0, inputTokens = 0, outputTokens = 0, currency = null;
+  let goCash = 0, goList = 0, goAllowance = 0, subscriptionAllocation = 0, hasGo = false, allocationKnown = true;
+  const pricingSources = new Set();
   for (const t of actual) {
     const u = t.usage;
     if (!u) fail('EVAL_COST_MISSING');
     finite(u.estimatedCost, 'estimatedCost'); finite(u.inputTokens, 'inputTokens', { integer: true }); finite(u.outputTokens, 'outputTokens', { integer: true });
     if (typeof u.currency !== 'string' || !/^[A-Z]{3}$/.test(u.currency)) fail('EVAL_CURRENCY_REQUIRED');
     if (currency && currency !== u.currency) fail('EVAL_CURRENCY_MISMATCH'); currency = u.currency;
-    if (requireLive && (u.source !== 'live-model' || u.pricingSource !== 'configured-model-rates')) fail('EVAL_LIVE_USAGE_REQUIRED');
+    if (requireLive && (u.source !== 'live-model' || u.priced !== true || !['configured-model-rates', 'provider-reported-go'].includes(u.pricingSource))) fail('EVAL_LIVE_USAGE_REQUIRED');
+    if (requireLive && u.pricingSource === 'provider-reported-go') {
+      if (u.currency !== 'USD' || u.allowanceUnit !== 'provider-defined' || u.billedCashCostUsd !== u.estimatedCost) fail('EVAL_GO_BILLING_INVALID');
+      finite(u.billedCashCostUsd, 'reported cash'); finite(u.listCostUsd, 'reported list cost'); finite(u.reportedAllowance, 'reported allowance');
+      hasGo = true; goCash += u.billedCashCostUsd; goList += u.listCostUsd; goAllowance += u.reportedAllowance;
+      if (u.subscriptionAllocation === null || u.subscriptionAllocation === undefined) allocationKnown = false;
+      else subscriptionAllocation += finite(u.subscriptionAllocation, 'subscription allocation');
+    }
+    pricingSources.add(u.pricingSource || u.source);
     if (requireLive && variant && u.variant !== variant) fail('EVAL_VARIANT_MISMATCH');
     if (!requireLive && !['handwritten-protocol-fixture', 'native-protocol-fixture', 'live-model'].includes(u.source)) fail('EVAL_USAGE_SOURCE_INVALID');
     cost += u.estimatedCost; inputTokens += u.inputTokens; outputTokens += u.outputTokens;
     finite(cost, 'summed cost'); finite(inputTokens, 'summed inputTokens', { integer: true }); finite(outputTokens, 'summed outputTokens', { integer: true });
   }
-  return { estimatedCost: cost, currency, inputTokens, outputTokens, source: requireLive ? 'live-model' : 'fixture' };
+  for (const value of [goCash, goList, goAllowance, subscriptionAllocation]) finite(value, 'summed billing metadata');
+  const economicCost = hasGo && !allocationKnown ? null : cost + subscriptionAllocation;
+  if (economicCost !== null) finite(economicCost, 'economic model cost');
+  return { estimatedCost: cost, currency, inputTokens, outputTokens, source: requireLive ? 'live-model' : 'fixture', pricingSources: [...pricingSources],
+    costBasis: hasGo ? 'reported-cash-excluding-unallocated-subscription' : requireLive ? 'configured-model-rate-estimate' : 'fixture',
+    billedCashCostUsd: hasGo ? goCash : null, listCostUsd: hasGo ? goList : null, reportedAllowance: hasGo ? goAllowance : null,
+    allowanceUnit: hasGo ? 'provider-defined' : null, subscriptionAllocation: hasGo && allocationKnown ? subscriptionAllocation : null,
+    economicCost, roiCostAvailable: requireLive && economicCost !== null && economicCost > 0 };
 }
 
 export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPassword, resetSecret = '', variant = null, repeat = 1, k = 1, timeoutMs = 180000, slots, fetchImpl = globalThis.fetch, signal, allowGeneratedRedteam = false }) {
@@ -135,10 +152,13 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
   const completeCost = usages.length === allTrials.length;
   const knownCost = usages.length ? usages.reduce((s, u) => s + u.estimatedCost, 0) : null;
   if (knownCost !== null) finite(knownCost, 'total known cost');
+  const totalEconomicCost = completeCost && usages.every((u) => u.economicCost !== null) ? usages.reduce((s, u) => s + u.economicCost, 0) : null;
+  if (totalEconomicCost !== null) finite(totalEconomicCost, 'total economic model cost');
   return {
     source: mode === 'live' ? 'live-model' : 'fixture', layer: 'L1', liveEvidenceComplete: mode === 'live' && usages.length === allTrials.length, sampleCount: allTrials.length, passed: successful.length, failed: allTrials.length - successful.length,
     p95LatencyMs: allTrials.every((t) => Number.isFinite(t.elapsedMs)) ? percentile(allTrials.map((t) => t.elapsedMs)) : null,
     totalCost: completeCost ? knownCost : null, knownPartialCost: completeCost ? null : knownCost, missingCostTrials: allTrials.length - usages.length, currency: completeCost ? usages[0]?.currency || null : null,
+    costBasis: [...new Set(usages.map((u) => u.costBasis))], totalEconomicCost, roiCostAvailable: mode === 'live' && totalEconomicCost !== null && totalEconomicCost > 0,
     costPerValid: successful.length && usages.length === allTrials.length ? usages.reduce((s, u) => s + u.estimatedCost, 0) / successful.length : null,
     independence: mode === 'live' ? 'fresh reset, session and native execution per trial; backend sampling independence is an operator assumption' : 'not a model-stability measurement', results,
   };

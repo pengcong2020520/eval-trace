@@ -33,7 +33,15 @@ For each rubric, collect at least 50 distinct input/output pairs, including at l
 
 Run the same judge prompt used for release evaluation. The client compares the candidate and baseline twice, swapping their order. Each verdict must quote a substring from the answer it evaluates. Both orders must agree.
 
-The record contract and artifact fields are in [Evaluation artifacts](../reference/evaluation-artifacts.md). Store model names, revision identifiers and rubric text with the review set. Each gateway response must report the configured revision through `system_fingerprint` or `model_revision`; an unverifiable revision is rejected. A changed rubric or model revision requires a new calibration.
+The record contract and artifact fields are in [Evaluation artifacts](../reference/evaluation-artifacts.md). Store model names, revision identifiers and rubric text with the review set. The default policy requires the response's `system_fingerprint` or `model_revision`; an unverifiable revision is rejected. The request model must exactly match the response model, so a gateway prefix is not silently stripped. A changed rubric, policy or model revision requires a new calibration.
+
+## Configure Go catalog attestation explicitly
+
+Go can omit a response revision. `EVAL_JUDGE_REVISION_POLICY=catalog-attested` uses fresh catalog snapshots before and after both orders. `EVAL_JUDGE_MODEL_REVISION` then names the catalog's canonical ID, rather than a fabricated response field. The receipt identifies its evidence kind clearly.
+
+Use the official HTTPS Go base directly, or the configured Go sidecar. For a sidecar, `EVAL_JUDGE_URL` and `EVAL_JUDGE_CATALOG_BASE_URL` must match `AGENT_GATEWAY_URL`, and `MODEL_BILLING_PROVIDER` must be `opencode-go`. All values are trusted bootstrap configuration. Arbitrary caller URLs, redirects and fallback endpoints are refused.
+
+Both requests send `eval-trace/0.2.0` as User-Agent and share a stable session hash for that rubric/input pair. This preserves Go conversation affinity without sharing unrelated inputs. See [ADR-0006](../adr/0006-go-catalog-attested-judge-identity.md) for the guarantee and its limits.
 
 ## Check the set
 

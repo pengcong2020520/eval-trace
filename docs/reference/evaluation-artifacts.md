@@ -30,8 +30,11 @@ Live business cases require `source: "human-reviewed"` and `review: {source: "hu
 | `inputSha256`, `candidateSha256` | Match actual strings |
 | `requestIds` | Two distinct receipts, not reused across examples |
 | `judgments` | Both orders, with exact candidate quotes |
+| `revisionEvidence` | Response revisions, or fresh catalog snapshots |
 
 The artifact includes a confusion matrix, rates, a review manifest, the records hash and an artifact hash. The manifest's verdicts must reproduce the matrix. The admitted rubric has at least 50 examples, at least 20 in each class, sensitivity ≥0.90 and specificity ≥0.90.
+
+`revisionPolicy` is part of the judge fingerprint. `response-revision` evidence records both request IDs and their echoed revision. `catalog-attested` evidence records URL, transport and before/after `{entry,digest,fetchedAt}` snapshots. Only `id`, `canonical_id`, `release_date` and `last_updated` enter the catalog digest. The calibration binds one digest across every example, and release evaluation rechecks it. Catalog evidence is not a weights fingerprint or an echoed response revision.
 
 ## Candidates
 
@@ -48,7 +51,9 @@ Candidates must share a source and currency. Live comparisons validate the suppl
 
 ## Trial usage and leases
 
-Native usage includes `inputTokens`, `outputTokens`, `estimatedCost`, `currency`, `source: "live-model"`, `pricingSource: "configured-model-rates"` and the trusted `variant`. Unknown pricing is represented as null and invalidates priced evaluation.
+Native usage includes `inputTokens`, `outputTokens`, `estimatedCost`, `currency`, `source: "live-model"`, `priced: true` and the trusted `variant`. Supported pricing provenance is `configured-model-rates` or validated `provider-reported-go`. Unknown pricing is represented as null and invalidates priced evaluation.
+
+Go cash evidence must be USD and include matching `billedCashCostUsd`, finite `listCostUsd` and provider-defined allowance metadata. Reported cash can be zero. It is not a complete invoice or a fixed-subscription allocation. `economicCost` and `roiCostAvailable` remain unavailable when allocation is unknown or the denominator is zero; the report preserves the cash/list/allowance fields separately.
 
 The HTTP runner uses `POST /eval/lease {leaseId,ttlMs}`, renews that lease and calls `DELETE /eval/lease` when idle. Lease/reset requests use the authenticated fixed-slot account, `x-eval-reset-secret` and `x-eval-lease-id`. Live mutation requests retain both headers and `x-eval-agent-variant`. The server must advertise `evalLease` and `evalReset` capabilities.
 

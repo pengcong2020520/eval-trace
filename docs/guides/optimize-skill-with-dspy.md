@@ -39,7 +39,7 @@ Configure the model and judge variables in [Environment and configuration](../re
 python3 app/eval/dspy-opt/compile_skill.py --mode compile --train artifacts/train-reviewed.jsonl --val artifacts/val-reviewed.jsonl --holdout artifacts/holdout-reviewed.jsonl --model your-model --judge-model your-judge-model --judge-model-revision your-immutable-revision --calibration artifacts/calibration.json --out-program artifacts/compiled-program.json --out-skill artifacts/compiled-SKILL.md
 ```
 
-The script runs DSPy MIPROv2 on the training and validation sets. It then evaluates the compiled instruction on the untouched holdout, using deterministic text checks and the admitted two-order binary judge. Any judge transport failure blocks export. The holdout score must reach 90%; `--min-holdout` can raise that threshold.
+The script runs DSPy MIPROv2 on the training and validation sets. It then evaluates the compiled instruction on the untouched holdout, using deterministic text checks and the admitted two-order binary judge. Python uses the same response-revision or explicitly configured Go catalog policy and conversation headers as Node. The calibration's policy, transport and catalog digest must match. Any judge transport failure blocks export. The holdout score must reach 90%; `--min-holdout` can raise that threshold.
 
 Only a passing real compilation exports files. Existing output files are preserved. The JSON contains static instructions, compiled examples and the receipt; it excludes the model connection object and its credentials. The exported skill records the holdout count and calibration fingerprint. Review it as a code change and rerun the ordinary application gates.
 

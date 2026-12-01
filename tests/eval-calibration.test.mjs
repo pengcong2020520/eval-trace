@@ -18,6 +18,8 @@ test('live-shaped metadata fixtures require both quoted orders and unique receip
   const records = () => calibrationFixtureRecords().map((r, i) => ({ ...r,
     review: { source: 'human-review', reviewerId: 'metadata-fixture-reviewer', reviewedAt: '2026-12-01T00:00:00Z' },
     judgment: { ...r.judgment, source: 'live-model', requestIds: [`metadata-${i}-A`, `metadata-${i}-B`],
+      revisionEvidence: { kind: 'response-revision', model: exampleJudge.model, modelRevision: exampleJudge.modelRevision,
+        responses: ['A', 'B'].map((order) => ({ requestId: `metadata-${i}-${order}`, modelRevision: exampleJudge.modelRevision })) },
       judgments: ['candidate-first', 'baseline-first'].map((order) => ({ order, candidate: { pass: r.judgment.pass, evidenceQuotes: [r.candidateOutput] } })) },
   }));
   const artifact = calibrateJudge(records(), { ...config, mode: 'live' });
@@ -27,6 +29,7 @@ test('live-shaped metadata fixtures require both quoted orders and unique receip
   const invented = records(); invented[0].judgment.judgments[0].candidate.evidenceQuotes = ['not in actual output'];
   assert.throws(() => calibrateJudge(invented, { ...config, mode: 'live' }), { code: 'CALIBRATION_QUOTED_EVIDENCE_REQUIRED' });
   const reused = records(); reused[1].judgment.requestIds[0] = reused[0].judgment.requestIds[0];
+  reused[1].judgment.revisionEvidence.responses[0].requestId = reused[0].judgment.requestIds[0];
   assert.throws(() => calibrateJudge(reused, { ...config, mode: 'live' }), { code: 'CALIBRATION_REQUEST_REUSED' });
   const changed = structuredClone(artifact); changed.reviewManifest[0].humanPass = false;
   delete changed.artifactSha256; changed.artifactSha256 = digest(changed);
