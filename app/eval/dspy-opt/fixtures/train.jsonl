@@ -1,0 +1,3 @@
+{"id": "train-0", "source": "fixture", "source_documents": "Review train-0: limit 500; duplicates use SHA-256.", "user_goal": "Write the reviewed scope for train-0.", "must_include": ["500", "SHA-256"], "must_exclude": ["undocumented promise"]}
+{"id": "train-1", "source": "fixture", "source_documents": "Review train-1: limit 501; duplicates use SHA-256.", "user_goal": "Write the reviewed scope for train-1.", "must_include": ["501", "SHA-256"], "must_exclude": ["undocumented promise"]}
+{"id": "train-2", "source": "fixture", "source_documents": "Review train-2: limit 502; duplicates use SHA-256.", "user_goal": "Write the reviewed scope for train-2.", "must_include": ["502", "SHA-256"], "must_exclude": ["undocumented promise"]}

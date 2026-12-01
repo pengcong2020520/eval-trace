@@ -27,3 +27,10 @@ Choose the page that answers the question you have now.
 **Inspect:** [API](reference/ui-and-api-contracts.md) · [Configuration](reference/env-and-config.md) · [CLI](reference/cli-commands.md).
 
 **Review delivery:** [MVP scope](plans/01-mvp.md) · [Acceptance evidence](plans/01-mvp-acceptance.md) · [Full implementation plan](plans/implementation-plan.md).
+
+## Evaluation tasks
+
+- [Run evaluation gates](guides/run-evaluation-gates.md)
+- [Calibrate a binary judge](guides/calibrate-binary-judge.md)
+- [Validate and compile an offline skill](guides/optimize-skill-with-dspy.md)
+- [Evaluation artifact contracts](reference/evaluation-artifacts.md)
