@@ -72,12 +72,24 @@ test('late hydration requires a real 404, never an authorization or service fail
   for (const status of [200, 404, 401, 503]) {
     const calls = [];
     const obs = createObservability({ fetchImpl: async (url, request = {}) => { calls.push({ url, method: request.method || 'GET' }); return new Response('{}', { status: request.method === 'POST' ? 200 : status }); } });
-    const operation = obs.hydrate({ traceUrl: 'http://fixture/trace', ingestUrl: 'http://fixture/ingest', authorization: 'Basic fixture-only', snapshot: { spans: [sampleSpan()] } });
+    const operation = obs.hydrate({ traceUrl: 'http://fixture/trace', traceApiVerified: true, ingestUrl: 'http://fixture/ingest', authorization: 'Basic fixture-only', snapshot: { spans: [sampleSpan()] } });
     if (status === 401 || status === 503) await assert.rejects(operation, /lookup failed/);
     else assert.equal((await operation).hydrated, status === 404);
     assert.equal(calls.filter((call) => call.method === 'POST').length, status === 404 ? 1 : 0);
     await obs.close();
   }
+});
+
+test('events_only legacy 404 cannot hydrate; verified V2 absence can', async () => {
+  const calls = [];
+  const obs = createObservability({ fetchImpl: async (url, request = {}) => { calls.push(request.method || 'GET'); return new Response('{}', { status: request.method === 'POST' ? 200 : 404 }); } });
+  const input = { traceUrl: 'http://fixture/legacy', ingestUrl: 'http://fixture/v2-ingest', authorization: 'Basic fixture-only', snapshot: { spans: [sampleSpan()] } };
+  await assert.rejects(obs.hydrate(input), /404 does not prove absence/);
+  await assert.rejects(obs.hydrate({ ...input, traceApiVerified: true, eventsOnly: true }), /events_only/);
+  await assert.rejects(obs.hydrate({ ...input, lookupTrace: async () => ({ api: 'observations-v2', exists: false }) }), /not verified/);
+  assert.deepEqual(calls, []);
+  const result = await obs.hydrate({ ...input, lookupTrace: async () => ({ api: 'observations-v2', verified: true, exists: false }) });
+  assert.equal(result.hydrated, true); assert.deepEqual(calls, ['POST']); await obs.close();
 });
 
 test('capability Tap binds exact active turns, replaces spoofed context and bounds request bodies', async (t) => {

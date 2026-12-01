@@ -77,11 +77,18 @@ export function createObservability({ endpoint = null, headers = {}, fetchImpl =
       },
     };
   }
-  async function hydrate({ traceUrl, ingestUrl, authorization, snapshot }) {
+  async function hydrate({ traceUrl, ingestUrl, authorization, snapshot, lookupTrace = null, traceApiVerified = false, eventsOnly = false }) {
     if (!snapshot?.spans?.length) throw new Error('Snapshot is required');
-    const lookup = await fetchImpl(traceUrl, { headers: { authorization }, signal: AbortSignal.timeout(timeoutMs) });
-    if (lookup.status === 200) return { hydrated: false, reason: 'already-present' };
-    if (lookup.status !== 404) throw Object.assign(new Error('Trace lookup failed; hydration was not attempted'), { code: 'TRACE_LOOKUP_FAILED', status: lookup.status });
+    if (lookupTrace) {
+      const result = await lookupTrace(snapshot.spans[0].traceId);
+      if (result?.verified !== true || !['observations-v2', 'trace-resource'].includes(result.api) || typeof result.exists !== 'boolean') throw Object.assign(new Error('Trace existence lookup was not verified'), { code: 'TRACE_LOOKUP_UNVERIFIED' });
+      if (result.exists) return { hydrated: false, reason: 'already-present' };
+    } else {
+      if (!traceApiVerified || eventsOnly) throw Object.assign(new Error('Legacy trace API is unverified or events_only. Its 404 does not prove absence; use a verified V2 observation lookup.'), { code: 'TRACE_LOOKUP_UNVERIFIED' });
+      const lookup = await fetchImpl(traceUrl, { headers: { authorization }, signal: AbortSignal.timeout(timeoutMs) });
+      if (lookup.status === 200) return { hydrated: false, reason: 'already-present' };
+      if (lookup.status !== 404) throw Object.assign(new Error('Trace lookup failed; hydration was not attempted'), { code: 'TRACE_LOOKUP_FAILED', status: lookup.status });
+    }
     const response = await fetchImpl(ingestUrl, { method: 'POST', headers: { authorization, 'content-type': 'application/json', 'x-langfuse-ingestion-version': '4' }, body: JSON.stringify(otlpPayload(redactor.object(snapshot.spans))), signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) throw Object.assign(new Error('Trace hydration failed'), { code: 'TRACE_HYDRATION_FAILED', status: response.status });
     const ack = await response.json().catch(() => ({}));

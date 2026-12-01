@@ -62,7 +62,7 @@ Implementations: [redaction.mjs](../../app/observability/redaction.mjs) and [bri
 
 Snapshots are compact diagnostic summaries. They are not lossless full payload archives. Cycles and sensitive object keys are masked; exception causes are traversed safely. Streaming cursors refer to raw input rather than shortened masked text.
 
-The exporter exposes `sent`, `failed`, `dropped`, `queued` and `queuedBytes`. Failed batches are counted rather than reported as sent. Remote late-hydration lookup must return `404`; `200` skips ingestion and every other status rejects it. OTLP partial rejection is also a failure.
+The exporter exposes `sent`, `failed`, `dropped`, `queued` and `queuedBytes`. Failed batches are counted rather than reported as sent. Legacy trace-resource lookup requires explicit verified support and `eventsOnly=false` before interpreting `404` as absence. An unsupported `events_only` legacy route may return `404` for existing traces, so it is rejected by default. A trusted V2 adapter may supply `lookupTrace(traceId)` returning `{api:'observations-v2',verified:true,exists:boolean}`; only verified absence permits ingestion. Authentication or service failures never prove absence. OTLP partial rejection is also a failure.
 
 The parent exporter sends `OTEL_INGEST_TOKEN` as bearer authorization when configured. That token is included in redaction secrets and never enters the native child environment. The Collector-to-Langfuse credential is separate. An authenticated receiver prevents tenant processes from posting forged observation payloads directly.
 

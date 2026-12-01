@@ -84,4 +84,4 @@ If the native process exits after a turn was sent, the application stores `uncon
 
 The observation step ends before human review begins. A later step has a new trace with a link to its predecessor. Telemetry is queued with byte and record caps; exporter failures update counters without blocking the workflow.
 
-Late hydration first queries the remote trace. Only an actual `404` permits ingestion. Authentication failures, rate limits and service errors remain failures for retry and diagnosis.
+Late hydration first uses a verified existence lookup. A supported legacy trace API can use its actual `404`; `events_only` deployments must use a verified V2 observation adapter. A legacy route returning `404` for every trace is not proof of absence. Authentication failures, rate limits and service errors remain failures for retry and diagnosis.
