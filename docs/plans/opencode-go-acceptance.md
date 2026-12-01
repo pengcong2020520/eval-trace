@@ -25,6 +25,8 @@ These prove live transport and available model metadata. They do not prove image
 
 Gateway fixtures verify credential replacement, exact session header, model-only routing, JSON/SSE billing preservation, timeout, concurrency, abort and backpressure. Negative requests fail before the upstream. The catalog returns only the configured public model's selected metadata, omitting account data and volatile creation timestamps.
 
+After rebasing on merged native main, `npm run verify` passed 63 Node cases (62 passed; one explicit macOS Linux-boundary skip), four desktop/mobile browser cases, three offline cases, 33 document gates and packaged boot. The native Linux CI job reruns that boundary without the platform skip.
+
 The complete local verification also covers the existing replay application, HTTP smoke, desktop/mobile journeys, offline contracts, documentation and packaged boot. Ordinary CI uses only protocol fixtures; it never spends the Go key.
 
 ## Integration requirements
