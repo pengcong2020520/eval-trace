@@ -85,7 +85,7 @@ export function createCapabilityTap({ upstreamBaseUrl, gatewayApiKey, billingPro
         ttftMs: firstDeltaMs === null ? null : firstDeltaMs - startMs, elapsedMs: endMs - startMs };
       if ((directGo || configuredGoProxy) && usage.opencode?.billing_source === 'go') {
         const fields = [usage.cost, usage.opencode.list_cost, usage.opencode.allowance];
-        if (fields.every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0)) record.providerBilling = { source: 'opencode-go', cashCostUsd: fields[0], listCostUsd: fields[1], allowanceUsd: fields[2] };
+        if (fields.every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0)) record.providerBilling = { source: 'opencode-go', cashCostUsd: fields[0], listCostUsd: fields[1], reportedAllowance: fields[2], allowanceUnit: 'provider-defined' };
       }
       active.observation?.child({ name: 'invoke-codex-generation', startMs, endMs, status: 'OK', attributes: { 'langfuse.observation.type': 'generation',
         'langfuse.observation.input': JSON.stringify(redactor.object(input)), 'langfuse.observation.output': JSON.stringify(redactor.object(completed.output || [])),

@@ -73,8 +73,9 @@ test('native production startup and unpriced usage fail without inventing zero c
   assert.equal(usage.estimatedCost, null); assert.equal(usage.currency, null); assert.equal(usage.priced, false);
   assert.throws(() => priceUsage([{ inputTokens: NaN, outputTokens: 5, cachedInputTokens: 2, reasoningTokens: 0 }], pricing));
   assert.throws(() => priceUsage([], pricing));
-  const go = priceUsage([{ inputTokens: 50, outputTokens: 22, cachedInputTokens: 0, reasoningTokens: 15, providerBilling: { source: 'opencode-go', cashCostUsd: 0, listCostUsd: 0.0000207, allowanceUsd: 0.00001242 } }], null);
+  const go = priceUsage([{ inputTokens: 50, outputTokens: 22, cachedInputTokens: 0, reasoningTokens: 15, providerBilling: { source: 'opencode-go', cashCostUsd: 0, listCostUsd: 0.0000207, reportedAllowance: 0.00001242 } }], null);
   assert.equal(go.estimatedCost, 0); assert.equal(go.currency, 'USD'); assert.equal(go.pricingSource, 'provider-reported-go'); assert.equal(go.listCostUsd, 0.0000207); assert.equal(go.subscriptionAllocation, null);
+  assert.equal(go.reportedAllowance, 0.00001242); assert.equal(go.allowanceUnit, 'provider-defined'); assert.equal(go.allowanceUsd, undefined);
 });
 
 test('fast scene changes the model per turn while keeping the same owner process', { timeout: 60000 }, async (t) => {

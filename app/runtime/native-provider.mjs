@@ -25,9 +25,9 @@ export function priceUsage(records, pricing, source = 'live-model') {
     for (const key of Object.keys(totals)) totals[key] += record[key];
   }
   if (!records.length) throw Object.assign(new Error('No gateway usage was observed'), { code: 'MODEL_USAGE_MISSING' });
-  if (records.every((record) => record.providerBilling?.source === 'opencode-go' && ['cashCostUsd', 'listCostUsd', 'allowanceUsd'].every((key) => Number.isFinite(record.providerBilling[key]) && record.providerBilling[key] >= 0))) {
+  if (records.every((record) => record.providerBilling?.source === 'opencode-go' && ['cashCostUsd', 'listCostUsd', 'reportedAllowance'].every((key) => Number.isFinite(record.providerBilling[key]) && record.providerBilling[key] >= 0))) {
     const sum = (key) => records.reduce((total, record) => total + record.providerBilling[key], 0);
-    return { ...totals, estimatedCost: sum('cashCostUsd'), currency: 'USD', priced: true, source, pricingSource: 'provider-reported-go', billedCashCostUsd: sum('cashCostUsd'), listCostUsd: sum('listCostUsd'), allowanceUsd: sum('allowanceUsd'), subscriptionAllocation: null };
+    return { ...totals, estimatedCost: sum('cashCostUsd'), currency: 'USD', priced: true, source, pricingSource: 'provider-reported-go', billedCashCostUsd: sum('cashCostUsd'), listCostUsd: sum('listCostUsd'), reportedAllowance: sum('reportedAllowance'), allowanceUnit: 'provider-defined', subscriptionAllocation: null };
   }
   if (!pricing) return { ...totals, estimatedCost: null, currency: null, priced: false, source, pricingSource: 'unavailable' };
   if (!['CNY', 'USD'].includes(pricing.currency) || ['inputPerMillion', 'cachedInputPerMillion', 'outputPerMillion'].some((key) => !Number.isFinite(pricing[key]) || pricing[key] < 0)) throw new TypeError('Complete, nonnegative model pricing is required');
