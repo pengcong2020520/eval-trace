@@ -10,7 +10,7 @@ This record describes the local package verification before publication. GitHub 
 | Node tests | 31 passed | Contracts, local HTTP and filesystem |
 | Browser journeys | 4 passed | Desktop and 390px Chromium |
 | Offline L1 | 3 passed | Handwritten protocol fixtures |
-| Documentation | 26 documents passed | Links, drift and executed Quickstart |
+| Documentation | 28 documents passed | Links, drift and executed Quickstart |
 | Package smoke | Passed | Packaged replay application boot |
 | `npm run test:postgres` | 11 scenarios passed | Real PostgreSQL 17 roles and writes |
 
