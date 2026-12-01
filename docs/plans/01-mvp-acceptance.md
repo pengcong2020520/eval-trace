@@ -1,6 +1,6 @@
 # MVP acceptance record
 
-This record is for the project owner verifying PR 1. It reports local evidence from 1 December 2026; GitHub checks remain separately identifiable on the PR.
+This record is for the project owner verifying [PR 1](https://github.com/pengcong2020520/eval-trace/pull/1). It reports local evidence from 1 December 2026. PR checks and the merged-main rerun passed; the merged commit is `f23c262969def31902bb6f868c2d98c228de53d7`. The feature branch was removed locally and remotely.
 
 | Gate | Observed result |
 | --- | --- |

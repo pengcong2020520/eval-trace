@@ -26,4 +26,4 @@ Choose the page that answers the question you have now.
 
 **Inspect:** [API](reference/ui-and-api-contracts.md) · [Configuration](reference/env-and-config.md) · [CLI](reference/cli-commands.md).
 
-**Review delivery:** [MVP scope and evidence gates](plans/01-mvp.md).
+**Review delivery:** [MVP scope](plans/01-mvp.md) · [Acceptance evidence](plans/01-mvp-acceptance.md) · [Full implementation plan](plans/implementation-plan.md).
