@@ -1,4 +1,4 @@
-<!-- Synced-With-Source-SHA256: 7a10354f95cc7b2da614eeb9d6924a587ddbcce8be7652d78a143b6b863bd761; Source-of-Truth: README.md -->
+<!-- Synced-With-Source-SHA256: c1cbd31b17f4b660354011c1ea62d2849f689d863fe16e249822996e96c770a1; Source-of-Truth: README.md -->
 # Eval Trace
 
 > 把可审阅的 Agent 任务执行，变成能拦截退化的回归测试。
@@ -50,7 +50,7 @@ flowchart TB
 在已克隆的仓库根目录，用 Node.js 24 或更高版本运行：
 
 ```bash
-node --test tests/*.test.mjs
+node --test tests/replay.test.mjs tests/runtime.test.mjs
 node app/scripts/offline-eval.mjs
 node scripts/smoke.mjs
 ```
