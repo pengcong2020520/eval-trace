@@ -1,0 +1,109 @@
+import http from 'node:http';
+import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { gunzipSync } from 'node:zlib';
+import { createRedactor } from '../observability/redaction.mjs';
+
+function safeEqual(a, b) { const left = Buffer.from(a || ''), right = Buffer.from(b || ''); return left.length === right.length && timingSafeEqual(left, right); }
+function responseError(res, status, code) { if (res.headersSent) return res.destroy(); res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { code, message: code } })); }
+export function createCapabilityTap({ upstreamBaseUrl, gatewayApiKey, billingProvider = null, fetchImpl = fetch, secrets = [], maxRequestBytes = 1024 * 1024, maxFrameBytes = 1024 * 1024, maxConcurrent = 4, timeoutMs = 180000, onGeneration = () => {} }) {
+  const upstream = new URL(upstreamBaseUrl);
+  if (!['http:', 'https:'].includes(upstream.protocol) || upstream.username || upstream.password || upstream.search || upstream.hash || !gatewayApiKey) throw new TypeError('Valid upstream and gateway key are required');
+  if (upstream.protocol === 'http:' && !(upstream.hostname === 'localhost' || upstream.hostname === '127.0.0.1' || upstream.hostname === '[::1]' || /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(upstream.hostname))) throw new TypeError('Remote upstream requires HTTPS');
+  const directGo = upstream.origin === 'https://opencode.ai' && upstream.pathname.replace(/\/$/, '') === '/inference/go/openai/v1';
+  const configuredGoProxy = billingProvider === 'opencode-go' && upstream.protocol === 'http:' && upstream.hostname === 'go-gateway' && upstream.port === '18080' && upstream.pathname.replace(/\/$/, '') === '/v1';
+  if (billingProvider !== null && (billingProvider !== 'opencode-go' || (!directGo && !configuredGoProxy))) throw new TypeError('Go billing provenance requires the exact Go origin or trusted go-gateway:18080/v1 sidecar');
+  for (const limit of [maxRequestBytes, maxFrameBytes, maxConcurrent, timeoutMs]) if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError('Invalid Tap limits');
+  const redactor = createRedactor({ secrets: [gatewayApiKey, ...secrets] }), slots = new Map(), requests = new Set(), pending = new Set();
+  let port, closed = false;
+  function issue(ownerId) {
+    for (const [token, slot] of slots) if (slot.ownerId === ownerId) revoke(token);
+    const token = randomBytes(16).toString('hex'), apiKey = `rtk_${randomBytes(24).toString('base64url')}`;
+    slots.set(token, { ownerId, apiKey, active: null });
+    return { token, apiKey, get baseUrl() { if (!port) throw new Error('Tap not started'); return `http://127.0.0.1:${port}/rt/${token}/v1`; } };
+  }
+  function revoke(token) { const slot = slots.get(token); if (slot?.active) slot.active.controller.abort(); slots.delete(token); }
+  function bind(token, { threadId, turnId, observation }) {
+    const slot = slots.get(token);
+    if (!slot || !threadId || !turnId) throw new Error('Active runtime slot and exact turn are required');
+    if (slot.active) throw Object.assign(new Error('Owner already has an active turn'), { code: 'RUNTIME_BUSY' });
+    const active = { threadId, turnId, observation, controller: new AbortController() }; slot.active = active;
+    return () => { if (slot.active === active) { active.controller.abort(); slot.active = null; } };
+  }
+  async function handle(req, res) {
+    const match = /^\/rt\/([a-f0-9]{32})\/v1\/responses$/.exec(req.url || '');
+    if (!match || req.method !== 'POST') return responseError(res, 404, 'INVALID_TAP_ROUTE');
+    const slot = slots.get(match[1]);
+    if (!slot || !safeEqual(req.headers.authorization, `Bearer ${slot.apiKey}`)) return responseError(res, 401, 'INVALID_RUNTIME_CAPABILITY');
+    const active = slot.active;
+    if (!active || active.controller.signal.aborted) return responseError(res, 403, 'TURN_INACTIVE');
+    if (requests.size >= maxConcurrent) return responseError(res, 503, 'TAP_BUSY');
+    if (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'gzip') return responseError(res, 415, 'CONTENT_ENCODING_REJECTED');
+    const controller = new AbortController(); requests.add(controller);
+    const onClose = () => { if (!res.writableFinished) controller.abort(); };
+    res.on('close', onClose);
+    const signal = AbortSignal.any([controller.signal, active.controller.signal, AbortSignal.timeout(timeoutMs)]);
+    const abortBody = () => { if (!req.complete) req.destroy(); };
+    signal.addEventListener('abort', abortBody, { once: true });
+    try {
+      let size = 0; const chunks = [];
+      for await (const chunk of req) { signal.throwIfAborted(); size += chunk.length; if (size > maxRequestBytes) return responseError(res, 413, 'TAP_BODY_TOO_LARGE'); chunks.push(chunk); }
+      if (slot.active !== active || signal.aborted || !slots.has(match[1])) return responseError(res, 403, 'TURN_INACTIVE');
+      let input;
+      try { const raw = Buffer.concat(chunks); input = JSON.parse((req.headers['content-encoding'] === 'gzip' ? gunzipSync(raw, { maxOutputLength: maxRequestBytes }) : raw).toString('utf8')); } catch { return responseError(res, 400, 'INVALID_MODEL_REQUEST'); }
+      if (!input || typeof input !== 'object' || input.stream !== true) return responseError(res, 400, 'STREAM_REQUIRED');
+      const startMs = Date.now();
+      const forwarded = await fetchImpl(new URL(`${upstream.pathname.replace(/\/$/, '')}/responses`, upstream.origin), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', authorization: `Bearer ${gatewayApiKey}`,
+        'user-agent': 'eval-trace/0.2.0', 'x-opencode-session': createHash('sha256').update(`${slot.ownerId}:${active.threadId}`).digest('hex'), ...active.observation?.headers() }, body: JSON.stringify(input), signal, redirect: 'error' });
+      if (!forwarded.ok) { await forwarded.body?.cancel(); return responseError(res, 502, 'MODEL_UPSTREAM_REJECTED'); }
+      if (!forwarded.body || !forwarded.headers.get('content-type')?.includes('text/event-stream')) return responseError(res, 502, 'MODEL_STREAM_REQUIRED');
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+      let buffer = '', firstDeltaMs = null, completed = null;
+      const decoder = new TextDecoder();
+      for await (const chunk of forwarded.body) {
+        signal.throwIfAborted();
+        if (!res.write(chunk)) await once(res, 'drain', { signal });
+        buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, '\n');
+        let boundary;
+        while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+          const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
+          if (Buffer.byteLength(frame) > maxFrameBytes) throw Object.assign(new Error('SSE frame is too large'), { code: 'MODEL_FRAME_TOO_LARGE' });
+          const data = frame.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('\n');
+          if (!data || data === '[DONE]') continue;
+          let event; try { event = JSON.parse(data); } catch { throw Object.assign(new Error('Malformed SSE event'), { code: 'MODEL_EVENT_INVALID' }); }
+          if (event.type === 'response.output_text.delta' && firstDeltaMs === null) firstDeltaMs = Date.now();
+          if (['response.completed', 'response.incomplete', 'response.failed'].includes(event.type)) completed = event.response;
+        }
+        if (Buffer.byteLength(buffer) > maxFrameBytes) throw Object.assign(new Error('SSE frame is too large'), { code: 'MODEL_FRAME_TOO_LARGE' });
+      }
+      if (!completed || completed.status !== 'completed') throw Object.assign(new Error('No valid model completion frame'), { code: 'MODEL_STREAM_INCOMPLETE' });
+      const usage = completed.usage || {}, endMs = Date.now();
+      const inputTokens = Number(usage.input_tokens), outputTokens = Number(usage.output_tokens), cachedInputTokens = Number(usage.input_tokens_details?.cached_tokens || 0), reasoningTokens = Number(usage.output_tokens_details?.reasoning_tokens || 0);
+      if ([inputTokens, outputTokens, cachedInputTokens, reasoningTokens].some((value) => !Number.isFinite(value) || value < 0) || cachedInputTokens > inputTokens || reasoningTokens > outputTokens) throw Object.assign(new Error('Invalid model token counts'), { code: 'MODEL_USAGE_INVALID' });
+      const record = { ownerId: slot.ownerId, threadId: active.threadId, turnId: active.turnId, inputTokens, outputTokens, cachedInputTokens, reasoningTokens,
+        fallback: Boolean(completed.model && completed.model !== input.model), model: completed.model || input.model, requestedModel: input.model,
+        ttftMs: firstDeltaMs === null ? null : firstDeltaMs - startMs, elapsedMs: endMs - startMs };
+      if ((directGo || configuredGoProxy) && usage.opencode?.billing_source === 'go') {
+        const fields = [usage.cost, usage.opencode.list_cost, usage.opencode.allowance];
+        if (fields.every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0)) record.providerBilling = { source: 'opencode-go', cashCostUsd: fields[0], listCostUsd: fields[1], allowanceUsd: fields[2] };
+      }
+      active.observation?.child({ name: 'invoke-codex-generation', startMs, endMs, status: 'OK', attributes: { 'langfuse.observation.type': 'generation',
+        'langfuse.observation.input': JSON.stringify(redactor.object(input)), 'langfuse.observation.output': JSON.stringify(redactor.object(completed.output || [])),
+        'gen_ai.request.model': input.model, 'gen_ai.response.model': record.model, 'gen_ai.gateway.fallback_triggered': record.fallback,
+        'gen_ai.usage.input_tokens': inputTokens, 'gen_ai.usage.cached_input_tokens': cachedInputTokens, 'gen_ai.usage.uncached_input_tokens': inputTokens - cachedInputTokens,
+        'gen_ai.usage.output_tokens': outputTokens, 'gen_ai.usage.reasoning_tokens': reasoningTokens, 'latency.ttft_ms': record.ttftMs === null ? 'unavailable' : record.ttftMs,
+        'gen_ai.response.finish_reasons': ['stop'], 'gen_ai.reasoning.mode': (completed.output || []).some((item) => item.type === 'reasoning' && item.summary?.length) ? 'summary' : 'unavailable' } });
+      onGeneration(record);
+      res.end();
+    } catch (error) {
+      active.observation?.child({ name: 'invoke-codex-generation', startMs: Date.now(), endMs: Date.now(), status: 'ERROR', statusMessage: redactor.text(String(error.code || 'TAP_STREAM_FAILED')), attributes: {} });
+      responseError(res, signal.aborted ? 504 : 502, signal.aborted ? 'TAP_ABORTED' : 'TAP_STREAM_FAILED');
+    } finally { signal.removeEventListener('abort', abortBody); controller.abort(); requests.delete(controller); res.off('close', onClose); }
+  }
+  const server = http.createServer((req, res) => { const promise = handle(req, res).catch(() => responseError(res, 502, 'TAP_FAILED')).finally(() => pending.delete(promise)); pending.add(promise); });
+  server.requestTimeout = Math.min(timeoutMs, 30000); server.headersTimeout = Math.min(timeoutMs, 10000);
+  return { issue, revoke, bind,
+    async listen() { if (closed) throw new Error('Tap closed'); await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(); }); }); port = server.address().port; return port; },
+    async close() { if (closed) return; closed = true; for (const token of slots.keys()) revoke(token); for (const controller of requests) controller.abort(); await new Promise((resolve) => { if (!server.listening) return resolve(); server.close(resolve); server.closeAllConnections(); }); await Promise.allSettled([...pending]); },
+  };
+}

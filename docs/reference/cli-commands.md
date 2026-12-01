@@ -20,3 +20,9 @@ The replay CLI accepts `--tape-dir`, `--port` and `--host`. The offline gate acc
 The PostgreSQL integration uses Docker's `--rm`, `--name` and `--format` flags. They are Docker options, not application flags. It never uses an existing application database. The generated receipt is `artifacts/postgres-integration.json`.
 
 Its source manifest uses Git's `--exclude-standard` option so ignored credentials, workspaces and generated reports stay outside the digest. The receipt separately records commit, dirty state and source-file digest.
+
+Native runtime verification uses `node --test tests/native.integration.test.mjs tests/observability.test.mjs` and `node scripts/runtime-docker.mjs`. Docker's `--internal`, `--rm`, `--network`, `--security-opt`, `--read-only` and `--tmpfs` flags belong to that test harness. Native Codex uses its `--version` and `--listen` flags.
+
+`node scripts/runtime-user.mjs --username alice --role user` reads a protected password from stdin. `--data-dir` selects the database directory. `--replace` rotates an existing account without changing its user ID; its previous tokens are revoked.
+
+Provisioning flags: `--username` selects a validated account name; `--role` accepts user or admin. Passwords are never command-line arguments.

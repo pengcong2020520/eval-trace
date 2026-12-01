@@ -1,0 +1,201 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, readdir, lstat, chown, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import os from 'node:os';
+import { createNativeProvider, priceUsage } from '../app/runtime/native-provider.mjs';
+import { nativeGateway } from './fixtures/native-gateway.mjs';
+import { createApplication } from '../app/server/application.mjs';
+
+const pricing = { inputPerMillion: 3, cachedInputPerMillion: 0.3, outputPerMillion: 12, currency: 'CNY' };
+async function setup(t, options = {}) {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-native-'));
+  const gateway = await nativeGateway(options.gateway);
+  const provider = createNativeProvider({ dataDir, upstreamBaseUrl: gateway.url, gatewayApiKey: 'fixture-parent-key-no-real-credential', model: 'native-fixture-model', requireIsolation: process.platform === 'linux' && process.getuid() === 0, usageSource: 'native-protocol-fixture', pricing, timeoutMs: 15000, ...options.provider });
+  t.after(async () => {
+    await provider.close(); await gateway.close();
+    if (process.platform === 'linux' && process.getuid() === 0) {
+      for (const name of await readdir(path.join(dataDir, 'native'))) {
+        const home = path.join(dataDir, 'native', name, 'codex');
+        const stat = await lstat(home).catch(() => null); if (!stat?.isDirectory()) continue;
+        await promisify(execFile)(process.execPath, ['-e', 'const fs=require("node:fs"),p=require("node:path");for(const name of fs.readdirSync(process.argv[1]))fs.rmSync(p.join(process.argv[1],name),{recursive:true,force:true})', home], { uid: stat.uid, gid: stat.uid, env: {} });
+        await chown(home, 0, 0);
+      }
+    }
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  return { provider, gateway, dataDir };
+}
+const input = (ownerId, threadId = 'thread-1', extra = {}) => ({ ownerId, threadId, taskId: 'task-1', prompt: `OWNER_MARKER_${ownerId}`, step: 'outline', revision: '', attachments: [], ...extra });
+
+test('actual locked Codex executes dynamic skill RPC and resumes its native history', { timeout: 60000 }, async (t) => {
+  const { provider, gateway } = await setup(t);
+  const first = await provider.generate(input('alice'));
+  assert.match(first.text, /OWNER_MARKER_alice/);
+  assert.equal(first.tools[0].skillName, 'spec-writer'); assert.equal(first.tools[0].status, 'completed'); assert.match(first.tools[0].sha256, /^[a-f0-9]{64}$/);
+  assert.equal(first.usage.source, 'native-protocol-fixture'); assert.equal(first.usage.inputTokens, 2000); assert.equal(first.usage.outputTokens, 600); assert.ok(first.usage.estimatedCost > 0);
+  assert.equal(gateway.requests.length, 2);
+  for (const request of gateway.requests) { assert.equal(request.authorization, 'Bearer fixture-parent-key-no-real-credential'); assert.match(request.traceparent, /^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/); }
+  const record = provider.runtimeInfo()[0], pid = record.pid;
+  const final = await provider.generate(input('alice', 'thread-1', { step: 'final', revision: 'Include rollback' }));
+  assert.equal(new Set(gateway.requests.map((request) => request.session)).size, 1); assert.ok(gateway.requests.every((request) => request.userAgent === 'eval-trace/0.2.0'));
+  assert.equal(final.nativeThreadId, first.nativeThreadId); assert.equal(provider.runtimeInfo()[0].pid, pid);
+  assert.notEqual(first.observation.traceId, final.observation.traceId);
+  assert.deepEqual(gateway.errors, []);
+  await provider.resetOwner('alice');
+  const reset = await provider.generate(input('alice', 'thread-after-reset'));
+  assert.notEqual(reset.nativeThreadId, first.nativeThreadId); assert.equal(provider.runtimeInfo().length, 1);
+});
+
+test('four real native owner processes keep causal headers and markers isolated', { timeout: 60000 }, async (t) => {
+  const { provider, gateway } = await setup(t, { gateway: { delayMs: 20 } });
+  const results = await Promise.all(['alice', 'bob', 'carol', 'dave'].map((owner) => provider.generate(input(owner, `${owner}-thread`))));
+  assert.equal(provider.runtimeInfo().length, 4);
+  assert.equal(new Set(provider.runtimeInfo().map((runtime) => runtime.pid)).size, 4);
+  results.forEach((result, index) => { const own = ['alice', 'bob', 'carol', 'dave'][index]; assert.match(result.text, new RegExp(`OWNER_MARKER_${own}`)); for (const other of ['alice', 'bob', 'carol', 'dave'].filter((value) => value !== own)) assert.equal(result.text.includes(`OWNER_MARKER_${other}`), false); });
+  assert.equal(new Set(results.map((result) => result.observation.traceId)).size, 4); assert.equal(gateway.requests.length, 8);
+  for (const result of results) assert.ok(gateway.requests.filter((request) => request.traceparent.includes(result.observation.traceId)).length === 2);
+});
+
+test('native version recycling preserves history and never doubles an owner process', { timeout: 60000 }, async (t) => {
+  const { provider } = await setup(t, { provider: { variants: { v1: { instructions: 'Read spec-writer first. Return markdown.' }, v2: { instructions: 'Read spec-writer first. Return markdown with rollback.' } } } });
+  const first = await provider.generate(input('alice', 'thread-1', { variant: 'v1' })), oldPid = provider.runtimeInfo()[0].pid;
+  const second = await provider.generate(input('alice', 'thread-1', { variant: 'v2', step: 'final' }));
+  assert.equal(second.nativeThreadId, first.nativeThreadId); assert.notEqual(provider.runtimeInfo()[0].pid, oldPid); assert.equal(provider.runtimeInfo().length, 1); assert.equal(second.usage.variant, 'v2');
+});
+
+test('native production startup and unpriced usage fail without inventing zero costs', () => {
+  if (process.platform !== 'linux' || process.getuid() !== 0) assert.throws(() => createNativeProvider({ dataDir: '/tmp/unused-native-test', upstreamBaseUrl: 'http://127.0.0.1/v1', gatewayApiKey: 'fixture-key', model: 'fixture' }), /requires a Linux parent/);
+  const usage = priceUsage([{ inputTokens: 10, outputTokens: 5, cachedInputTokens: 2, reasoningTokens: 0 }], null);
+  assert.equal(usage.estimatedCost, null); assert.equal(usage.currency, null); assert.equal(usage.priced, false);
+  assert.throws(() => priceUsage([{ inputTokens: NaN, outputTokens: 5, cachedInputTokens: 2, reasoningTokens: 0 }], pricing));
+  assert.throws(() => priceUsage([], pricing));
+  const go = priceUsage([{ inputTokens: 50, outputTokens: 22, cachedInputTokens: 0, reasoningTokens: 15, providerBilling: { source: 'opencode-go', cashCostUsd: 0, listCostUsd: 0.0000207, allowanceUsd: 0.00001242 } }], null);
+  assert.equal(go.estimatedCost, 0); assert.equal(go.currency, 'USD'); assert.equal(go.pricingSource, 'provider-reported-go'); assert.equal(go.listCostUsd, 0.0000207); assert.equal(go.subscriptionAllocation, null);
+});
+
+test('fast scene changes the model per turn while keeping the same owner process', { timeout: 60000 }, async (t) => {
+  const { provider, gateway } = await setup(t, { provider: { fastModel: 'native-fast-fixture', fastPricing: pricing } });
+  await provider.generate(input('alice')); const pid = provider.runtimeInfo()[0].pid;
+  const fast = await provider.generate(input('alice', 'thread-1', { step: 'final', scene: 'fast' }));
+  assert.equal(provider.runtimeInfo()[0].pid, pid); assert.equal(fast.selectedModel, 'native-fast-fixture'); assert.equal(fast.usage.modelSource, 'fast-scene');
+  assert.ok(gateway.requests.slice(-2).every((request) => request.body.model === 'native-fast-fixture'));
+});
+
+test('native HTTP fixed slots require durable exclusive leases, safe reset and trusted variants', { timeout: 60000 }, async (t) => {
+  const { provider, dataDir } = await setup(t);
+  const secret = 'fixture-reset-capability-not-a-real-secret';
+  const app = createApplication({ dataDir, provider, evalResetSecret: secret, allowDemoAccounts: true });
+  await app.listen();
+  const request = async (route, { method = 'GET', body, token, leaseId, reset = true, headers = {} } = {}) => {
+    const response = await fetch(app.baseUrl + route, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(reset ? { 'x-eval-reset-secret': secret } : {}), ...(leaseId ? { 'x-eval-lease-id': leaseId } : {}), 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: response.status, data: await response.json() };
+  };
+  try {
+    assert.equal((await request('/health')).data.mode, 'native');
+    const auth = await request('/auth/login', { method: 'POST', body: { username: 'eval_slot_01', password: 'local-demo' } });
+    const token = auth.data.token;
+    assert.equal((await request('/sessions', { token, method: 'POST', body: {} })).status, 409);
+    const claims = await Promise.all(['lease-one', 'lease-two'].map((leaseId) => request('/eval/lease', { token, method: 'POST', body: { leaseId, ttlMs: 300000 } })));
+    assert.equal(claims.filter((claim) => claim.status === 200).length, 1); assert.equal(claims.filter((claim) => claim.status === 409).length, 1);
+    const leaseId = claims.find((claim) => claim.status === 200).data.leaseId;
+    assert.equal((await request('/eval/reset-workspace', { token, leaseId, method: 'POST', body: {} })).status, 200);
+    const session = await request('/sessions', { token, leaseId, method: 'POST', body: {} });
+    const threadId = session.data.id;
+    assert.equal((await request('/messages', { token, leaseId, method: 'POST', headers: { 'x-eval-agent-variant': 'unknown' }, body: { threadId, clientMessageId: 'native-http', text: 'Native test' } })).status, 400);
+    assert.equal((await request('/messages', { token, leaseId, method: 'POST', headers: { 'x-eval-agent-variant': 'doc-architect@1.0.0' }, body: { threadId, clientMessageId: 'native-http', text: 'Native test' } })).status, 202);
+    let state;
+    for (let attempt = 0; attempt < 200; attempt++) { state = (await request(`/state?threadId=${threadId}`, { token })).data; if (state.queue.jobs[0]?.status === 'waiting') break; await new Promise((resolve) => setTimeout(resolve, 10)); }
+    assert.equal(state.queue.jobs[0].status, 'waiting'); assert.equal(state.session.turns[0].usage.variant, 'doc-architect@1.0.0'); assert.ok(state.session.turns[0].usage.estimatedCost > 0);
+    assert.equal((await request('/usage', { token })).data.total.currency, 'CNY');
+    assert.equal((await request('/eval/reset-workspace', { token, leaseId, reset: false, method: 'POST', body: {} })).status, 403);
+    assert.equal((await request('/eval/lease', { token, leaseId, method: 'DELETE' })).status, 200);
+    assert.equal((await request('/eval/reset-workspace', { token, leaseId, method: 'POST', body: {} })).status, 409);
+  } finally { await app.close(); }
+});
+
+test('production authentication refuses demo seeds and existing weak accounts without deleting data', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'native-auth-policy-'));
+  const native = { mode: 'native', evidenceMode: 'live-model', generate: async () => { throw new Error('not used in authentication unit test'); }, close: async () => {} };
+  const password = 'a-long-admin-password-for-auth-test';
+  try {
+    assert.throws(() => createApplication({ dataDir: directory, provider: native }), /preprovisioned administrator/);
+    assert.throws(() => createApplication({ dataDir: directory, provider: native, allowDemoAccounts: true }), /only allowed.*protocol fixtures/);
+    assert.throws(() => createApplication({ dataDir: directory, provider: native, accounts: [{ username: 'admin', role: 'admin', password: 'local-demo' }] }), /16..512/);
+    const app = createApplication({ dataDir: directory, provider: native, accounts: [{ username: 'admin', role: 'admin', password }] });
+    await app.listen();
+    const login = (value) => fetch(app.baseUrl + '/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: value }) });
+    assert.equal((await login('local-demo')).status, 401); assert.equal((await login(password)).status, 200);
+    await app.close();
+    const demoDirectory = path.join(directory, 'old-demo');
+    const demo = createApplication({ dataDir: demoDirectory, provider: { generate: async () => {}, close: async () => {} } });
+    await demo.close();
+    assert.throws(() => createApplication({ dataDir: demoDirectory, provider: native, accounts: [{ username: 'admin', role: 'admin', password }] }), /existing demo-password/);
+    // Replay remains able to read the same database; rejected native startup did not remove users.
+    const reopened = createApplication({ dataDir: demoDirectory, provider: { generate: async () => {}, close: async () => {} } }); await reopened.listen();
+    const response = await fetch(reopened.baseUrl + '/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'alice', password: 'local-demo' }) });
+    assert.equal(response.status, 200); await reopened.close();
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('killing one actual native process leaves the other owner running and records uncertainty', { timeout: 60000 }, async (t) => {
+  const { provider } = await setup(t, { gateway: { delayMs: 150 } });
+  const alice = provider.generate(input('alice', 'a')), bob = provider.generate(input('bob', 'b'));
+  const observed = Promise.allSettled([alice, bob]);
+  let target;
+  for (let attempt = 0; attempt < 200; attempt++) { target = provider.runtimeInfo().find((runtime) => runtime.ownerId === 'bob' && runtime.active); if (target) break; await new Promise((resolve) => setTimeout(resolve, 5)); }
+  assert.ok(target?.pid);
+  if (process.platform === 'linux' && process.getuid() === 0) await new Promise((resolve, reject) => { const child = spawn(process.execPath, ['-e', 'process.kill(Number(process.argv[1]),"SIGKILL")', String(target.pid)], { uid: target.uid, gid: target.uid, env: {}, stdio: 'ignore' }); child.on('error', reject); child.on('close', resolve); });
+  else process.kill(target.pid, 'SIGKILL');
+  const results = await observed;
+  assert.equal(results[0].status, 'fulfilled'); assert.equal(results[1].status, 'rejected'); assert.equal(results[1].reason.uncertain, true);
+  assert.equal(provider.runtimeInfo().some((runtime) => runtime.ownerId === 'bob'), false);
+});
+
+test('Linux native snapshots deny another uid at the exact known path', { timeout: 60000, skip: process.platform !== 'linux' || process.getuid() !== 0 }, async (t) => {
+  const { provider, dataDir } = await setup(t);
+  const sha = (value) => createHash('sha256').update(value).digest('hex');
+  const attachment = { path: 'inputs/uploads/private.md', content: 'alice-private-source', sha256: sha('alice-private-source') };
+  await provider.generate(input('alice', 'alice-thread', { attachments: [attachment] }));
+  await provider.generate(input('bob', 'bob-thread'));
+  const alice = provider.runtimeInfo().find((runtime) => runtime.ownerId === 'alice'), bob = provider.runtimeInfo().find((runtime) => runtime.ownerId === 'bob');
+  const snapshot = path.join(dataDir, 'native', sha('alice').slice(0, 32), 'workspace', 'inputs', 'uploads', 'private.md');
+  const stat = await lstat(snapshot); assert.equal(stat.uid, 0); assert.equal(stat.gid, alice.uid); assert.equal(stat.mode & 0o777, 0o440);
+  assert.match(await readFile(`/proc/${alice.pid}/status`, 'utf8'), new RegExp(`^Uid:\\s+${alice.uid}\\s`, 'm'));
+  const execute = async (uid, code) => promisify(execFile)(process.execPath, ['-e', code, snapshot, String(alice.pid)], { uid, gid: uid, env: {} });
+  await execute(alice.uid, `const fs=require('node:fs'),a=require('node:assert/strict');a.ok(process.getgroups().every(g=>g===process.getgid()));a.equal(fs.readFileSync(process.argv[1],'utf8'),'alice-private-source');a.throws(()=>fs.writeFileSync(process.argv[1],'tamper'),{code:'EACCES'});const e=fs.readFileSync('/proc/'+process.argv[2]+'/environ','utf8');a.equal(e.includes('fixture-parent-key-no-real-credential'),false);a.equal(e.includes('AGENT_GATEWAY_KEY='),false);`);
+  await execute(bob.uid, `const fs=require('node:fs'),a=require('node:assert/strict');a.throws(()=>fs.readFileSync(process.argv[1]),{code:'EACCES'});`);
+});
+
+test('stdin provisioning rotates credentials, revokes tokens and preserves user/session IDs', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'native-provision-'));
+  const app = createApplication({ dataDir: directory, provider: { generate: async () => {}, close: async () => {} } });
+  await app.listen();
+  try {
+    const post = async (route, body, token) => { const response = await fetch(app.baseUrl + route, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }); return { status: response.status, data: await response.json() }; };
+    const before = await post('/auth/login', { username: 'alice', password: 'local-demo' });
+    const session = await post('/sessions', {}, before.data.token);
+    const password = 'rotated-long-test-password-from-stdin'; let output = '';
+    await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['scripts/runtime-user.mjs', '--username', 'alice', '--role', 'user', '--data-dir', directory, '--replace'], { stdio: ['pipe', 'pipe', 'pipe'] });
+      child.stdout.on('data', (chunk) => { output += chunk; }); child.stderr.on('data', (chunk) => { output += chunk; }); child.stdin.end(password); child.on('error', reject); child.on('exit', (code) => code === 0 ? resolve() : reject(new Error(output)));
+    });
+    assert.equal(output.includes(password), false); assert.match(output, /Provisioned alice/);
+    assert.equal((await fetch(app.baseUrl + '/auth/me', { headers: { authorization: `Bearer ${before.data.token}` } })).status, 401);
+    const after = await post('/auth/login', { username: 'alice', password }); assert.equal(after.status, 200); assert.equal(after.data.user.id, before.data.user.id);
+    const state = await fetch(app.baseUrl + `/state?threadId=${session.data.id}`, { headers: { authorization: `Bearer ${after.data.token}` } }); assert.equal(state.status, 200);
+  } finally { await app.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('closing a native provider settles an active generation and stops its process', { timeout: 60000 }, async (t) => {
+  const { provider } = await setup(t, { gateway: { delayMs: 200 } });
+  const generation = provider.generate(input('alice'));
+  const observed = generation.then(() => ({ completed: true }), (error) => ({ error }));
+  for (let attempt = 0; attempt < 200 && !provider.runtimeInfo().some((runtime) => runtime.active); attempt++) await new Promise((resolve) => setTimeout(resolve, 5));
+  const firstClose = provider.close(), secondClose = provider.close(); assert.equal(firstClose, secondClose); await firstClose;
+  const outcome = await observed;
+  assert.equal(outcome.completed, undefined); assert.equal(outcome.error.uncertain, true); assert.deepEqual(provider.runtimeInfo(), []);
+});
