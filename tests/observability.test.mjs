@@ -175,3 +175,40 @@ test('application check failure closes its outer observation as ERROR', async ()
     assert.equal(state.queue.jobs[0].status, 'failed'); assert.equal(state.queue.jobs[0].observation.snapshot.spans[0].status, 'ERROR');
   } finally { await app.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test('Tap preserves raw CRLF frames, records usage first and enforces the trusted output cap',async(t)=>{
+  const delta='event: response.output_text.delta\r\ndata: {"type":"response.output_text.delta","delta":"hi"}\r\n\r\n';
+  const terminal=`event: response.completed\r\ndata: ${JSON.stringify({type:'response.completed',response:{status:'completed',model:'fixture',usage:{input_tokens:1,output_tokens:1}}})}\r\n\r\n`;
+  const raw=delta+terminal;let request,record;
+  const tap=createCapabilityTap({upstreamBaseUrl:'http://fixture/v1',gatewayApiKey:'fixture-only',fetchImpl:async(url,options)=>{request=JSON.parse(options.body);const bytes=Buffer.from(raw);return new Response(new ReadableStream({start(controller){for(let i=0;i<bytes.length;i+=7)controller.enqueue(bytes.subarray(i,i+7));controller.close();}}),{headers:{'content-type':'text/event-stream'}});},onGeneration:r=>record=r});
+  await tap.listen();t.after(()=>tap.close());const slot=tap.issue('alice');tap.bind(slot.token,{threadId:'t',turnId:'turn',expectedModel:'fixture',maxOutputTokens:2048});
+  const post=body=>fetch(slot.baseUrl+'/responses',{method:'POST',headers:{authorization:`Bearer ${slot.apiKey}`},body:JSON.stringify(body)});
+  assert.equal((await post({model:'wrong',stream:true})).status,400);assert.equal(request,undefined);
+  const response=await post({model:'fixture',stream:true,max_output_tokens:65536});assert.equal(await response.text(),raw);assert.equal(request.max_output_tokens,2048);assert.equal(record.outputTokens,1);
+});
+
+test('Go model mismatch is rejected before any terminal bytes or usage receipt are forwarded',async(t)=>{
+  let record,seen='';const errors=[];
+  const valid='data: {"type":"response.output_text.delta","delta":"partial"}\n\n';
+  const invalid=`data: ${JSON.stringify({type:'response.completed',response:{status:'completed',model:'unexpected',usage:{input_tokens:1,output_tokens:1}}})}\n\n`;
+  const tap=createCapabilityTap({upstreamBaseUrl:'http://go-gateway:18080/v1',billingProvider:'opencode-go',gatewayApiKey:'fixture-only',fetchImpl:async()=>new Response(new ReadableStream({start(controller){controller.enqueue(Buffer.from(valid));setTimeout(()=>{controller.enqueue(Buffer.from(invalid));controller.close();},15);}}),{headers:{'content-type':'text/event-stream'}}),onGeneration:r=>record=r});
+  await tap.listen();t.after(()=>tap.close());const slot=tap.issue('alice');tap.bind(slot.token,{threadId:'t',turnId:'turn',observation:{headers:()=>({}),child:r=>errors.push(r)}});
+  await assert.rejects(async()=>{const response=await fetch(slot.baseUrl+'/responses',{method:'POST',headers:{authorization:`Bearer ${slot.apiKey}`},body:'{"model":"fixture","stream":true}'});for await(const part of response.body)seen+=Buffer.from(part).toString();});
+  assert.equal(seen,valid);assert.equal(record,undefined);assert.ok(errors.some(r=>r.statusMessage==='MODEL_IDENTITY_MISMATCH'));
+});
+
+test('media Tap accepts bounded binary payloads and retains upstream HTTP rejection statuses',async(t)=>{
+  let calls=0;const tap=createCapabilityTap({upstreamBaseUrl:'http://fixture/v1',gatewayApiKey:'fixture-only',maxRequestBytes:32*1024*1024,fetchImpl:async()=>{calls++;return calls===1?new Response(completion(),{headers:{'content-type':'text/event-stream'}}):new Response('do not forward provider details',{status:429});}});
+  await tap.listen();t.after(()=>tap.close());const slot=tap.issue('alice');tap.bind(slot.token,{threadId:'t',turnId:'turn'});
+  const post=body=>fetch(slot.baseUrl+'/responses',{method:'POST',headers:{authorization:`Bearer ${slot.apiKey}`},body});
+  const accepted=await post(JSON.stringify({model:'fixture',stream:true,input:[{image_url:'data:image/png;base64,'+'A'.repeat(2*1024*1024)}]}));assert.equal(accepted.status,200);await accepted.text();
+  const rejected=await post('{"model":"fixture","stream":true}');assert.equal(rejected.status,429);assert.equal((await rejected.text()).includes('provider details'),false);
+  assert.equal((await post('x'.repeat(32*1024*1024+1))).status,413);assert.equal(calls,2);
+});
+
+test('phone redaction preserves SHA256 and trace identifiers at every streaming split',()=>{
+  const redactor=createRedactor(),phone='13800138000';
+  const hashes=['a'+phone+'b'.repeat(52),'f'+phone+'e'.repeat(20),'1'.repeat(12)+phone+'9'.repeat(41)];
+  for(const value of hashes){assert.ok([32,64].includes(value.length));assert.equal(redactor.text(value),value);const clean=redactor.object({sha256:value,traceId:value});assert.equal(clean.sha256,value);assert.equal(clean.traceId,value);for(let i=0;i<=value.length;i++){const stream=redactor.stream();assert.equal(stream.push(value.slice(0,i))+stream.push(value.slice(i))+stream.flush(),value);}}
+  for(const value of [phone,`Contact: ${phone}.`,`电话${phone}，谢谢`,`+86 ${phone}`,`(${phone})`]){assert.equal(redactor.text(value).includes(phone),false);for(let i=0;i<=value.length;i++){const stream=redactor.stream();assert.equal((stream.push(value.slice(0,i))+stream.push(value.slice(i))+stream.flush()).includes(phone),false);}}
+});

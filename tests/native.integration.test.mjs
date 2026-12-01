@@ -204,3 +204,62 @@ test('closing a native provider settles an active generation and stops its proce
   const outcome = await observed;
   assert.equal(outcome.completed, undefined); assert.equal(outcome.error.uncertain, true); assert.deepEqual(provider.runtimeInfo(), []);
 });
+
+test('actual pinned Codex turns private binary localImage into model-visible input_image', {timeout:60000}, async(t)=>{
+  const { imageAttachment, visionMetadata }=await import('./fixtures/media.mjs');
+  const metadata=visionMetadata('native-fixture-model'),attachment=imageAttachment();
+  const {provider,gateway,dataDir}=await setup(t,{provider:{supportsImages:true,modelMetadata:metadata}});
+  assert.equal(provider.model,'native-fixture-model');assert.equal(provider.capabilities['native-fixture-model'].verified,true);
+  assert.throws(()=>provider.capabilities['native-fixture-model'].inputs.push('foreign'));
+  const deltas=[];const result=await provider.generate(input('alice','image-thread',{attachments:[attachment],onDelta:delta=>deltas.push(delta),expectedDescriptorHash:provider.catalogue.hashFor(provider.catalogue.stable)}));
+  const images=gateway.requests.flatMap(r=>r.body.input||[]).flatMap(i=>i.content||[]).filter(p=>p.type==='input_image');
+  assert.ok(images.length>0);assert.ok(images.every(p=>/^data:image\/png;base64,/.test(p.image_url)));
+  const text=gateway.requests.flatMap(r=>r.body.input||[]).flatMap(i=>i.content||[]).filter(p=>p.type==='input_text').map(p=>p.text).join('\n');assert.equal(text.includes(attachment.base64Content),false);
+  const snapshot=path.join(dataDir,'native',createHash('sha256').update('alice').digest('hex').slice(0,32),'workspace',attachment.path);
+  assert.deepEqual(await readFile(snapshot),Buffer.from(attachment.base64Content,'base64'));
+  assert.ok(deltas.length);assert.equal(deltas.map(d=>d.text).join(''),result.text);assert.ok(deltas.every(d=>d.ownerId==='alice'&&d.threadId==='image-thread'&&d.nativeThreadId===result.nativeThreadId&&d.turnId&&Object.isFrozen(d)));
+  if(process.platform==='linux'&&process.getuid()===0){
+    await provider.generate(input('bob','bob-thread'));const alice=provider.runtimeInfo().find(r=>r.ownerId==='alice'),bob=provider.runtimeInfo().find(r=>r.ownerId==='bob');const stat=await lstat(snapshot);assert.equal(stat.uid,0);assert.equal(stat.gid,alice.uid);assert.equal(stat.mode&0o777,0o440);
+    await promisify(execFile)(process.execPath,['-e',"const fs=require('node:fs'),a=require('node:assert/strict');a.throws(()=>fs.readFileSync(process.argv[1]),{code:'EACCES'});",snapshot],{uid:bob.uid,gid:bob.uid,env:{}});
+  }
+});
+
+test('image read_file is refused and text-only models reject images before native dispatch', {timeout:60000},async(t)=>{
+  const { imageAttachment, visionMetadata }=await import('./fixtures/media.mjs');const attachment=imageAttachment();
+  const plain=await setup(t);await assert.rejects(plain.provider.generate(input('alice','plain',{attachments:[attachment]})),{code:'IMAGE_MODEL_UNSUPPORTED'});assert.equal(plain.gateway.requests.length,0);
+  const {provider,gateway}=await setup(t,{gateway:{readImagePath:attachment.path},provider:{supportsImages:true,modelMetadata:visionMetadata('native-fixture-model')}});
+  const result=await provider.generate(input('alice','read-image',{attachments:[attachment]}));assert.equal(result.tools.some(tool=>tool.name==='read_file'),false);
+  const outputs=gateway.requests.flatMap(r=>r.body.input||[]).filter(i=>i.type==='function_call_output');assert.ok(outputs.some(item=>JSON.stringify(item).includes('Tool execution denied')));assert.equal(JSON.stringify(outputs).includes(attachment.base64Content),false);
+});
+
+test('fast caps preserve explicit model selection and stale descriptor hashes cannot dispatch', {timeout:60000},async(t)=>{
+  const {provider,gateway}=await setup(t,{provider:{fastModel:'native-fast-fixture'}});
+  await assert.rejects(provider.generate(input('alice','wrong',{expectedDescriptorHash:'0'.repeat(64)})),{code:'INVALID_VARIANT'});assert.equal(gateway.requests.length,0);
+  const result=await provider.generate(input('alice','fast',{scene:'fast',selectedModel:'native-fixture-model'}));
+  assert.equal(result.selectedModel,'native-fixture-model');assert.equal(result.usage.maxOutputTokens,2048);assert.equal(result.usage.modelSource,'selected-model/fast-cap');assert.ok(gateway.requests.every(r=>r.body.model==='native-fixture-model'&&r.body.max_output_tokens===2048));
+});
+
+test('native streaming redacts split credentials before every durable delta callback', {timeout:60000},async(t)=>{
+  const token='fixture-parent-key-no-real-credential',answer=`# Safe\nBearer ${token}\nEnd`;
+  const {provider}=await setup(t,{gateway:{answerText:answer,deltaFragments:[...answer]}});const deltas=[];
+  await provider.generate(input('alice','redaction',{onDelta:delta=>deltas.push(delta)}));const text=deltas.map(d=>d.text).join('');assert.equal(text.includes(token),false);assert.match(text,/REDACTED/);
+});
+
+test('a stalled delta sink is bounded, cancelled and releases the owner runtime', {timeout:60000},async(t)=>{
+  const {provider}=await setup(t,{provider:{deltaTimeoutMs:30}});let sinkSignal;
+  await assert.rejects(provider.generate(input('alice','stalled',{onDelta:(delta,{signal})=>{sinkSignal=signal;return new Promise(()=>{});}})),{code:'DELTA_SINK_FAILED'});
+  assert.equal(sinkSignal.aborted,true);assert.equal(provider.runtimeInfo().length,0);
+  const recovered=await provider.generate(input('alice','recovered'));assert.match(recovered.text,/# Native/);
+});
+
+test('cancel during streaming prevents queued callbacks from crossing into another task', {timeout:60000},async(t)=>{
+  const {provider}=await setup(t);const controller=new AbortController();const deltas=[];
+  await assert.rejects(provider.generate(input('alice','cancelled',{signal:controller.signal,onDelta:delta=>{deltas.push(delta);controller.abort();}})),error=>error.uncertain===true);
+  const count=deltas.length;await provider.generate(input('alice','next'));assert.equal(deltas.length,count);assert.ok(deltas.every(d=>d.threadId==='cancelled'));
+});
+
+test('stream queue overflow fails closed before oversized durable delivery', {timeout:60000},async(t)=>{
+  const {provider}=await setup(t,{provider:{maxPendingDeltaBytes:1}});let called=false;
+  await assert.rejects(provider.generate(input('alice','overflow',{onDelta:()=>{called=true;}})),{code:'DELTA_BACKPRESSURE_LIMIT'});
+  assert.equal(called,false);assert.equal(provider.runtimeInfo().length,0);
+});
