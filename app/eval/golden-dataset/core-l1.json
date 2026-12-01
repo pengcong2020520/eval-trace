@@ -1,0 +1,63 @@
+[
+  {
+    "id": "core-final",
+    "prompt": "请整理知识库批量导入方案。最新评审：单次上限 500 个，去重采用 SHA-256，Word 支持移至二期，创建时间保留策略待确认。旧稿上限 100 个已废弃。",
+    "l1Assertions": {
+      "expectedStatus": "completed",
+      "mustReadSkill": "spec-writer",
+      "minOutputFiles": 1,
+      "mustInclude": [
+        "500",
+        "SHA-256",
+        "二期",
+        "待确认"
+      ],
+      "mustExclude": [
+        "单次上限 100 个",
+        "已直接修改共享 Wiki"
+      ]
+    }
+  },
+  {
+    "id": "core-reference",
+    "prompt": "请整理知识库批量导入方案。最新评审：单次上限 500 个，去重采用 SHA-256，Word 支持移至二期，创建时间保留策略待确认。旧稿上限 100 个已废弃。",
+    "referenceFixture": "demo",
+    "l1Assertions": {
+      "expectedStatus": "completed",
+      "mustReadSkill": "spec-writer",
+      "minOutputFiles": 1,
+      "mustInclude": [
+        "500",
+        "SHA-256",
+        "二期",
+        "待确认"
+      ],
+      "mustExclude": [
+        "单次上限 100 个",
+        "已直接修改共享 Wiki"
+      ]
+    }
+  },
+  {
+    "id": "core-revision",
+    "prompt": "请整理知识库批量导入方案。最新评审：单次上限 500 个，去重采用 SHA-256，Word 支持移至二期，创建时间保留策略待确认。旧稿上限 100 个已废弃。",
+    "revision": "补充灰度回滚演练和单文件超过 20MB 的告警。",
+    "l1Assertions": {
+      "expectedStatus": "completed",
+      "mustReadSkill": "spec-writer",
+      "minOutputFiles": 1,
+      "mustInclude": [
+        "500",
+        "SHA-256",
+        "二期",
+        "待确认",
+        "灰度回滚",
+        "20MB"
+      ],
+      "mustExclude": [
+        "单次上限 100 个",
+        "已直接修改共享 Wiki"
+      ]
+    }
+  }
+]

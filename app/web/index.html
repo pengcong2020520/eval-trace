@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Eval Trace — Agent Workbench</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main id="login-screen" class="login-screen">
+    <section class="login-copy">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">e.</span><span>eval trace</span></div>
+      <span class="eyebrow">A small loop. A visible result.</span>
+      <h1>From a first draft<br>to a better next run.</h1>
+      <p>Replay a fixed Agent scenario, review its work, and turn a failure into a repeatable check.</p>
+      <div class="replay-note"><span class="status-dot"></span><div><strong>Deterministic replay · 确定性回放</strong><p>This local workbench uses protocol fixtures. No API key, model charge, or live model claim.</p></div></div>
+    </section>
+    <section class="login-panel">
+      <form id="login-form" class="login-card">
+        <span class="eyebrow">LOCAL WORKSPACE</span>
+        <h2>Choose your seat</h2>
+        <p>Each account has its own sessions and files. The admin account can review feedback.</p>
+        <label for="username">Account</label>
+        <select id="username" name="username"><option value="alice">alice — developer</option><option value="bob">bob — developer</option><option value="admin">admin — reviewer</option></select>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" value="local-demo" autocomplete="current-password" required>
+        <p class="small">Demo password: <code>local-demo</code>. These accounts are for local use.</p>
+        <button class="button primary" type="submit">Open workbench <span aria-hidden="true">↗</span></button>
+        <p id="login-error" class="error-text" role="alert"></p>
+      </form>
+    </section>
+  </main>
+
+  <div id="workbench" hidden>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Eval Trace home"><span class="brand-mark" aria-hidden="true">e.</span><span>eval trace</span></a>
+      <div class="topbar-mode"><span class="status-dot"></span>Deterministic replay <span class="desktop-only">· no live model</span></div>
+      <div class="identity"><span id="viewer-name"></span><button id="logout" class="button quiet" type="button">Sign out</button></div>
+    </header>
+    <nav id="view-tabs" class="view-tabs" aria-label="Workbench views"><button id="work-tab" class="active" type="button">Workbench</button><button id="review-tab" type="button" hidden>Feedback &amp; regression</button></nav>
+    <div id="notice" class="notice" role="status" hidden></div>
+
+    <div id="work-view" class="workspace-grid">
+      <aside class="sidebar">
+        <div class="section-heading"><h2>Your sessions</h2><button id="new-session" class="icon-button" type="button" aria-label="New session" title="New session">+</button></div>
+        <p class="small muted">A separate workspace for your work.</p>
+        <div id="session-list" class="session-list"></div>
+        <div class="sidebar-foot"><span class="eyebrow">REPLAY MODE</span><p>The same fixture-backed request produces a repeatable result.</p><span id="connection-status" class="connection-label">Connecting…</span></div>
+      </aside>
+
+      <main class="task-workspace">
+        <div class="workspace-heading"><div><span class="eyebrow">AGENT WORKBENCH</span><h1 id="session-title">Start with a session</h1></div><span id="task-status" class="pill" data-testid="task-status">Ready</span></div>
+        <ol class="workflow-steps" aria-label="Workflow progress"><li id="outline-step" class="current"><span>01</span> Outline &amp; review</li><li id="deliver-step"><span>02</span> Final artifact</li></ol>
+        <section id="task-output" class="task-output" aria-live="polite">
+          <div id="empty-state" class="empty-state"><span class="empty-symbol" aria-hidden="true">↗</span><h2>Follow one scenario, from draft to delivery.</h2><p>The included fixture drafts an outline, pauses for your review, then writes the final artifact. Keep the prefilled demo prompt; unknown requests fail with REPLAY_TAPE_MISSING.</p></div>
+          <div id="current-reply" class="reply" hidden></div>
+          <div id="checks" class="checks"></div>
+          <div id="tool-history" class="tool-history"></div>
+        </section>
+        <section id="review-controls" class="review-controls" hidden>
+          <div class="review-heading"><span class="review-symbol" aria-hidden="true">✓</span><div><h2>Your review comes next.</h2><p>The machine step has ended. Human waiting is separate from execution time.</p></div></div>
+          <label for="revision-text">Revision instructions</label>
+          <textarea id="revision-text" maxlength="2000" rows="2" placeholder="What would make this outline more useful?"></textarea>
+          <div class="button-row"><button id="confirm-task" class="button primary" type="button">Confirm &amp; finish</button><button id="revise-task" class="button secondary" type="button">Revise outline</button><button id="cancel-task" class="button quiet danger" type="button">Cancel task</button></div>
+          <p id="revision-count" class="small muted"></p>
+        </section>
+        <section id="feedback-controls" class="feedback-controls" hidden>
+          <div><h2>Did this result help?</h2><p class="small muted">Negative feedback creates one review item for this workflow step.</p></div>
+          <label class="sr-only" for="feedback-text">Feedback details</label><input id="feedback-text" maxlength="2000" placeholder="A short reason helps the next reviewer">
+          <div class="button-row"><button id="feedback-up" class="button secondary" type="button">Useful</button><button id="feedback-down" class="button secondary" type="button">Report a problem</button></div>
+          <p id="feedback-result" class="small" role="status"></p>
+        </section>
+        <form id="message-form" class="composer">
+          <label for="prompt">Task instructions</label><textarea id="prompt" rows="3" maxlength="20000" placeholder="Draft a short project brief with goals, constraints, and acceptance checks…" required></textarea>
+          <div id="attachment-list" class="attachment-list"></div>
+          <p class="demo-hint">Fixed replay scenario. Editing the prompt requires a matching tape.</p>
+          <div class="composer-footer"><button id="demo-reference" class="button quiet" type="button">Example reference</button><label class="upload-button" for="upload"><span aria-hidden="true">+</span> Upload<input id="upload" type="file" accept=".md,.txt" hidden></label><button id="send-task" class="button primary" type="submit">Run task <span aria-hidden="true">↗</span></button></div>
+        </form>
+      </main>
+
+      <aside class="artifacts-panel">
+        <div class="section-heading"><h2>Artifacts</h2><span class="pill subtle">outputs/</span></div>
+        <p class="small muted">Created files, with content-bound hashes.</p>
+        <div id="artifact-list" class="artifact-list"></div>
+        <section id="artifact-preview" class="artifact-preview" hidden><div class="section-heading"><h3 id="artifact-name"></h3><button id="download-artifact" class="button quiet" type="button">Download</button></div><pre id="artifact-content" tabindex="0"></pre><label>SHA-256</label><code id="artifact-sha" class="hash"></code></section>
+        <div class="honesty-card"><h3>What you're seeing</h3><p>A fixed fixture with persisted local execution and feedback. Replay token counts are fixture metadata; they are not a live bill or a production quality score.</p></div>
+      </aside>
+    </div>
+
+    <main id="review-view" class="review-view" hidden>
+      <div class="workspace-heading"><div><span class="eyebrow">FEEDBACK → REGRESSION</span><h1>Give a failure a useful next step.</h1><p class="muted">A reviewer-approved assertion makes the lesson executable.</p></div><button id="refresh-review" class="button secondary" type="button">Refresh queue</button></div>
+      <div class="review-grid">
+        <section class="queue-panel"><div class="section-heading"><h2>Review queue</h2><span id="queue-count" class="pill subtle">0</span></div><div id="review-queue"></div></section>
+        <form id="annotation-form" class="annotation-panel">
+          <span class="eyebrow">REVIEWER'S NOTE</span><h2 id="annotation-title">Select a review item</h2><pre id="queue-context" class="queue-context"></pre>
+          <fieldset><legend>Binary verdict</legend><label class="radio-label"><input type="radio" name="verdict" value="0" checked>Fail — needs a correction</label><label class="radio-label"><input type="radio" name="verdict" value="1">Pass — keep as a regression check</label></fieldset>
+          <label for="open-note">Open review note</label><textarea id="open-note" rows="2" required placeholder="Describe the first failure in plain language."></textarea>
+          <label for="corrected-output">Corrected output</label><textarea id="corrected-output" rows="3" required placeholder="One reasonable corrected answer, not the only valid wording."></textarea>
+          <div class="assertion-box"><h3>Executable L1 assertion</h3><p class="small muted">Keep the rule specific enough to catch the failure and flexible enough to accept another good answer.</p><label for="must-include">Output must include</label><input id="must-include" placeholder="A required phrase or section"><label for="must-exclude">Output must exclude</label><input id="must-exclude" placeholder="An incorrect or forbidden phrase"><label for="must-read-skill">Required skill</label><input id="must-read-skill" placeholder="Optional exact skill name"><p class="small muted">Expected terminal status: <code>completed</code></p></div>
+          <button id="save-annotation" class="button primary" type="submit" disabled>Save regression case</button><p id="annotation-result" role="status" class="small"></p>
+        </form>
+      </div>
+      <section class="dataset-panel"><div class="section-heading"><h2>Regression dataset</h2><span id="dataset-count" class="pill subtle">0</span></div><p class="small muted">Every case carries a reviewer note and an executable assertion.</p><div id="dataset-list"></div></section>
+    </main>
+    <footer class="footer"><span>Eval Trace · local MVP</span><span>Inspect the work. Keep the lesson.</span></footer>
+  </div>
+</body>
+</html>

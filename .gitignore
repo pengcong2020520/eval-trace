@@ -2,3 +2,11 @@
 .env
 .env.*
 !.env.example
+.project-inputs/
+node_modules/
+.data/
+artifacts/
+test-results/
+playwright-report/
+__pycache__/
+*.pyc
