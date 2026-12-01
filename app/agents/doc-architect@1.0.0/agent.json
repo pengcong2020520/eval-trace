@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "1.0",
+  "agent": {
+    "id": "doc-architect",
+    "name": "Documentation architect",
+    "version": "1.0.0"
+  },
+  "role": "role.md",
+  "skills": [
+    {
+      "id": "spec-writer",
+      "path": "skills/spec-writer/SKILL.md"
+    }
+  ],
+  "execution": {
+    "sandbox": "read-only",
+    "approvalPolicy": "never",
+    "nativeShell": false,
+    "nativeFileWrite": false
+  },
+  "tools": [
+    "skill_read",
+    "read_file",
+    "list_files",
+    "write_file",
+    "kb_search",
+    "kb_read",
+    "kb_submit_revision",
+    "propose_task"
+  ],
+  "workflow": {
+    "id": "write-spec",
+    "steps": [
+      {
+        "id": "outline",
+        "confirm": true,
+        "writes": [
+          "drafts"
+        ],
+        "checks": [
+          "file-exists",
+          "format"
+        ]
+      },
+      {
+        "id": "final",
+        "confirm": false,
+        "writes": [
+          "outputs"
+        ],
+        "checks": [
+          "file-exists",
+          "format"
+        ]
+      }
+    ]
+  },
+  "scenes": {
+    "quality": {
+      "maxOutputTokens": 8192
+    },
+    "fast": {
+      "maxOutputTokens": 2048
+    }
+  }
+}

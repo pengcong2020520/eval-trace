@@ -23,11 +23,12 @@ export function createCapabilityTap({ upstreamBaseUrl, gatewayApiKey, billingPro
     return { token, apiKey, get baseUrl() { if (!port) throw new Error('Tap not started'); return `http://127.0.0.1:${port}/rt/${token}/v1`; } };
   }
   function revoke(token) { const slot = slots.get(token); if (slot?.active) slot.active.controller.abort(); slots.delete(token); }
-  function bind(token, { threadId, turnId, observation }) {
+  function bind(token, { threadId, turnId, observation, expectedModel = null, maxOutputTokens = null }) {
     const slot = slots.get(token);
     if (!slot || !threadId || !turnId) throw new Error('Active runtime slot and exact turn are required');
     if (slot.active) throw Object.assign(new Error('Owner already has an active turn'), { code: 'RUNTIME_BUSY' });
-    const active = { threadId, turnId, observation, controller: new AbortController() }; slot.active = active;
+    if (maxOutputTokens !== null && (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 65536)) throw new TypeError('Invalid trusted output cap');
+    const active = { threadId, turnId, observation, expectedModel, maxOutputTokens, controller: new AbortController() }; slot.active = active;
     return () => { if (slot.active === active) { active.controller.abort(); slot.active = null; } };
   }
   async function handle(req, res) {
@@ -52,31 +53,18 @@ export function createCapabilityTap({ upstreamBaseUrl, gatewayApiKey, billingPro
       let input;
       try { const raw = Buffer.concat(chunks); input = JSON.parse((req.headers['content-encoding'] === 'gzip' ? gunzipSync(raw, { maxOutputLength: maxRequestBytes }) : raw).toString('utf8')); } catch { return responseError(res, 400, 'INVALID_MODEL_REQUEST'); }
       if (!input || typeof input !== 'object' || input.stream !== true) return responseError(res, 400, 'STREAM_REQUIRED');
+      if (active.expectedModel && input.model !== active.expectedModel) return responseError(res, 400, 'REQUESTED_MODEL_MISMATCH');
+      if (active.maxOutputTokens !== null) input.max_output_tokens = active.maxOutputTokens;
       const startMs = Date.now();
       const forwarded = await fetchImpl(new URL(`${upstream.pathname.replace(/\/$/, '')}/responses`, upstream.origin), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', authorization: `Bearer ${gatewayApiKey}`,
         'user-agent': 'eval-trace/0.2.0', 'x-opencode-session': createHash('sha256').update(`${slot.ownerId}:${active.threadId}`).digest('hex'), ...active.observation?.headers() }, body: JSON.stringify(input), signal, redirect: 'error' });
-      if (!forwarded.ok) { await forwarded.body?.cancel(); return responseError(res, 502, 'MODEL_UPSTREAM_REJECTED'); }
+      if (!forwarded.ok) { await forwarded.body?.cancel(); return responseError(res, forwarded.status, 'MODEL_UPSTREAM_REJECTED'); }
       if (!forwarded.body || !forwarded.headers.get('content-type')?.includes('text/event-stream')) return responseError(res, 502, 'MODEL_STREAM_REQUIRED');
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
-      let buffer = '', firstDeltaMs = null, completed = null;
-      const decoder = new TextDecoder();
-      for await (const chunk of forwarded.body) {
-        signal.throwIfAborted();
-        if (!res.write(chunk)) await once(res, 'drain', { signal });
-        buffer = (buffer + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, '\n');
-        let boundary;
-        while ((boundary = buffer.indexOf('\n\n')) >= 0) {
-          const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
-          if (Buffer.byteLength(frame) > maxFrameBytes) throw Object.assign(new Error('SSE frame is too large'), { code: 'MODEL_FRAME_TOO_LARGE' });
-          const data = frame.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('\n');
-          if (!data || data === '[DONE]') continue;
-          let event; try { event = JSON.parse(data); } catch { throw Object.assign(new Error('Malformed SSE event'), { code: 'MODEL_EVENT_INVALID' }); }
-          if (event.type === 'response.output_text.delta' && firstDeltaMs === null) firstDeltaMs = Date.now();
-          if (['response.completed', 'response.incomplete', 'response.failed'].includes(event.type)) completed = event.response;
-        }
-        if (Buffer.byteLength(buffer) > maxFrameBytes) throw Object.assign(new Error('SSE frame is too large'), { code: 'MODEL_FRAME_TOO_LARGE' });
-      }
+      let buffer = Buffer.alloc(0), firstDeltaMs = null, recorded = false;
+      function recordCompletion(completed) {
       if (!completed || completed.status !== 'completed') throw Object.assign(new Error('No valid model completion frame'), { code: 'MODEL_STREAM_INCOMPLETE' });
+      if ((directGo || configuredGoProxy) && completed.model !== input.model) throw Object.assign(new Error('Go returned another model'), { code: 'MODEL_IDENTITY_MISMATCH' });
       const usage = completed.usage || {}, endMs = Date.now();
       const inputTokens = Number(usage.input_tokens), outputTokens = Number(usage.output_tokens), cachedInputTokens = Number(usage.input_tokens_details?.cached_tokens || 0), reasoningTokens = Number(usage.output_tokens_details?.reasoning_tokens || 0);
       if ([inputTokens, outputTokens, cachedInputTokens, reasoningTokens].some((value) => !Number.isFinite(value) || value < 0) || cachedInputTokens > inputTokens || reasoningTokens > outputTokens) throw Object.assign(new Error('Invalid model token counts'), { code: 'MODEL_USAGE_INVALID' });
@@ -94,6 +82,29 @@ export function createCapabilityTap({ upstreamBaseUrl, gatewayApiKey, billingPro
         'gen_ai.usage.output_tokens': outputTokens, 'gen_ai.usage.reasoning_tokens': reasoningTokens, 'latency.ttft_ms': record.ttftMs === null ? 'unavailable' : record.ttftMs,
         'gen_ai.response.finish_reasons': ['stop'], 'gen_ai.reasoning.mode': (completed.output || []).some((item) => item.type === 'reasoning' && item.summary?.length) ? 'summary' : 'unavailable' } });
       onGeneration(record);
+      recorded = true;
+      }
+      for await (const chunk of forwarded.body) {
+        signal.throwIfAborted(); buffer = Buffer.concat([buffer, chunk]);
+        while (true) {
+          const lf = buffer.indexOf('\n\n'), crlf = buffer.indexOf('\r\n\r\n');
+          const boundary = lf < 0 ? crlf : crlf < 0 ? lf : Math.min(lf, crlf);
+          if (boundary < 0) break;
+          const width = boundary === crlf ? 4 : 2, rawFrame = buffer.subarray(0, boundary + width);
+          if (rawFrame.length > maxFrameBytes) throw Object.assign(new Error('SSE frame is too large'), { code: 'MODEL_FRAME_TOO_LARGE' });
+          const data = rawFrame.toString('utf8').split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('\n');
+          if (data && data !== '[DONE]') {
+            let event; try { event = JSON.parse(data); } catch { throw Object.assign(new Error('Malformed SSE event'), { code: 'MODEL_EVENT_INVALID' }); }
+            if (event.type === 'response.output_text.delta' && firstDeltaMs === null) firstDeltaMs = Date.now();
+            if (['response.completed','response.incomplete','response.failed'].includes(event.type)) { if (recorded) throw new Error('Duplicate completion frame'); recordCompletion(event.response); }
+          }
+          // Validate the terminal frame before any of its bytes reach Codex, preserving raw SSE framing.
+          if (!res.write(rawFrame)) await once(res, 'drain', { signal });
+          buffer = buffer.subarray(boundary + width);
+        }
+        if (buffer.length > maxFrameBytes) throw Object.assign(new Error('SSE frame is too large'), { code: 'MODEL_FRAME_TOO_LARGE' });
+      }
+      if (!recorded || buffer.toString('utf8').trim()) throw Object.assign(new Error('No complete terminal stream'), { code: 'MODEL_STREAM_INCOMPLETE' });
       res.end();
     } catch (error) {
       active.observation?.child({ name: 'invoke-codex-generation', startMs: Date.now(), endMs: Date.now(), status: 'ERROR', statusMessage: redactor.text(String(error.code || 'TAP_STREAM_FAILED')), attributes: {} });
