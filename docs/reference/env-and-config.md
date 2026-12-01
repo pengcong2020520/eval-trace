@@ -13,3 +13,5 @@ The MVP is a local replay application. Its demo accounts are demonstration data.
 Node.js 24 is required for the built-in SQLite implementation. Browser tests use the exact locked Playwright version. Workspaces, local credentials and generated evidence are ignored by Git.
 
 The data service accepts its PostgreSQL pool, node role, shared instance ID and current shard/control epochs as constructor options. It does not read a hidden database URL or create production owners automatically. See [database contracts](db-schema-and-sharding.md) and [service options](rollout-services.md).
+
+`BROWSER_TEST_CHANNEL=chrome` selects the preinstalled Chrome browser in CI; local macOS uses Chrome by default. No model key is involved.

@@ -37,8 +37,10 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - run: google-chrome --version
       - run: npm run test:browser
+        env:
+          BROWSER_TEST_CHANNEL: chrome
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

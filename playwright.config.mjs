@@ -10,7 +10,7 @@ export default defineConfig({
   workers: 1,
   timeout: 30000,
   reporter: [['list'], ['html', { open: 'never' }]],
-  use: { baseURL: browserBase, trace: 'retain-on-failure', ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) },
+  use: { baseURL: browserBase, trace: 'retain-on-failure', ...((process.platform === 'darwin' || process.env.BROWSER_TEST_CHANNEL === 'chrome') ? { channel: 'chrome' } : {}) },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
     { name: 'mobile', use: { ...devices['iPhone 13'], defaultBrowserType: 'chromium' } }
