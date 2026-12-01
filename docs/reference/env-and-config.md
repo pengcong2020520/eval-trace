@@ -26,6 +26,12 @@
 | `PATH` | Inherited path | Native executable lookup environment | Allowlisted runtime variable |
 | `DATABASE_URL` | Never forwarded | Assert credential absence in child | Parent-only credential |
 | `NODE_OPTIONS` | Never forwarded | Prevent inherited Node injection | Forbidden runtime variable |
+| `OPENCODE_API_KEY` | Secret / required for Go | Real vendor key in egress service | Parent-side secret |
+| `OPENCODE_GO_URL` | URL / approved Go endpoint | Go inference base URL | Security boundary |
+| `GATEWAY_PORT` | Integer / 18080 | Egress listener port | Public configuration |
+| `GATEWAY_HOST` | Address / 127.0.0.1 | Egress listener interface | Security boundary |
+| `GATEWAY_MAX_REQUEST_BYTES` | Integer / 1 MiB; cap 32 MiB | Bounded model request body | Capacity boundary |
+| `GATEWAY_MAX_CONCURRENT` | Integer / 8; cap 32 | Active authenticated requests | Capacity boundary |
 
 The MVP is a local replay application. Its demo accounts are demonstration data. No external model key is required or consumed.
 
@@ -36,3 +42,4 @@ The data service accepts its PostgreSQL pool, node role, shared instance ID and 
 `BROWSER_TEST_CHANNEL=chrome` selects the preinstalled Chrome browser in CI; local macOS uses Chrome by default. No model key is involved.
 
 Native details and unknown-price behavior are listed in [runtime-observability.md](runtime-observability.md). The native child receives an explicit runtime environment, not the parent's full environment. Gateway and account credentials remain in the parent.
+Go inference defaults to `https://opencode.ai/inference/go/openai/v1`. The gateway validates that exact HTTPS endpoint and model. Its public model catalog maps to the separate official `/inference/go/v1/models` endpoint. Credentials are never included in health, model metadata or receipts. See [Go setup](../guides/opencode-go.md).
