@@ -18,6 +18,10 @@ export function createRedactor({ secrets = [], maxDepth = 32, maxPendingChars = 
     if (typeof value !== 'string') return value;
     let out = value;
     for (const secret of known) out = out.split(secret).join(MASK);
+    out = out.replace(/data:image\/[a-zA-Z0-9.+-]+;base64,([A-Za-z0-9+/=]+)/g, (uri, encoded) => {
+      const bytes = Buffer.from(encoded, 'base64');
+      return `inline_image_sha256:${createHash('sha256').update(bytes).digest('hex')}:bytes=${bytes.byteLength}`;
+    });
     for (const [pattern, replacement] of RULES) out = out.replace(pattern, replacement);
     return out;
   }
@@ -81,3 +85,4 @@ export function createRedactor({ secrets = [], maxDepth = 32, maxPendingChars = 
 }
 
 export const redact = createRedactor();
+import { createHash } from 'node:crypto';

@@ -34,8 +34,20 @@ export function createObservability({ endpoint = null, headers = {}, fetchImpl =
   const counters = { sent: 0, dropped: 0, failed: 0, queued: 0, queuedBytes: 0 };
   let closing = false, inFlight = null;
   function enqueue(input) {
-    const span = redactor.object(input), size = Buffer.byteLength(JSON.stringify(span));
+    let span = redactor.object(input), size = Buffer.byteLength(JSON.stringify(span));
     if (!endpoint || closing) return;
+    if (size > maxSpanBytes) {
+      const originalBytes = size;
+      const payloads = new Set(['langfuse.trace.input', 'langfuse.trace.output', 'langfuse.observation.input', 'langfuse.observation.output', 'tool.raw_arguments', 'gen_ai.reasoning']);
+      for (const cap of [8192, 2048, 512, 128, 32]) {
+        const attributes = { ...span.attributes, 'payload.truncated': true, 'payload.original_bytes': originalBytes };
+        for (const [key, text] of Object.entries(attributes)) if (payloads.has(key) && typeof text === 'string' && Buffer.byteLength(text) > cap) {
+          attributes[key] = Buffer.from(text, 'utf8').subarray(0, cap).toString('utf8').replace(/\uFFFD$/, '') + '\n[TRUNCATED PAYLOAD]';
+        }
+        span = { ...span, attributes }; size = Buffer.byteLength(JSON.stringify(span));
+        if (size <= maxSpanBytes) break;
+      }
+    }
     if (size > maxSpanBytes || size > maxQueueBytes) { counters.dropped++; return; }
     while (queue.length && (queue.length >= maxQueue || counters.queuedBytes + size > maxQueueBytes)) { counters.queuedBytes -= queue.shift().size; counters.dropped++; }
     queue.push({ span, size }); counters.queued = queue.length; counters.queuedBytes += size;
@@ -61,17 +73,22 @@ export function createObservability({ endpoint = null, headers = {}, fetchImpl =
   function startStep(meta) {
     const identity = ids(), startMs = Date.now(), children = [];
     const attributes = redactor.object(Object.fromEntries(Object.entries({ 'langfuse.user.id': meta.ownerId, 'langfuse.session.id': meta.threadId, 'langfuse.environment': meta.environment || 'production', 'langfuse.version': meta.agentHash || 'unknown', 'langfuse.trace.metadata.step_id': meta.step, 'langfuse.trace.metadata.revise_count': meta.reviseCount || 0 }).filter(([key]) => whitelist.has(key))));
+    attributes['langfuse.observation.metadata.step_id'] = String(meta.step);
+    attributes['langfuse.observation.metadata.revise_count'] = Number(meta.reviseCount || 0);
+    attributes['langfuse.observation.metadata.step'] = String(meta.step);
+    attributes['langfuse.observation.metadata.reviseCount'] = Number(meta.reviseCount || 0);
     let ended = false;
     return {
       ...identity,
       setVersion(hash) { if (ended) throw new Error('Observation step ended'); attributes['langfuse.version'] = redactor.text(String(hash)); },
-      headers: () => ({ traceparent: `00-${identity.traceId}-${identity.spanId}-01`, baggage: Object.entries(attributes).map(([key, item]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`).join(',') }),
+      headers: () => ({ traceparent: `00-${identity.traceId}-${identity.spanId}-01`, baggage: Object.entries(attributes).filter(([key]) => whitelist.has(key)).map(([key, item]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`).join(',') }),
       child(record) { if (ended) return false; const span = { ...record, ...identity, spanId: record.spanId || ids().spanId, parentSpanId: identity.spanId, attributes: { ...attributes, ...record.attributes } }; children.push(redactor.object(span)); enqueue(span); return true; },
       end({ status = 'OK', output = '', error = null } = {}) {
         if (ended) throw new Error('Observation step already ended'); ended = true;
         const endMs = Date.now();
         const root = { ...identity, name: 'workflow-step-execute', startMs, endMs, status, statusMessage: error ? redactor.text(String(error.code || 'STEP_FAILED')) : '',
-          links: meta.previousTrace ? [meta.previousTrace] : [], attributes: { ...attributes, 'langfuse.trace.input': JSON.stringify(redactor.object(meta.input)), 'langfuse.trace.output': redactor.text(output), 'latency.step_exec_ms': endMs - startMs, 'latency.queue_wait_ms': Math.max(0, startMs - (meta.queuedAtMs || startMs)) } };
+          links: meta.previousTrace ? [meta.previousTrace] : [], attributes: { ...attributes, 'langfuse.observation.type': 'agent', 'langfuse.trace.input': JSON.stringify(redactor.object(meta.input)), 'langfuse.trace.output': redactor.text(output),
+            'langfuse.observation.input': JSON.stringify(redactor.object(meta.input)), 'langfuse.observation.output': redactor.text(output), 'latency.step_exec_ms': endMs - startMs, 'latency.queue_wait_ms': Math.max(0, startMs - (meta.queuedAtMs || startMs)) } };
         enqueue(root);
         return { ...identity, elapsedMs: endMs - startMs, snapshot: boundedSnapshot([redactor.object(root), ...children.slice(0, 12)], snapshotCapBytes) };
       },

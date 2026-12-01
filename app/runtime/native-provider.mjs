@@ -125,7 +125,8 @@ export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, 
       return onToolCall({ tool: p.tool, arguments: args, callId: p.callId }, context);
     }
     active.tools.push({ name: p.tool, ...(p.tool === 'skill_read' ? { skillName: 'spec-writer' } : { path: args.path }), status: 'completed', sha256: hash(text), callId: p.callId });
-    active.observation.child({ name: `tool-${p.tool.replace(/_/g, '-')}`, startMs, endMs: Date.now(), status: 'OK', attributes: { 'langfuse.observation.type': 'tool', 'gen_ai.tool.call.id': p.callId, 'tool.raw_arguments': JSON.stringify(observability.redactor.object(args)), 'tool.side_effect': 'read', 'tool.payload_bytes': Buffer.byteLength(text) } });
+    active.observation.child({ name: `tool-${p.tool.replace(/_/g, '-')}`, startMs, endMs: Date.now(), status: 'OK', attributes: { 'langfuse.observation.type': 'tool', 'gen_ai.tool.call.id': p.callId, 'tool.raw_arguments': JSON.stringify(observability.redactor.object(args)),
+      'langfuse.observation.input': JSON.stringify(observability.redactor.object(args)), 'langfuse.observation.output': observability.redactor.text(text), 'tool.side_effect': 'read', 'tool.payload_bytes': Buffer.byteLength(text) } });
     return { success: true, contentItems: [{ type: 'inputText', text }] };
   }
   async function acquire(ownerId, variant) {

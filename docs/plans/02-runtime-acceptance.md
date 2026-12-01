@@ -22,7 +22,9 @@ git diff --check
 
 The local gate passes syntax, node tests, HTTP smoke, feedback-to-assertion E2E, desktop/mobile browser journeys, offline L1 evaluation, documentation checks and packaged-application smoke.
 
-The original package passed 33 node tests before integration. After rebasing onto main's merged data package, the combined node suite contains 52 tests: 51 pass on macOS and one Linux-specific test is explicitly skipped. The separate Docker gate runs 11 native tests with no skipped tests. It uses a handwritten model gateway and the real locked Codex binary. The replay L1 suite passes three cases; its injected broken-output gate is exercised by the HTTP E2E.
+The original package passed 33 node tests before integration. After rebasing onto main's merged data package and adding V4 IO and payload-retention contracts, the combined node suite contains 53 tests: 52 pass on macOS and one Linux-specific test is explicitly skipped. The separate Docker gate runs 11 native tests with no skipped tests. It uses a handwritten model gateway and the real locked Codex binary. The replay L1 suite passes three cases; its injected broken-output gate is exercised by the HTTP E2E.
+
+V4 root, generation and read-tool observation IO is populated. Root tests check nonempty input/output and real redaction markers. Oversize known payloads retain latency and token metadata with explicit UTF-8 clipping markers; inline image data becomes a SHA reference instead of a base64 telemetry blob.
 
 The rebase retains PostgreSQL `8.23.1`, Codex `0.154.0`, the PostgreSQL integration job, preinstalled Chrome testing, the native Linux job and the core-only zero-key tutorial. The bilingual README source hash passes its existing guard.
 

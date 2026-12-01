@@ -34,6 +34,10 @@ const input = (ownerId, threadId = 'thread-1', extra = {}) => ({ ownerId, thread
 test('actual locked Codex executes dynamic skill RPC and resumes its native history', { timeout: 60000 }, async (t) => {
   const { provider, gateway } = await setup(t);
   const first = await provider.generate(input('alice'));
+  const rootAttributes = first.observation.snapshot.spans[0].attributes;
+  assert.ok(rootAttributes['langfuse.observation.input']); assert.ok(rootAttributes['langfuse.observation.output']);
+  const generations = first.observation.snapshot.spans.filter((span) => span.attributes['langfuse.observation.type'] === 'generation');
+  assert.equal(generations.length, 2); assert.ok(generations.every((span) => span.attributes['langfuse.observation.input'] && span.attributes['langfuse.observation.output']));
   assert.match(first.text, /OWNER_MARKER_alice/);
   assert.equal(first.tools[0].skillName, 'spec-writer'); assert.equal(first.tools[0].status, 'completed'); assert.match(first.tools[0].sha256, /^[a-f0-9]{64}$/);
   assert.equal(first.usage.source, 'native-protocol-fixture'); assert.equal(first.usage.inputTokens, 2000); assert.equal(first.usage.outputTokens, 600); assert.ok(first.usage.estimatedCost > 0);

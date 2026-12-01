@@ -55,12 +55,14 @@ Implementations: [redaction.mjs](../../app/observability/redaction.mjs) and [bri
 | Custom secret length | 8192 characters | Reject invalid configuration |
 | Unresolved stream segment | 16384 characters | Mask overflow and consume its continuation |
 | Export queue | 2048 spans / 8 MiB | Drop oldest records; increment counters |
-| Individual queued span | 32768 bytes | Reject oversized record; increment drops |
+| Individual queued span | 32768 bytes | Clip known IO payloads; retain causal metadata |
 | Export batch | 128 spans | Separate asynchronous request |
 | Export timeout | 4 seconds | Count failed records |
 | Stored snapshot | 16384 bytes / at most 12 children | Clip attributes; mark truncation |
 
-Snapshots are compact diagnostic summaries. They are not lossless full payload archives. Cycles and sensitive object keys are masked; exception causes are traversed safely. Streaming cursors refer to raw input rather than shortened masked text.
+Snapshots are compact diagnostic summaries. They are not lossless full payload archives. Oversize input/output/raw-argument/reasoning attributes are clipped at UTF-8 boundaries with `payload.truncated` and `payload.original_bytes` markers. Latency, token counts and causal IDs are retained; irreducibly oversized metadata is still rejected. Inline image data URIs become SHA-256 references with decoded byte counts. Cycles and sensitive object keys are masked; exception causes are traversed safely. Streaming cursors refer to raw input rather than shortened masked text.
+
+Root spans carry `langfuse.observation.input/output` and observation metadata `step`/`reviseCount`, alongside legacy aliases. Generation and controlled read-tool spans also carry observation IO. These keys are tested for nonempty input/output and actual redaction markers; absence of a secret from an empty field is not accepted as redaction evidence.
 
 The exporter exposes `sent`, `failed`, `dropped`, `queued` and `queuedBytes`. Failed batches are counted rather than reported as sent. Legacy trace-resource lookup requires explicit verified support and `eventsOnly=false` before interpreting `404` as absence. An unsupported `events_only` legacy route may return `404` for existing traces, so it is rejected by default. A trusted V2 adapter may supply `lookupTrace(traceId)` returning `{api:'observations-v2',verified:true,exists:boolean}`; only verified absence permits ingestion. Authentication or service failures never prove absence. OTLP partial rejection is also a failure.
 

@@ -58,14 +58,33 @@ test('OTLP export caps records and bytes, reports failures and exports safe payl
 
 test('step trace ends before human waiting, snapshots stay bounded and links preserve causality', async () => {
   const obs = createObservability();
-  const first = obs.startStep({ ownerId: 'alice', threadId: 'thread', step: 'outline', input: { text: 'hello' } });
+  const first = obs.startStep({ ownerId: 'alice', threadId: 'thread', step: 'outline', input: { text: 'hello Bearer fixture-secret-to-redact' } });
   for (let index = 0; index < 50; index++) first.child({ name: 'tool-read-file', spanId: index.toString(16).padStart(16, '0'), startMs: 1, endMs: 2, attributes: { output: '中'.repeat(10000) } });
   const ended = first.end({ output: 'outline' });
+  const v4 = ended.snapshot.spans[0].attributes;
+  assert.ok(v4['langfuse.observation.input']); assert.ok(v4['langfuse.observation.output']);
+  assert.match(v4['langfuse.observation.input'], /REDACTED/); assert.equal(v4['langfuse.observation.input'].includes('fixture-secret-to-redact'), false);
+  assert.equal(v4['langfuse.observation.metadata.step'], 'outline'); assert.equal(v4['langfuse.observation.metadata.reviseCount'], 0);
   assert.ok(Buffer.byteLength(JSON.stringify(ended.snapshot)) <= 16384); assert.equal(first.child(sampleSpan()), false);
   await new Promise((resolve) => setTimeout(resolve, 25));
   const next = obs.startStep({ ownerId: 'alice', threadId: 'thread', step: 'final', previousTrace: { traceId: ended.traceId, spanId: ended.spanId } }).end({ output: 'final' });
   assert.notEqual(next.traceId, ended.traceId); assert.deepEqual(JSON.parse(JSON.stringify(next.snapshot.spans[0].links)), [{ traceId: ended.traceId, spanId: ended.spanId }]);
   assert.ok(next.elapsedMs < 25); await obs.close();
+});
+
+test('oversize IO keeps causal latency and usage metadata with explicit UTF-8 clipping', async () => {
+  let payload;
+  const obs = createObservability({ endpoint: 'http://fixture/v1/traces', maxSpanBytes: 4096, flushIntervalMs: 0, fetchImpl: async (url, request) => { payload = JSON.parse(request.body); return new Response('{}'); } });
+  obs.enqueue({ ...sampleSpan(), attributes: { 'langfuse.observation.input': '中'.repeat(30000), 'langfuse.observation.output': 'answer', 'latency.ttft_ms': 24, 'gen_ai.usage.input_tokens': 5000 } });
+  assert.equal(obs.counters.queued, 1); assert.equal(obs.counters.dropped, 0); await obs.flush();
+  const span = payload.resourceSpans[0].scopeSpans[0].spans[0];
+  const attributes = Object.fromEntries(span.attributes.map(({ key, value }) => [key, value.stringValue ?? value.doubleValue ?? value.boolValue]));
+  assert.equal(attributes['latency.ttft_ms'], 24); assert.equal(attributes['gen_ai.usage.input_tokens'], 5000); assert.equal(attributes['payload.truncated'], true);
+  assert.ok(attributes['payload.original_bytes'] > 4096); assert.match(attributes['langfuse.observation.input'], /TRUNCATED PAYLOAD/); assert.equal(attributes['langfuse.observation.input'].includes('\uFFFD'), false);
+  const encoded = Buffer.from('handwritten image-byte fixture').toString('base64');
+  const clean = obs.redactor.object({ image_url: `data:image/png;base64,${encoded}` });
+  assert.match(clean.image_url, /^inline_image_sha256:[a-f0-9]{64}:bytes=/); assert.equal(clean.image_url.includes(encoded), false);
+  await obs.close();
 });
 
 test('late hydration requires a real 404, never an authorization or service failure', async () => {
