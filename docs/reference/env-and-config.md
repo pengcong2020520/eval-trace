@@ -7,6 +7,25 @@
 | `APP_HOST` | Address / 127.0.0.1 | HTTP bind address | Security boundary |
 | `CI` | Boolean / unset | Test runner environment | Public configuration |
 | `BROWSER_TEST_PORT` | Integer / 4327 | Isolated browser test server | Test-only configuration |
+| `BROWSER_TEST_CHANNEL` | chrome or unset | Use preinstalled CI Chrome | Test-only configuration |
+| `APP_PROVIDER` | replay or native / replay | Select the explicit provider | Security boundary |
+| `APP_ADMIN_PASSWORD` | Secret / required in native | Provision protected administrator | Parent-only credential |
+| `APP_EVAL_PASSWORD` | Secret / native eval only | Fixed evaluation account password | Parent-only credential |
+| `AGENT_EVAL_RESET_SECRET` | Secret / unset | Enable fixed-slot reset and leases | Parent-only capability |
+| `AGENT_GATEWAY_URL` | URL / required in native | Bifrost `/openai/v1` base | Deployment configuration |
+| `AGENT_GATEWAY_KEY` | Secret / required in native | Authorize parent-to-gateway calls | Never passed to Codex |
+| `CODEX_MODEL` | String / required in native | Provider-prefixed quality model | Model configuration |
+| `CODEX_FAST_MODEL` | String / unset | Optional fast scene model | Model configuration |
+| `MODEL_INPUT_COST_PER_MILLION` | Nonnegative number / unset | Uncached input rate | Pricing provenance |
+| `MODEL_CACHED_INPUT_COST_PER_MILLION` | Nonnegative number / unset | Cached input rate | Pricing provenance |
+| `MODEL_OUTPUT_COST_PER_MILLION` | Nonnegative number / unset | Output rate | Pricing provenance |
+| `MODEL_PRICING_CURRENCY` | CNY or USD / CNY | Unit of complete pricing rates | Pricing provenance |
+| `MODEL_BILLING_PROVIDER` | opencode-go or unset | Trust the configured Go sidecar billing | Parent-only provenance configuration |
+| `OTEL_TRACES_URL` | URL / unset | Optional OTLP HTTP receiver | Observation configuration |
+| `OTEL_INGEST_TOKEN` | Secret / unset | Authenticate parent-to-Collector export | Never passed to Codex |
+| `PATH` | Inherited path | Native executable lookup environment | Allowlisted runtime variable |
+| `DATABASE_URL` | Never forwarded | Assert credential absence in child | Parent-only credential |
+| `NODE_OPTIONS` | Never forwarded | Prevent inherited Node injection | Forbidden runtime variable |
 
 The MVP is a local replay application. Its demo accounts are demonstration data. No external model key is required or consumed.
 
@@ -15,3 +34,5 @@ Node.js 24 is required for the built-in SQLite implementation. Browser tests use
 The data service accepts its PostgreSQL pool, node role, shared instance ID and current shard/control epochs as constructor options. It does not read a hidden database URL or create production owners automatically. See [database contracts](db-schema-and-sharding.md) and [service options](rollout-services.md).
 
 `BROWSER_TEST_CHANNEL=chrome` selects the preinstalled Chrome browser in CI; local macOS uses Chrome by default. No model key is involved.
+
+Native details and unknown-price behavior are listed in [runtime-observability.md](runtime-observability.md). The native child receives an explicit runtime environment, not the parent's full environment. Gateway and account credentials remain in the parent.
