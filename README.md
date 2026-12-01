@@ -49,7 +49,7 @@ flowchart TB
 In a cloned checkout, with Node.js 24 or later:
 
 ```bash
-node --test tests/*.test.mjs
+node --test tests/replay.test.mjs tests/runtime.test.mjs
 node app/scripts/offline-eval.mjs
 node scripts/smoke.mjs
 ```

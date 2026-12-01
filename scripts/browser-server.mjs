@@ -7,7 +7,7 @@ import { createReplayProvider } from '../app/runtime/replay-provider.mjs';
 const dataDir = await mkdtemp(join(tmpdir(), 'eval-trace-browser-'));
 const provider = await createReplayProvider();
 const app = await createApplication({ dataDir, provider });
-await app.listen(4327);
+await app.listen(Number(process.env.BROWSER_TEST_PORT || 4327));
 let stopping = false;
 async function stop() {
   if (stopping) return;
