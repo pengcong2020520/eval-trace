@@ -1,0 +1,28 @@
+# Local UI and HTTP contracts
+
+All data routes require a Bearer token. The server derives the owner from that token. Unknown or foreign sessions return 404; administrator-only routes return 403 to ordinary users.
+
+| Route | Contract |
+| --- | --- |
+| `POST /auth/login` | Demo username/password → token and viewer |
+| `GET /auth/me` | Authenticated viewer |
+| `POST /auth/logout` | Revoke the current token |
+| `POST /sessions` | Create an owner session |
+| `GET /sessions` | List the owner's sessions |
+| `POST /messages` | Idempotent task submission |
+| `GET /state?threadId=` | Execution attempts and task states |
+| `GET /events?threadId=` | Numbered SSE state updates |
+| `POST /tasks/revise` | Waiting task, 1–2000 character note |
+| `POST /tasks/confirm` | Continue a waiting workflow |
+| `POST /tasks/cancel` | Stop further workflow dispatch |
+| `PUT /workspace/files?path=` | Create an immutable upload |
+| `GET /workspace` | Authorized file entries and SHA-256 |
+| `GET /workspace/read?path=` | Authorized text and SHA-256 |
+| `POST /tasks/feedback` | Update rating, deduplicate failure cluster |
+| `GET /admin/queue` | Reviewer queue |
+| `POST /admin/annotations` | Save note and executable assertion |
+| `GET /admin/dataset` | Reviewed regression cases |
+
+The workflow has two steps. Outline generation ends in waiting. A revision repeats the outline, at most ten times. Confirmation starts final generation. A completed task must have a real create-only artifact.
+
+The replay catalogue is exposed by `GET /demo-scenario`. It contains the supplied request and revision. Unsupported semantic requests fail; they are never presented as a model answer.

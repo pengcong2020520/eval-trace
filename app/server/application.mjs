@@ -1,0 +1,472 @@
+import http from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
+import { mkdir, readFile, writeFile, lstat, readdir, realpath } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const MAX_BODY = 256 * 1024;
+const ROOTS = new Set(['inputs', 'drafts', 'outputs']);
+const WEB_DIR = fileURLToPath(new URL('../web/', import.meta.url));
+const DEMO_USERS = ['alice', 'bob', 'admin', 'eval_slot_01', 'eval_slot_02', 'eval_slot_03', 'eval_slot_04'];
+const hash = (value) => createHash('sha256').update(value).digest('hex');
+const json = (value) => JSON.stringify(value);
+const parse = (value, fallback = null) => value ? JSON.parse(value) : fallback;
+
+class HttpError extends Error {
+  constructor(status, code, message = code) { super(message); Object.assign(this, { status, code }); }
+}
+const fail = (status, code, message) => { throw new HttpError(status, code, message); };
+function string(value, name, max = 2000) {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) fail(400, 'INVALID_REQUEST', `${name} must contain 1..${max} characters.`);
+  return value;
+}
+function safeCode(error) { return /^[A-Z][A-Z0-9_]{1,80}$/.test(error?.code || '') ? error.code : 'PROVIDER_FAILED'; }
+function workspacePath(value = '', allowRoot = false) {
+  if (typeof value !== 'string' || value.includes('\\') || value.includes('\0') || value.includes(':') || value.startsWith('/')) fail(400, 'PATH_REJECTED');
+  if (!value && allowRoot) return '';
+  const parts = value.split('/');
+  if (!ROOTS.has(parts[0]) || parts.some((part) => !part || part === '.' || part === '..')) fail(400, 'PATH_REJECTED');
+  return parts.join('/');
+}
+
+/** A durable, loopback-first demonstrator. It provides no Linux uid sandbox. */
+export function createApplication({ dataDir, provider }) {
+  if (!dataDir || typeof provider?.generate !== 'function') throw new TypeError('dataDir and provider.generate are required');
+  dataDir = path.resolve(dataDir);
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(path.join(dataDir, 'eval-trace.sqlite'));
+  db.exec(`
+    PRAGMA journal_mode=WAL;
+    PRAGMA foreign_keys=ON;
+    CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, role TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS tokens (digest TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_ms INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS tasks (owner_id TEXT NOT NULL, id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id), status TEXT NOT NULL,
+      step_index INTEGER NOT NULL DEFAULT 0, revise_count INTEGER NOT NULL DEFAULT 0, request_hash TEXT NOT NULL, prompt TEXT NOT NULL, revision TEXT NOT NULL DEFAULT '',
+      attachments_json TEXT NOT NULL, storage_key TEXT NOT NULL, result_json TEXT, error_json TEXT, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL,
+      PRIMARY KEY(owner_id,id));
+    CREATE INDEX IF NOT EXISTS tasks_queue ON tasks(status,created_ms);
+    CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, task_id TEXT NOT NULL, session_id TEXT NOT NULL, step_index INTEGER NOT NULL,
+      revise_count INTEGER NOT NULL, status TEXT NOT NULL, result_json TEXT NOT NULL, trace_id TEXT NOT NULL, span_id TEXT NOT NULL,
+      previous_trace_id TEXT, previous_span_id TEXT, created_ms INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS feedback (owner_id TEXT NOT NULL, task_id TEXT NOT NULL, step_index INTEGER NOT NULL, rating TEXT NOT NULL, text TEXT NOT NULL,
+      updated_ms INTEGER NOT NULL, PRIMARY KEY(owner_id,task_id,step_index));
+    CREATE TABLE IF NOT EXISTS triage (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, task_id TEXT NOT NULL, session_id TEXT NOT NULL, step_index INTEGER NOT NULL,
+      trace_id TEXT, text TEXT NOT NULL, reasons_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_ms INTEGER NOT NULL,
+      UNIQUE(session_id,step_index));
+    CREATE TABLE IF NOT EXISTS cases (id TEXT PRIMARY KEY, queue_id TEXT UNIQUE NOT NULL REFERENCES triage(id), content_hash TEXT NOT NULL, case_json TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, state_json TEXT NOT NULL);
+  `);
+  const q = (sql, ...args) => db.prepare(sql).get(...args);
+  const all = (sql, ...args) => db.prepare(sql).all(...args);
+  const run = (sql, ...args) => db.prepare(sql).run(...args);
+  function transaction(fn) { db.exec('BEGIN IMMEDIATE'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } }
+
+  transaction(() => {
+    for (const username of DEMO_USERS) {
+      if (q('SELECT id FROM users WHERE username=?', username)) continue;
+      const salt = randomBytes(16).toString('hex');
+      run('INSERT INTO users VALUES(?,?,?,?,?)', randomUUID(), username, username === 'admin' ? 'admin' : 'user', salt, scryptSync('local-demo', salt, 32).toString('hex'));
+    }
+    // An interrupted provider may already have executed a side effect. Require explicit review.
+    run("UPDATE tasks SET status='unconfirmed',error_json=?,updated_ms=? WHERE status='running'", json({ code: 'RUNTIME_RESTARTED', message: 'The server restarted during this step. Review before retrying.' }), Date.now());
+    run('DELETE FROM tokens WHERE expires_ms<?', Date.now());
+  });
+
+  const active = new Map();
+  const streams = new Map();
+  const pendingRequests = new Set();
+  let closing = false, closed = false, pumping = false, appBaseUrl = null;
+  let closePromise;
+
+  const publicUser = (user) => ({ id: user.id, username: user.username, role: user.role });
+  function authenticate(req) {
+    const authorization = req.headers.authorization;
+    if (typeof authorization !== 'string' || !authorization.startsWith('Bearer ')) fail(401, 'UNAUTHENTICATED');
+    const user = q('SELECT u.* FROM users u JOIN tokens t ON t.user_id=u.id WHERE t.digest=? AND t.expires_ms>?', hash(authorization.slice(7)), Date.now());
+    if (!user) fail(401, 'UNAUTHENTICATED');
+    return user;
+  }
+  function requireAdmin(user) { if (user.role !== 'admin') fail(403, 'ADMIN_REQUIRED'); }
+  function ownedSession(user, id) {
+    string(id, 'threadId', 128);
+    const session = q('SELECT * FROM sessions WHERE id=? AND owner_id=?', id, user.id);
+    if (!session) fail(404, 'SESSION_NOT_FOUND');
+    return session;
+  }
+  function ownedTask(user, body) {
+    ownedSession(user, body.threadId);
+    const task = q('SELECT * FROM tasks WHERE owner_id=? AND id=? AND session_id=?', user.id, string(body.taskId, 'taskId', 128), body.threadId);
+    if (!task) fail(404, 'TASK_NOT_FOUND');
+    return task;
+  }
+  function taskView(task) {
+    return { id: task.id, taskId: task.id, threadId: task.session_id, status: task.status, stepIndex: task.step_index, reviseCount: task.revise_count,
+      text: task.prompt, revision: task.revision, createdAt: task.created_ms, updatedAt: task.updated_ms, error: parse(task.error_json), ...parse(task.result_json, {}) };
+  }
+  function state(session) {
+    const turns = all('SELECT * FROM turns WHERE session_id=? AND owner_id=? ORDER BY created_ms,rowid', session.id, session.owner_id).map((turn) => ({
+      id: turn.id, turnId: turn.id, taskId: turn.task_id, status: turn.status, stepIndex: turn.step_index, reviseCount: turn.revise_count,
+      traceId: turn.trace_id, spanId: turn.span_id, elapsedMs: turn.elapsed_ms, createdAt: turn.created_ms,
+      links: turn.previous_trace_id ? [{ traceId: turn.previous_trace_id, spanId: turn.previous_span_id }] : [], ...parse(turn.result_json, {}),
+    }));
+    return { session: { id: session.id, name: session.name, turns }, queue: { jobs: all('SELECT * FROM tasks WHERE session_id=? AND owner_id=? ORDER BY created_ms,rowid', session.id, session.owner_id).map(taskView) } };
+  }
+  function emitState(threadId) {
+    if (closed) return;
+    const session = q('SELECT * FROM sessions WHERE id=?', threadId);
+    if (!session) return;
+    const stateJson = json(state(session));
+    const event = run('INSERT INTO events(session_id,state_json) VALUES(?,?)', threadId, stateJson);
+    const eventId = Number(event.lastInsertRowid);
+    run('DELETE FROM events WHERE session_id=? AND id NOT IN (SELECT id FROM events WHERE session_id=? ORDER BY id DESC LIMIT 200)', threadId, threadId);
+    for (const res of streams.get(threadId) || []) {
+      if (res.destroyed) continue;
+      if (!res.write(`id: ${eventId}\nevent: state\ndata: ${stateJson}\n\n`)) res.destroy();
+    }
+  }
+
+  async function workspaceRoot(userId) {
+    const parent = path.join(dataDir, 'workspaces');
+    await mkdir(parent, { recursive: true, mode: 0o700 });
+    if ((await lstat(parent)).isSymbolicLink()) fail(400, 'PATH_REJECTED');
+    const root = path.join(parent, userId);
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    if ((await lstat(root)).isSymbolicLink()) fail(400, 'PATH_REJECTED');
+    for (const name of ['inputs', 'inputs/uploads', 'drafts', 'outputs']) {
+      const directory = path.join(root, name);
+      try { const stat = await lstat(directory); if (stat.isSymbolicLink() || !stat.isDirectory()) fail(400, 'PATH_REJECTED'); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; await mkdir(directory, { mode: 0o700 }); }
+    }
+    return realpath(root);
+  }
+  async function safeFile(userId, relative, { allowRoot = false, allowMissingLeaf = false } = {}) {
+    relative = workspacePath(relative, allowRoot);
+    const root = await workspaceRoot(userId);
+    const parts = relative ? relative.split('/') : [];
+    let target = root;
+    for (let index = 0; index < parts.length; index++) {
+      target = path.join(target, parts[index]);
+      try {
+        const stat = await lstat(target);
+        if (stat.isSymbolicLink()) fail(400, 'PATH_REJECTED');
+        if (index < parts.length - 1 && !stat.isDirectory()) fail(400, 'PATH_REJECTED');
+      } catch (error) {
+        if (error.code === 'ENOENT' && allowMissingLeaf && index === parts.length - 1) return target;
+        if (error.code === 'ENOENT') fail(404, 'FILE_NOT_FOUND');
+        throw error;
+      }
+    }
+    return target;
+  }
+  async function fileContents(userId, relative) {
+    const file = await safeFile(userId, relative);
+    const stat = await lstat(file);
+    if (!stat.isFile()) fail(400, 'NOT_A_FILE');
+    if (stat.size > MAX_BODY) fail(413, 'FILE_TOO_LARGE');
+    const bytes = await readFile(file);
+    return { content: bytes.toString('utf8'), sha256: hash(bytes), size: bytes.length };
+  }
+  async function captureAttachments(userId, attachments = []) {
+    if (!Array.isArray(attachments) || attachments.length > 4) fail(400, 'INVALID_ATTACHMENTS');
+    const seen = new Set();
+    const captured = [];
+    for (const attachment of attachments) {
+      const relative = workspacePath(typeof attachment === 'string' ? attachment : attachment?.path);
+      if (!relative.startsWith('inputs/uploads/') || seen.has(relative)) fail(400, 'INVALID_ATTACHMENTS');
+      seen.add(relative);
+      const file = await fileContents(userId, relative);
+      if (attachment?.sha256 && attachment.sha256 !== file.sha256) fail(409, 'ATTACHMENT_CHANGED');
+      captured.push({ path: relative, content: file.content, sha256: file.sha256 });
+    }
+    return captured;
+  }
+
+  async function execute(task, controller) {
+    const started = Date.now();
+    const turnId = randomUUID(), traceId = randomBytes(16).toString('hex'), spanId = randomBytes(8).toString('hex');
+    const previous = q('SELECT trace_id,span_id FROM turns WHERE owner_id=? AND task_id=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', task.owner_id, task.id);
+    let result, status;
+    try {
+      const attachments = parse(task.attachments_json, []);
+      for (const attachment of attachments) {
+        if ((await fileContents(task.owner_id, attachment.path)).sha256 !== attachment.sha256) fail(409, 'ATTACHMENT_CHANGED');
+      }
+      const generated = await provider.generate({ prompt: task.prompt, step: task.step_index === 0 ? 'outline' : 'final', revision: task.revision,
+        attachments, ownerId: task.owner_id, signal: controller.signal });
+      if (closing || controller.signal.aborted || q('SELECT status FROM tasks WHERE owner_id=? AND id=?', task.owner_id, task.id)?.status !== 'running') return;
+      if (typeof generated?.text !== 'string' || !generated.text.trim() || Buffer.byteLength(generated.text) > MAX_BODY ||
+          !Array.isArray(generated.tools) || !generated.tools.some((tool) => tool.name === 'skill_read' && tool.skillName === 'spec-writer' && tool.status === 'completed') ||
+          !generated.usage || !Number.isFinite(generated.usage.inputTokens) || generated.usage.inputTokens < 0 ||
+          !Number.isFinite(generated.usage.outputTokens) || generated.usage.outputTokens < 0 || !Number.isFinite(generated.usage.estimatedCost) ||
+          generated.usage.estimatedCost < 0 || typeof generated.usage.currency !== 'string' || typeof generated.usage.source !== 'string') {
+        fail(502, 'PROVIDER_CONTRACT_INVALID');
+      }
+      if (!/^#\s+\S/m.test(generated.text)) fail(502, 'OUTPUT_FORMAT_INVALID');
+      // A provider cannot replace its read-only source and still claim a valid completion.
+      for (const attachment of attachments) {
+        if ((await fileContents(task.owner_id, attachment.path)).sha256 !== attachment.sha256) fail(409, 'ATTACHMENT_CHANGED');
+      }
+      const relative = task.step_index === 0 ? `drafts/${task.storage_key}-outline-r${task.revise_count}.md` : `outputs/${task.storage_key}.md`;
+      const destination = await safeFile(task.owner_id, relative, { allowMissingLeaf: true });
+      if (closing || controller.signal.aborted || q('SELECT status FROM tasks WHERE owner_id=? AND id=?', task.owner_id, task.id)?.status !== 'running') return;
+      try { await writeFile(destination, generated.text, { flag: 'wx', mode: 0o440 }); }
+      catch (error) { if (error.code === 'EEXIST') fail(409, 'ARTIFACT_EXISTS'); throw error; }
+      // Completion is checked against the bytes actually written, never provider narratives.
+      const actual = await fileContents(task.owner_id, relative);
+      if (!actual.content.trim() || actual.sha256 !== hash(generated.text)) fail(502, 'ARTIFACT_CHECK_FAILED');
+      status = task.step_index === 0 ? 'waiting' : 'completed';
+      result = { reply: actual.content, text: actual.content, tools: generated.tools, usage: generated.usage, traceId,
+        artifacts: [{ path: relative, sha256: actual.sha256, size: actual.size }], checks: [{ name: 'file-exists', passed: true }, { name: 'format', passed: true }], mode: 'replay' };
+    } catch (error) {
+      if (closing || controller.signal.aborted || q('SELECT status FROM tasks WHERE owner_id=? AND id=?', task.owner_id, task.id)?.status !== 'running') return;
+      status = 'failed';
+      result = { reply: '', text: '', tools: [], artifacts: [], checks: [], traceId, error: { code: safeCode(error), message: 'This replay step failed. No successful artifact was accepted.' }, mode: 'replay' };
+    }
+    const elapsed = Date.now() - started;
+    transaction(() => {
+      run('INSERT INTO turns VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', turnId, task.owner_id, task.id, task.session_id, task.step_index, task.revise_count,
+        status, json(result), traceId, spanId, previous?.trace_id || null, previous?.span_id || null, started, elapsed);
+      run('UPDATE tasks SET status=?,result_json=?,error_json=?,updated_ms=? WHERE owner_id=? AND id=?', status, json(result), result.error ? json(result.error) : null, Date.now(), task.owner_id, task.id);
+      run('UPDATE sessions SET updated_ms=? WHERE id=?', Date.now(), task.session_id);
+    });
+    emitState(task.session_id);
+  }
+  function pump() {
+    if (closing || pumping) return;
+    pumping = true;
+    try {
+      for (const task of all("SELECT * FROM tasks WHERE status='queued' ORDER BY created_ms,rowid")) {
+        if (active.size >= 4) break;
+        if (active.has(task.owner_id)) continue;
+        // Unknown interrupted work pauses later tasks in the same session.
+        if (q("SELECT id FROM tasks WHERE session_id=? AND status='unconfirmed'", task.session_id)) continue;
+        run("UPDATE tasks SET status='running',updated_ms=? WHERE owner_id=? AND id=? AND status='queued'", Date.now(), task.owner_id, task.id);
+        const controller = new AbortController();
+        const entry = { controller, taskId: task.id, promise: null };
+        active.set(task.owner_id, entry);
+        emitState(task.session_id);
+        entry.promise = execute(task, controller).catch(() => {
+          if (!closing) {
+            run("UPDATE tasks SET status='failed',error_json=?,updated_ms=? WHERE owner_id=? AND id=?", json({ code: 'RUNTIME_FAILED', message: 'The local runtime failed.' }), Date.now(), task.owner_id, task.id);
+            emitState(task.session_id);
+          }
+        }).finally(() => { active.delete(task.owner_id); if (!closing) queueMicrotask(pump); });
+      }
+    } finally { pumping = false; }
+  }
+
+  async function body(req, raw = false) {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req) { size += chunk.length; if (size > MAX_BODY) fail(413, 'BODY_TOO_LARGE'); chunks.push(chunk); }
+    const bytes = Buffer.concat(chunks);
+    if (raw) return bytes;
+    try { const value = JSON.parse(bytes.toString('utf8')); if (!value || Array.isArray(value) || typeof value !== 'object') fail(400, 'INVALID_JSON'); return value; }
+    catch (error) { if (error instanceof HttpError) throw error; fail(400, 'INVALID_JSON'); }
+  }
+  function send(res, status, value) {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(json(value));
+  }
+
+  async function handle(req, res) {
+    const url = new URL(req.url, 'http://localhost');
+    const route = `${req.method} ${url.pathname}`;
+    res.setHeader('x-content-type-options', 'nosniff');
+    if (closing) fail(503, 'SERVER_CLOSING');
+    if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: 'replay', version: '0.1.0', sandbox: 'demo-only' });
+    if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
+    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/styles.css'].includes(url.pathname)) {
+      const filename = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+      try {
+        const content = await readFile(path.join(WEB_DIR, filename));
+        res.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+        res.writeHead(200, { 'content-type': filename.endsWith('.js') ? 'text/javascript; charset=utf-8' : filename.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end(content);
+      } catch (error) { if (error.code === 'ENOENT') fail(404, 'FILE_NOT_FOUND'); throw error; }
+    }
+    if (route === 'POST /auth/login') {
+      const input = await body(req);
+      const user = q('SELECT * FROM users WHERE username=?', string(input.username, 'username', 80));
+      if (typeof input.password !== 'string' || input.password.length > 512) fail(401, 'INVALID_CREDENTIALS');
+      const actual = scryptSync(input.password, user?.salt || 'invalid-user', 32);
+      if (!user || !timingSafeEqual(actual, Buffer.from(user.password_hash, 'hex'))) fail(401, 'INVALID_CREDENTIALS');
+      const token = randomBytes(32).toString('base64url');
+      run('INSERT INTO tokens VALUES(?,?,?)', hash(token), user.id, Date.now() + 24 * 60 * 60 * 1000);
+      return send(res, 200, { token, user: publicUser(user), mode: 'replay' });
+    }
+    const user = authenticate(req);
+    if (route === 'GET /auth/me') return send(res, 200, { user: publicUser(user) });
+    if (route === 'POST /auth/logout') { run('DELETE FROM tokens WHERE digest=?', hash(req.headers.authorization.slice(7))); return send(res, 200, { revoked: true }); }
+    if (route === 'GET /workbench') return send(res, 200, { viewer: publicUser(user), agent: { id: 'doc-architect', version: '1.0.0', variant: 'replay' }, gatewayOk: true, budgetPct: 0, mode: 'replay', runtime: { activeOwners: active.size, limit: 4, isolation: 'directory-and-auth-demo' } });
+    if (route === 'GET /usage') {
+      const usage = all('SELECT result_json FROM turns WHERE owner_id=?', user.id).map((turn) => parse(turn.result_json, {}).usage).filter(Boolean);
+      return send(res, 200, { total: { inputTokens: usage.reduce((sum, item) => sum + item.inputTokens, 0), outputTokens: usage.reduce((sum, item) => sum + item.outputTokens, 0), estimatedCost: 0, currency: 'CNY', source: 'protocol-fixture' }, budget: { exceeded: false, downgraded: false }, mode: 'replay' });
+    }
+    if (route === 'POST /sessions') {
+      const input = await body(req), id = randomUUID();
+      const name = input.name === undefined ? '知识库导入方案' : string(input.name, 'name', 100);
+      run('INSERT INTO sessions VALUES(?,?,?,?,?)', id, user.id, name, Date.now(), Date.now());
+      return send(res, 201, { id });
+    }
+    if (route === 'GET /sessions') return send(res, 200, { sessions: all('SELECT * FROM sessions WHERE owner_id=? ORDER BY updated_ms DESC,rowid DESC', user.id).filter((session) => !url.searchParams.get('q') || session.name.includes(url.searchParams.get('q'))).map((session) => ({ id: session.id, name: session.name, updatedAt: session.updated_ms, replica_missing: false })) });
+    if (route === 'GET /state') return send(res, 200, state(ownedSession(user, url.searchParams.get('threadId'))));
+    if (route === 'GET /events') {
+      const session = ownedSession(user, url.searchParams.get('threadId'));
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+      res.flushHeaders();
+      let listeners = streams.get(session.id); if (!listeners) streams.set(session.id, listeners = new Set()); listeners.add(res);
+      const lastId = Number(req.headers['last-event-id']);
+      const saved = all('SELECT * FROM events WHERE session_id=? ORDER BY id', session.id);
+      if (Number.isSafeInteger(lastId) && lastId > 0 && saved.some((event) => event.id === lastId)) {
+        for (const event of saved.filter((event) => event.id > lastId)) res.write(`id: ${event.id}\nevent: state\ndata: ${event.state_json}\n\n`);
+      } else {
+        const latest = saved.at(-1);
+        res.write(`id: ${latest?.id || 0}\nevent: state\ndata: ${json({ ...state(session), snapshot: true })}\n\n`);
+      }
+      const heartbeat = setInterval(() => { if (!res.write(': heartbeat\n\n')) res.destroy(); }, 10000);
+      heartbeat.unref();
+      res.on('close', () => { clearInterval(heartbeat); listeners.delete(res); if (!listeners.size) streams.delete(session.id); });
+      return;
+    }
+    if (route === 'POST /messages') {
+      const input = await body(req), session = ownedSession(user, input.threadId);
+      const id = string(input.clientMessageId, 'clientMessageId', 128), prompt = string(input.text, 'text', MAX_BODY);
+      const attachments = await captureAttachments(user.id, input.attachments);
+      const requestHash = hash(json({ threadId: session.id, prompt, attachments }));
+      const duplicate = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', user.id, id);
+      if (duplicate) { if (duplicate.request_hash !== requestHash) fail(409, 'IDEMPOTENCY_CONFLICT'); return send(res, 200, { taskId: id, duplicate: true }); }
+      transaction(() => {
+        if (q("SELECT COUNT(*) AS n FROM tasks WHERE status IN ('queued','running')").n >= 200 || q("SELECT COUNT(*) AS n FROM tasks WHERE session_id=? AND status IN ('queued','running')", session.id).n >= 100) fail(429, 'QUEUE_FULL');
+        run('INSERT INTO tasks(owner_id,id,session_id,status,request_hash,prompt,attachments_json,storage_key,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?)', user.id, id, session.id, 'queued', requestHash, prompt, json(attachments), hash(`${user.id}:${id}`).slice(0, 24), Date.now(), Date.now());
+        run('UPDATE sessions SET updated_ms=? WHERE id=?', Date.now(), session.id);
+      });
+      emitState(session.id); queueMicrotask(pump);
+      return send(res, 202, { taskId: id });
+    }
+    if (['POST /tasks/confirm', 'POST /tasks/revise', 'POST /tasks/cancel', 'POST /tasks/retry'].includes(route)) {
+      const input = await body(req), task = ownedTask(user, input);
+      if (route === 'POST /tasks/cancel') {
+        if (['completed', 'cancelled'].includes(task.status)) fail(409, 'TASK_NOT_CANCELLABLE');
+        run("UPDATE tasks SET status='cancelled',updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+        const entry = active.get(user.id); if (entry?.taskId === task.id) entry.controller.abort();
+      } else {
+        const retry = route === 'POST /tasks/retry';
+        if (retry ? !['failed', 'unconfirmed'].includes(task.status) : task.status !== 'waiting') fail(409, 'TASK_NOT_WAITING');
+        if (route === 'POST /tasks/revise') {
+          if (task.revise_count >= 10) fail(409, 'REVISE_LIMIT');
+          run("UPDATE tasks SET status='queued',revision=?,revise_count=revise_count+1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", string(input.text, 'text'), Date.now(), user.id, task.id);
+        } else if (route === 'POST /tasks/confirm') {
+          run("UPDATE tasks SET status='queued',step_index=1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+        } else run("UPDATE tasks SET status='queued',error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+      }
+      emitState(task.session_id); queueMicrotask(pump);
+      return send(res, 202, { taskId: task.id, accepted: true });
+    }
+    if (route === 'PUT /workspace/files') {
+      const relative = workspacePath(url.searchParams.get('path'));
+      if (!/^inputs\/uploads\/[^/]+\.(md|txt|json|csv)$/i.test(relative)) fail(400, 'UPLOAD_PATH_REJECTED');
+      const bytes = await body(req, true);
+      if (!bytes.length || bytes.includes(0)) fail(400, 'INVALID_TEXT_UPLOAD');
+      try { new TextDecoder('utf8', { fatal: true }).decode(bytes); } catch { fail(400, 'INVALID_TEXT_UPLOAD'); }
+      const destination = await safeFile(user.id, relative, { allowMissingLeaf: true });
+      try { await writeFile(destination, bytes, { flag: 'wx', mode: 0o440 }); } catch (error) { if (error.code === 'EEXIST') fail(409, 'FILE_EXISTS'); throw error; }
+      return send(res, 201, { path: relative, size: bytes.length, sha256: hash(bytes) });
+    }
+    if (route === 'GET /workspace/read') return send(res, 200, await fileContents(user.id, workspacePath(url.searchParams.get('path'))));
+    if (route === 'GET /workspace') {
+      const relative = workspacePath(url.searchParams.get('path') || '', true);
+      const directory = await safeFile(user.id, relative, { allowRoot: true });
+      if (!(await lstat(directory)).isDirectory()) fail(400, 'NOT_A_DIRECTORY');
+      const entries = [];
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        if (entry.isSymbolicLink() || (!relative && !ROOTS.has(entry.name))) continue;
+        const entryPath = relative ? `${relative}/${entry.name}` : entry.name;
+        const stat = await lstat(path.join(directory, entry.name));
+        entries.push({ name: entry.name, path: entryPath, type: entry.isDirectory() ? 'directory' : 'file', size: stat.size,
+          ...(entry.isFile() ? { sha256: hash(await readFile(await safeFile(user.id, entryPath))) } : {}) });
+      }
+      return send(res, 200, { entries: entries.sort((a, b) => a.name.localeCompare(b.name)) });
+    }
+    if (route === 'POST /tasks/feedback') {
+      const input = await body(req), task = ownedTask(user, input);
+      if (!['up', 'down'].includes(input.rating)) fail(400, 'INVALID_RATING');
+      if (!['waiting', 'completed', 'failed'].includes(task.status)) fail(409, 'FEEDBACK_NOT_READY');
+      if (input.text !== undefined && (typeof input.text !== 'string' || input.text.length > 4000)) fail(400, 'INVALID_REQUEST', 'Feedback text must contain at most 4000 characters.');
+      const text = input.text || '';
+      const lastTurn = q('SELECT trace_id FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', user.id, task.id, task.step_index);
+      transaction(() => {
+        run('INSERT INTO feedback VALUES(?,?,?,?,?,?) ON CONFLICT(owner_id,task_id,step_index) DO UPDATE SET rating=excluded.rating,text=excluded.text,updated_ms=excluded.updated_ms', user.id, task.id, task.step_index, input.rating, text, Date.now());
+        if (input.rating === 'down') run("INSERT INTO triage(id,owner_id,task_id,session_id,step_index,trace_id,text,reasons_json,created_ms) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id,step_index) DO UPDATE SET text=excluded.text,reasons_json=excluded.reasons_json", randomUUID(), user.id, task.id, task.session_id, task.step_index, lastTurn?.trace_id || null, text, json(['explicit_negative_feedback']), Date.now());
+      });
+      return send(res, 200, { queued: input.rating === 'down' });
+    }
+    if (route === 'GET /admin/queue') {
+      requireAdmin(user);
+      return send(res, 200, { items: all('SELECT * FROM triage ORDER BY created_ms,rowid').map((item) => ({ id: item.id, queueId: item.id, taskId: item.task_id, threadId: item.session_id, stepIndex: item.step_index, traceId: item.trace_id, text: item.text, reasons: parse(item.reasons_json, []), status: item.status, createdAt: item.created_ms })) });
+    }
+    if (route === 'GET /admin/dataset') { requireAdmin(user); return send(res, 200, { cases: all('SELECT case_json FROM cases ORDER BY rowid').map((item) => parse(item.case_json)) }); }
+    if (route === 'POST /admin/annotations') {
+      requireAdmin(user);
+      const input = await body(req), item = q('SELECT * FROM triage WHERE id=?', string(input.queueId, 'queueId', 128));
+      if (!item) fail(404, 'QUEUE_ITEM_NOT_FOUND');
+      if (input.verdict !== 0 && input.verdict !== 1) fail(400, 'BINARY_VERDICT_REQUIRED');
+      const openNote = string(input.openNote, 'openNote', 4000), correctedOutput = string(input.correctedOutput, 'correctedOutput', 10000);
+      const spec = input.assertionSpec;
+      if (!spec || spec.layer !== 'L1' || !['completed', 'waiting', 'failed'].includes(spec.expectedStatus) ||
+          (spec.mustReadSkill !== undefined && typeof spec.mustReadSkill !== 'boolean' && typeof spec.mustReadSkill !== 'string') ||
+          ['mustInclude', 'mustExclude'].some((key) => spec[key] !== undefined && (!Array.isArray(spec[key]) || spec[key].length > 20 || spec[key].some((value) => typeof value !== 'string' || !value || value.length > 2000)))) fail(400, 'EXECUTABLE_ASSERTION_REQUIRED');
+      const assertionSpec = { layer: 'L1', expectedStatus: spec.expectedStatus, ...(spec.mustReadSkill !== undefined ? { mustReadSkill: spec.mustReadSkill } : {}), mustInclude: spec.mustInclude || [], mustExclude: spec.mustExclude || [] };
+      const contentHash = hash(json({ verdict: input.verdict, openNote, correctedOutput, assertionSpec }));
+      const existing = q('SELECT * FROM cases WHERE queue_id=?', item.id);
+      if (existing) { if (existing.content_hash !== contentHash) fail(409, 'ALREADY_ANNOTATED'); return send(res, 200, { case: parse(existing.case_json), duplicate: true }); }
+      const task = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', item.owner_id, item.task_id);
+      const regressionCase = { id: `regression-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
+        verdict: input.verdict, openNote, correctedOutput, assertionSpec, input: { text: task.prompt, revision: task.revision, attachments: parse(task.attachments_json, []) }, createdAt: Date.now(), evidence: 'human-annotation-on-protocol-fixture' };
+      transaction(() => { run('INSERT INTO cases VALUES(?,?,?,?)', regressionCase.id, item.id, contentHash, json(regressionCase)); run("UPDATE triage SET status='annotated' WHERE id=?", item.id); });
+      return send(res, 201, { case: regressionCase });
+    }
+    fail(404, 'ROUTE_NOT_FOUND');
+  }
+
+  const server = http.createServer((req, res) => {
+    const pending = handle(req, res).catch((error) => {
+      if (res.destroyed) return;
+      if (res.headersSent) { res.destroy(); return; }
+      const expected = error instanceof HttpError;
+      send(res, expected ? error.status : 500, { code: expected ? error.code : 'INTERNAL_ERROR', error: { code: expected ? error.code : 'INTERNAL_ERROR', message: expected ? error.message : 'An internal error occurred.' } });
+    }).finally(() => { pendingRequests.delete(pending); });
+    pendingRequests.add(pending);
+  });
+  server.requestTimeout = 15000;
+  server.headersTimeout = 10000;
+  return {
+    get baseUrl() { return appBaseUrl; },
+    async listen(port = 0, host = '127.0.0.1') {
+      if (closing || server.listening) throw new Error('Application is closed or already listening');
+      await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, () => { server.off('error', reject); resolve(); }); });
+      const address = server.address(); appBaseUrl = `http://${host.includes(':') ? `[${host}]` : host}:${address.port}`;
+      queueMicrotask(pump); return appBaseUrl;
+    },
+    close() {
+      if (closePromise) return closePromise;
+      closing = true;
+      closePromise = (async () => {
+        for (const listeners of streams.values()) for (const res of listeners) res.destroy();
+        for (const entry of active.values()) entry.controller.abort();
+        const networkClosed = server.listening ? new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }) : Promise.resolve();
+        let providerError;
+        try { await provider.close?.(); } catch (error) { providerError = error; }
+        await Promise.allSettled([...active.values()].map((entry) => entry.promise));
+        await networkClosed;
+        await Promise.allSettled([...pendingRequests]);
+        run("UPDATE tasks SET status='unconfirmed',error_json=?,updated_ms=? WHERE status='running'", json({ code: 'RUNTIME_RESTARTED', message: 'The server stopped during this step. Review before retrying.' }), Date.now());
+        db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); closed = true; db.close();
+        if (providerError) throw providerError;
+      })();
+      return closePromise;
+    },
+  };
+}

@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { withApplication, login, request, startDemo, waitForTask } from './test-helpers.mjs';
+
+await withApplication(async ({ baseUrl, provider }) => {
+  const { token } = await login(baseUrl);
+  const taskId = `e2e-${randomUUID()}`;
+  const { threadId, scenario } = await startDemo(baseUrl, token, provider, taskId);
+  await request(baseUrl, '/tasks/revise', { token, method: 'POST', body: { threadId, taskId, text: scenario.revision }, status: 202 });
+  const revised = await waitForTask(baseUrl, token, threadId, taskId, 'waiting');
+  assert.equal(revised.job.reviseCount, 1);
+  await request(baseUrl, '/tasks/confirm', { token, method: 'POST', body: { threadId, taskId }, status: 202 });
+  const completed = await waitForTask(baseUrl, token, threadId, taskId, 'completed');
+  const { entries } = await request(baseUrl, '/workspace?path=outputs', { token });
+  const artifact = await request(baseUrl, `/workspace/read?path=${encodeURIComponent(`outputs/${entries[0].name}`)}`, { token });
+  assert.match(artifact.content, /500/);
+  assert.match(artifact.content, /SHA-256/);
+  assert.match(artifact.sha256, /^[a-f0-9]{64}$/);
+  const feedback = { threadId, taskId, rating: 'down', text: 'Add a batch-size regression assertion.' };
+  await request(baseUrl, '/tasks/feedback', { token, method: 'POST', body: feedback });
+  await request(baseUrl, '/tasks/feedback', { token, method: 'POST', body: feedback });
+  const bob = await login(baseUrl, 'bob');
+  await request(baseUrl, `/state?threadId=${encodeURIComponent(threadId)}`, { token: bob.token, status: 404 });
+  await request(baseUrl, '/admin/queue', { token, status: 403 });
+  const admin = await login(baseUrl, 'admin');
+  const queue = await request(baseUrl, '/admin/queue', { token: admin.token });
+  assert.equal(queue.items.length, 1);
+  const assertionSpec = { layer: 'L1', expectedStatus: 'completed', mustReadSkill: 'spec-writer', mustInclude: ['500', 'SHA-256'] };
+  await request(baseUrl, '/admin/annotations', { token: admin.token, method: 'POST', body: { queueId: queue.items[0].id, verdict: 0, openNote: 'The upper limit is contractual.', correctedOutput: artifact.content, assertionSpec }, status: 201 });
+  const dataset = await request(baseUrl, '/admin/dataset', { token: admin.token });
+  assert.equal(dataset.cases.length, 1);
+  const { evaluateL1Assertions } = await import('../app/scripts/offline-eval.mjs');
+  const observed = { job: completed.job, artifacts: [{ content: artifact.content }], allTools: completed.state.session.turns.flatMap(turn => Object.values(turn.tools || {})), replyText: '' };
+  assert.equal(evaluateL1Assertions(assertionSpec, observed).pass, true);
+  const mutant = { ...observed, artifacts: [{ content: artifact.content.replaceAll('500', '100') }] };
+  assert.equal(evaluateL1Assertions(assertionSpec, mutant).pass, false);
+  console.log('E2E PASS: revise -> confirm -> artifact -> down -> deduplicated queue -> annotation -> green/red regression');
+});
