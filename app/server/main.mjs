@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { acquireApplicationLock } from './application-lock.mjs';
 import { createServices } from '../data/services.mjs';
 import { openPostgres } from '../data/postgres.mjs';
 import { createLiveEvaluationRunner } from './live-evaluation.mjs';
@@ -17,6 +18,9 @@ const mode = process.env.APP_PROVIDER || 'replay';
 if (!['replay', 'native'].includes(mode)) throw new Error('APP_PROVIDER must be replay or native');
 let app;
 let provider;
+let services=null;let databasePool=null;
+const applicationLock=acquireApplicationLock(dataDir);
+try {
 let goCapabilities=null;
 let accounts = null;
 if (mode === 'native') {
@@ -44,7 +48,6 @@ if (mode === 'native') {
   goCapabilities=process.env.MODEL_BILLING_PROVIDER==='opencode-go' ? await loadGoModelMetadata({baseUrl:upstreamBaseUrl,parentKey:gatewayApiKey,model}) : null;
   provider = createNativeProvider({extraTools:nativeToolSpecs,onToolCall:createParentToolHandler(()=>app),supportsImages:goCapabilities?.supportsImages || false,modelMetadata:goCapabilities?.metadata || null,shadowOwnerId:process.env.SHADOW_OWNER_ID || null,dataDir, gatewayApiKey, upstreamBaseUrl, model, fastModel: process.env.CODEX_FAST_MODEL || null, billingProvider: process.env.MODEL_BILLING_PROVIDER || null, pricing, observability });
 } else provider = await createReplayProvider();
-let services=null;let databasePool=null;
 if(process.env.APP_STORAGE==='postgres'){
   const databaseUrl=process.env.DATABASE_URL;
   if(!databaseUrl || !process.env.APP_PLATFORM_INSTANCE_ID)throw new Error('PostgreSQL mode requires an explicit restricted connection and instance identity');
@@ -57,7 +60,7 @@ if(process.env.LANGFUSE_ANNOTATION_QUEUE_ID){
   const {OutboxWorker}=await import('../flywheel/outbox-worker.mjs');services.worker=new OutboxWorker({store:services.store,transport});services.annotationQueueId=process.env.LANGFUSE_ANNOTATION_QUEUE_ID;
 }
 const liveRunner = mode === 'native' ? createLiveEvaluationRunner({ config: liveEvaluationConfig({ catalogue: provider.catalogue, goCapabilities }) }) : null;
-app = createApplication({ dataDir, provider, accounts, services, liveRunner,tokenLimit: Number(process.env.APP_TOKEN_LIMIT || 1000000), evalResetSecret: process.env.AGENT_EVAL_RESET_SECRET || null });
+app = createApplication({ dataDir, applicationLock, provider, accounts, services, liveRunner,tokenLimit: Number(process.env.APP_TOKEN_LIMIT || 1000000), evalResetSecret: process.env.AGENT_EVAL_RESET_SECRET || null });
 const port = Number(process.env.APP_PORT || 4317);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('APP_PORT must be an integer between 0 and 65535');
 await app.listen(port, process.env.APP_HOST || '127.0.0.1');
@@ -67,3 +70,10 @@ let stopping = false;
 async function stop() { if (stopping) return; stopping = true;try{await app.close();}finally{await databasePool?.end();} }
 process.on('SIGINT', () => { void stop(); });
 process.on('SIGTERM', () => { void stop(); });
+
+} catch (error) {
+  const cleanup = app ? [() => app.close()] : [() => provider?.close?.(), () => services?.close?.()];
+  try { await Promise.allSettled(cleanup.map(close => Promise.resolve().then(close))); }
+  finally { try { await databasePool?.end(); } finally { applicationLock.release(); } }
+  throw error;
+}
