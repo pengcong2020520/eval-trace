@@ -212,3 +212,11 @@ test('phone redaction preserves SHA256 and trace identifiers at every streaming 
   for(const value of hashes){assert.ok([32,64].includes(value.length));assert.equal(redactor.text(value),value);const clean=redactor.object({sha256:value,traceId:value});assert.equal(clean.sha256,value);assert.equal(clean.traceId,value);for(let i=0;i<=value.length;i++){const stream=redactor.stream();assert.equal(stream.push(value.slice(0,i))+stream.push(value.slice(i))+stream.flush(),value);}}
   for(const value of [phone,`Contact: ${phone}.`,`电话${phone}，谢谢`,`+86 ${phone}`,`(${phone})`]){assert.equal(redactor.text(value).includes(phone),false);for(let i=0;i<=value.length;i++){const stream=redactor.stream();assert.equal((stream.push(value.slice(0,i))+stream.push(value.slice(i))+stream.flush()).includes(phone),false);}}
 });
+
+test('trusted shadow Tap allowlist removes built-in and parent tools across namespace shapes',async(t)=>{
+  let forwarded;const tap=createCapabilityTap({upstreamBaseUrl:'http://fixture/v1',gatewayApiKey:'fixture-only',fetchImpl:async(url,options)=>{forwarded=JSON.parse(options.body);return new Response(completion(),{headers:{'content-type':'text/event-stream'}});}});
+  await tap.listen();t.after(()=>tap.close());const slot=tap.issue('shadow'),allowed=['skill_read','read_file'];tap.bind(slot.token,{threadId:'t',turnId:'one',allowedTools:allowed});allowed.push('write_file');
+  const tools=[{type:'namespace',name:'functions',tools:[{type:'function',name:'skill_read'},{type:'function',name:'request_user_input'},{type:'custom',name:'read_file'}]},{type:'function',name:'read_file'},{type:'function',name:'write_file'},{type:'local_shell'},{type:'namespace',name:'other',tools:[{type:'function',name:'exec_command'}]}];
+  const response=await fetch(slot.baseUrl+'/responses',{method:'POST',headers:{authorization:`Bearer ${slot.apiKey}`},body:JSON.stringify({model:'fixture',stream:true,tools,allowedTools:['write_file']})});await response.text();
+  assert.deepEqual(forwarded.tools,[{type:'namespace',name:'functions',tools:[{type:'function',name:'skill_read'}]},{type:'function',name:'read_file'}]);
+});

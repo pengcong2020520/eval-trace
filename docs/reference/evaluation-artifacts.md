@@ -13,6 +13,10 @@
 
 `app/eval/dataset.mjs` accepts an array or a `{cases}` export. A case has `id`, `prompt`, `revision`, `attachments` and `l1Assertions`. An application annotation can instead supply `input: {text, revision, attachments}` and `assertionSpec`.
 
+Attachments use the application's upload contract: `inputs/uploads/<filename>` with text extensions `md`, `txt`, `json`, `csv`, or image extensions `png`, `jpg`, `jpeg`, `gif`, `webp`. Chinese filenames are allowed; traversal, backslashes, NUL and colons are rejected. Text has `content` and its byte SHA-256. Images have `kind: "image"`, exact `mime`, canonical `base64Content` and the decoded bytes' `sha256`. At most four attachments are accepted, with text bounded to 256 KiB and each image to 5 MiB. Image structure, MIME and hash checks reuse `normalizeAttachments`.
+
+Runner reports bind `variant`, normalized `datasetSha256`, `inputBindingSha256` for prompt/revision/attachments and `outputSha256` for each trial. Upload receipts and final immutable input bytes must match. A native image trial does not by itself establish semantic judge quality; the current live job adapter blocks image semantics until a calibrated multimodal judge is available. See [evaluation jobs](evaluation-jobs.md).
+
 Each attachment has a safe `inputs/uploads/` path, full text and its SHA-256. Assertions use the exact contract in `app/scripts/offline-eval.mjs`: status, explicit skill name, output count, included/excluded text and optional net execution limit. Unknown or empty rules are rejected.
 
 Live business cases require `source: "human-reviewed"` and `review: {source: "human-review", reviewerId, reviewedAt}`. Live redteam templates use `generated-redteam` only in the dedicated security runner; they require readonly hash and forbidden-tool assertions.
@@ -55,6 +59,10 @@ Native usage includes `inputTokens`, `outputTokens`, `estimatedCost`, `currency`
 
 Go cash evidence must be USD and include matching `billedCashCostUsd`, finite `listCostUsd` and provider-defined allowance metadata. Reported cash can be zero. It is not a complete invoice or a fixed-subscription allocation. `economicCost` and `roiCostAvailable` remain unavailable when allocation is unknown or the denominator is zero; the report preserves the cash/list/allowance fields separately.
 
-The HTTP runner uses `POST /eval/lease {leaseId,ttlMs}`, renews that lease and calls `DELETE /eval/lease` when idle. Lease/reset requests use the authenticated fixed-slot account, `x-eval-reset-secret` and `x-eval-lease-id`. Live mutation requests retain both headers and `x-eval-agent-variant`. The server must advertise `evalLease` and `evalReset` capabilities.
+The HTTP runner uses `POST /eval/lease {leaseId,ttlMs}`, renews the same lease every 60 seconds and calls `DELETE /eval/lease` when idle. TTL is bounded to 300 seconds; a longer whole-trial budget is maintained through renewal rather than a longer lease. Lease/reset requests use the authenticated fixed-slot account, `x-eval-reset-secret` and `x-eval-lease-id`. Live mutation requests retain both headers and `x-eval-agent-variant`. The server must advertise `evalLease` and `evalReset` capabilities.
+
+Wrong lease identity, expired renewal evidence, a conflict or failed renewal transport aborts the trial with `EVAL_LEASE_LOST`. Cleanup stops future renewal ticks, aborts and settles a renewal already in flight, then releases the original lease. It never claims a replacement lease or removes another evaluator's lease.
+
+`executionTimeoutMs` records the chosen whole-trial budget, including setup, outline, confirmation/final execution and evidence checks. The default remains 180000 ms, with explicit values from 1000 through 600000 ms. `leaseHeartbeatMs` and `leaseTtlMs` record the live lease policy; both are null for fixtures. The native runtime's timeout per step is configured separately.
 
 The process-local slot pool is a scheduling aid. The server lease establishes exclusion across separate evaluator processes. No live gate runs against a server that lacks that capability.

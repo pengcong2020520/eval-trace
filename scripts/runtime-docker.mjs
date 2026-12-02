@@ -16,7 +16,7 @@ const tar = spawn('tar', ['-czf', '-', 'package.json', 'package-lock.json', 'app
 await run('docker', ['build', '-f', 'tests/fixtures/native.Dockerfile', '-t', image, '-'], { input: tar.stdout });
 await run('docker', ['network', 'create', '--internal', name]);
 try {
-  const output = await run('docker', ['run', '--rm', '--network', name, '--cap-drop=ALL', '--cap-add=CHOWN', '--cap-add=SETUID', '--cap-add=SETGID', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,mode=1777', image, '/bin/sh', '-c', 'node --test tests/native.integration.test.mjs && node scripts/runtime-docker-probe.mjs'], { capture: true });
+  const output = await run('docker', ['run', '--rm', '--network', name, '--cap-drop=ALL', '--cap-add=CHOWN', '--cap-add=SETUID', '--cap-add=SETGID', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,mode=1777', image, '/bin/sh', '-c', 'node --test tests/native.integration.test.mjs tests/native-shadow.test.mjs tests/native-parent-tools.test.mjs && node scripts/runtime-docker-probe.mjs'], { capture: true });
   process.stdout.write(output);
   if (!output.includes('LINUX_RUNTIME_BOUNDARIES_PASS')) throw new Error('Linux boundary receipt is absent');
   await mkdir('artifacts', { recursive: true });

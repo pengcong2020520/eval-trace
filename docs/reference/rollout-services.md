@@ -57,3 +57,11 @@ Usage `source` is `live` or `fixture`. `priceKnown` must be true for live usage.
 `shadow.run({ sourceOwnerId, inputSnapshot, canaryHash, taskId })` accepts text and hashed input files. Its executor receives the dedicated owner, temporary workspace, tool capability and `isShadow`/environment labels. The host must publish a dedicated shadow task before recording its usage. The helper reports `osIsolated: false`.
 
 `budgetUsage(ownerId)` returns separate currency totals excluding shadow usage. `outbox(actor, ownerId)` and the store's `audit()` expose real persisted state for admin surfaces. `close()` closes the owned local store; callers close a provided PostgreSQL pool themselves.
+
+## Integrated host behavior
+
+The application journals authenticated facts before external delivery, uses canonical owner-bound task keys and drains through facts arriving during the same dispatch fence. `controlWrite(operation)` holds the current control mapping for shared local approvals. Usage inserts are idempotent by receipt ID; `accountingComplete` on a task is required before a cohort can claim its whole cost is known.
+
+The native stack uses [the native shadow executor](native-shadow-contract.md), which replaces the generic temporary-workspace helper at bootstrap. It publishes its own shadow-only session/task/turn/usage under a dedicated read-only owner and shares the application's four-slot capacity.
+
+Policy currency is CNY or USD. `unitValue` is null until `unitValueKnown` is explicitly set through an authenticated valuation declaration. Missing value or incomplete/zero ROI cost prevents promotion. The value is an operator declaration, not a fabricated adoption benefit.

@@ -59,3 +59,31 @@ Go inference defaults to `https://opencode.ai/inference/go/openai/v1`. The gatew
 Live evaluation and DSPy compilation require explicit configuration. The shipped fixtures do not need these keys. Missing live variables cause failure, rather than a successful skipped stage. Credentials remain in the process environment and are excluded from report fields.
 
 Catalog attestation accepts the exact official Go HTTPS base, or an explicitly configured Go sidecar with the same judge/catalog bases as `AGENT_GATEWAY_URL` and `MODEL_BILLING_PROVIDER=opencode-go`. It never takes an endpoint from task input. With this policy, `EVAL_JUDGE_MODEL_REVISION` is the catalog canonical ID. With the default policy, it remains the response fingerprint. See [ADR-0006](../adr/0006-go-catalog-attested-judge-identity.md).
+## Integrated deployment variables
+
+| Variable | Type / default | Purpose | Boundary |
+| --- | --- | --- | --- |
+| `APP_STORAGE` | sqlite or postgres / sqlite | Select factual data service | Deployment configuration |
+| `APP_PLATFORM_INSTANCE_ID` | UUID / generated | Durable data-plane identity | Deployment configuration |
+| `APP_TOKEN_LIMIT` | Positive integer / 1000000 | Daily UTC token dispatch budget | Server policy |
+| `LIVE_APP_URL` | URL / local port 4317 | Opt-in native workflow receipt | Operator configuration |
+| `APP_DATA_VOLUME` | Volume name / eval-trace-app-data | Durable application storage | Operator configuration |
+| `DATABASE_RUNTIME_PASSWORD` | Secret / generated | Restricted PostgreSQL login | Bootstrap-only secret |
+| `POSTGRES_PASSWORD` | Secret / generated | One-shot migrations and Langfuse DB | Administrator secret |
+| `POSTGRES_HOST` | Host / postgres | One-shot bootstrap database | Operator configuration |
+| `LANGFUSE_PUBLIC_KEY` | Credential / generated | Observation project identity | Parent credential |
+| `LANGFUSE_SECRET_KEY` | Secret / generated | Observation API authorization | Parent secret |
+| `LANGFUSE_OTEL_BASIC_AUTH` | Secret / generated | Collector exporter authorization | Collector secret |
+| `LANGFUSE_BASE_URL` | URL / local Langfuse | Observation acceptance | Operator configuration |
+
+Compose additionally uses `REDIS_PASSWORD`, `CLICKHOUSE_PASSWORD`, `MINIO_ROOT_PASSWORD`, `LANGFUSE_NEXTAUTH_SECRET`, `LANGFUSE_SALT`, `LANGFUSE_ENCRYPTION_KEY`, `LANGFUSE_REVIEWER_PASSWORD`, `BIFROST_ADMIN_PASSWORD` as generated credentials. `LANGFUSE_PORT` and `BIFROST_PORT` select loopback listeners. See the [stack guide](../guides/run-local-stack.md).
+
+`SHADOW_OWNER_ID` is a generated dedicated UUID with a PostgreSQL shadow mapping and a native read-only tool inventory. `LANGFUSE_ANNOTATION_QUEUE_ID` and `LANGFUSE_SCORE_CONFIG_ID` are verified remote resources written by the setup command. `LANGFUSE_SETUP_BASE_URL` optionally selects an operator's localhost setup endpoint.
+
+## Live evaluation admission
+
+`APP_CALIBRATION_FILE`, `APP_RUBRIC_FILE`, `APP_LIVE_DATASET_FILE` and `APP_BASELINE_FILE` are operator-controlled paths inside the app container. They provide live calibration, rubric, human-reviewed cases and a bound baseline receipt. `EVAL_BASELINE_VARIANT` and `EVAL_CANDIDATE_VARIANT` select registered versions; their defaults are the version catalogue's stable and candidate. File locations and credentials are never accepted in an evaluation POST body.
+
+Native Go jobs use the configured parent gateway and an explicit catalogue-attested revision policy. Before/after proofs must match the admitted calibration identity. The general CLI retains response-revision as its default. Images can be exercised by native repeated L1 trials; an image-semantic text-only judge fails with IMAGE_JUDGE_CAPABILITY_REQUIRED. Missing human gold keeps L2/L3 unavailable before spending model quota.
+
+`APP_EVAL_TRIAL_TIMEOUT_MS` sets the total native evaluation trial budget (default 480000 ms for both workflow steps). Fixed-slot leases renew every 60 seconds; a lost lease aborts the trial. Each native step keeps its own finite timeout.

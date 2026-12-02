@@ -61,3 +61,7 @@ Claims last 30 seconds by default. The worker retries transient errors with a bo
 The node role represents a service node, not one human user. Read methods always filter their owner argument; the HTTP layer must take that owner from authenticated context. Database roles do not authorize a browser to be an administrator.
 
 The host must supply current shard/control epochs, distribute rollback notices, provision fixed evaluation/shadow identities and enforce native operating-system isolation. The adapter does not run an etcd election or a native CLI process.
+
+## Whole-task accounting
+
+Migration 003 adds `tasks.accounting_complete`, default false. A priced outline cannot attest a failed or interrupted final turn. The host marks a task complete for accounting only when every persisted turn has a complete valid receipt. Cohort `priceKnown` additionally requires that task marker. Missing receipts keep ROI unavailable; observed partial costs are retained as partial evidence. The first two migration checksums are preserved.

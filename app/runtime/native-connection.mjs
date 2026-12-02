@@ -65,7 +65,7 @@ export class NativeConnection extends EventEmitter {
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => this.fail(Object.assign(new Error('Native RPC timeout'), { code: 'NATIVE_RPC_TIMEOUT', uncertain: true })), this.timeoutMs); timer.unref();
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, method });
       try { this.send({ id, method, params }); } catch (error) { this.fail(error); }
     });
   }
@@ -92,7 +92,7 @@ export class NativeConnection extends EventEmitter {
       void call.promise.then((result) => { if (!this.closed && !this.failure) this.send({ id: message.id, result }); }).catch((error) => this.fail(error));
       return;
     }
-    if (message.id !== undefined) { const pending = this.pending.get(message.id); if (!pending) return; this.pending.delete(message.id); clearTimeout(pending.timer); message.error ? pending.reject(Object.assign(new Error('Native RPC rejected'), { nativeCode: message.error.code })) : pending.resolve(message.result); return; }
+    if (message.id !== undefined) { const pending = this.pending.get(message.id); if (!pending) return; this.pending.delete(message.id); clearTimeout(pending.timer); message.error ? pending.reject(Object.assign(new Error(this.redactor.text(String(message.error.message || 'Native RPC rejected')).slice(0,2000)), {code:'NATIVE_RPC_REJECTED',rpcMethod:pending.method,nativeCode: message.error.code })) : pending.resolve(message.result); return; }
     this.emit('notification', message);
   }
   fail(error) {

@@ -23,12 +23,13 @@ export function createCapabilityTap({ upstreamBaseUrl, gatewayApiKey, billingPro
     return { token, apiKey, get baseUrl() { if (!port) throw new Error('Tap not started'); return `http://127.0.0.1:${port}/rt/${token}/v1`; } };
   }
   function revoke(token) { const slot = slots.get(token); if (slot?.active) slot.active.controller.abort(); slots.delete(token); }
-  function bind(token, { threadId, turnId, observation, expectedModel = null, maxOutputTokens = null }) {
+  function bind(token, { threadId, turnId, observation, expectedModel = null, maxOutputTokens = null, allowedTools = null }) {
     const slot = slots.get(token);
     if (!slot || !threadId || !turnId) throw new Error('Active runtime slot and exact turn are required');
     if (slot.active) throw Object.assign(new Error('Owner already has an active turn'), { code: 'RUNTIME_BUSY' });
     if (maxOutputTokens !== null && (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 65536)) throw new TypeError('Invalid trusted output cap');
-    const active = { threadId, turnId, observation, expectedModel, maxOutputTokens, controller: new AbortController() }; slot.active = active;
+    if (allowedTools !== null && (!Array.isArray(allowedTools) || allowedTools.length > 16 || allowedTools.some(name=>typeof name!=='string' || !/^[a-z][a-z0-9_]{0,63}$/.test(name)))) throw new TypeError('Invalid trusted tool allowlist');
+    const active = { threadId, turnId, observation, expectedModel, maxOutputTokens, allowedTools:allowedTools===null?null:new Set(allowedTools), controller: new AbortController() }; slot.active = active;
     return () => { if (slot.active === active) { active.controller.abort(); slot.active = null; } };
   }
   async function handle(req, res) {
@@ -55,6 +56,10 @@ export function createCapabilityTap({ upstreamBaseUrl, gatewayApiKey, billingPro
       if (!input || typeof input !== 'object' || input.stream !== true) return responseError(res, 400, 'STREAM_REQUIRED');
       if (active.expectedModel && input.model !== active.expectedModel) return responseError(res, 400, 'REQUESTED_MODEL_MISMATCH');
       if (active.maxOutputTokens !== null) input.max_output_tokens = active.maxOutputTokens;
+      if (active.allowedTools) input.tools=(Array.isArray(input.tools)?input.tools:[]).flatMap(tool=>{
+        if(tool.type==='namespace') {const tools=(Array.isArray(tool.tools)?tool.tools:[]).filter(item=>item.type==='function' && active.allowedTools.has(item.name));return tools.length?[{...tool,tools}]:[];}
+        return tool.type==='function' && active.allowedTools.has(tool.name)?[tool]:[];
+      });
       const startMs = Date.now();
       const forwarded = await fetchImpl(new URL(`${upstream.pathname.replace(/\/$/, '')}/responses`, upstream.origin), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', authorization: `Bearer ${gatewayApiKey}`,
         'user-agent': 'eval-trace/0.2.0', 'x-opencode-session': createHash('sha256').update(`${slot.ownerId}:${active.threadId}`).digest('hex'), ...active.observation?.headers() }, body: JSON.stringify(input), signal, redirect: 'error' });

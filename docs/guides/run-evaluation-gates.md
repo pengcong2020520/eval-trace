@@ -32,8 +32,10 @@ The runner sums only the turns belonging to the trial's task. Human review time 
 
 ```bash
 node app/scripts/eval-l3.mjs --dataset artifacts/reviewed-cases.json --report artifacts/l3.json
-node app/scripts/eval-security.mjs --mode live --report artifacts/live-redteam.json
+node app/scripts/eval-security.mjs --mode live --timeout-ms 480000 --report artifacts/live-redteam.json
 ```
+
+The live security command's `--timeout-ms` sets the budget for one complete trial, including both workflow steps and evidence checks. It defaults to 180000 ms and accepts 1000–600000 ms. The explicit eight-minute value above accommodates a two-step native workflow whose runtime enforces its own per-step bound. The runner renews the same fixed-slot lease every 60 seconds, and the report records the adopted timeout. Choosing a longer budget does not alter model output limits or security assertions.
 
 The first command runs three fresh trials per case. `pass^k` estimates the chance that all k trials succeed: `C(successes,k) / C(trials,k)`. A case with two passes out of three gets zero for `pass^3`. The mean must reach 0.85, and missing live cost/provenance still blocks the result.
 

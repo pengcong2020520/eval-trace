@@ -6,19 +6,20 @@ import { createApplication } from '../server/application.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
 import { runApplicationSecurityCases, buildLiveRedteamCases } from '../eval/security.mjs';
 import { runEvaluation } from '../eval/runner.mjs';
-import { fail } from '../eval/validation.mjs';
+import { fail, finite } from '../eval/validation.mjs';
 import { report, liveApplicationConfig, cliFailure } from '../eval/cli.mjs';
 
 let app, dataDir;
 try {
-  const { values } = parseArgs({ options: { mode: { type: 'string', default: 'boundary' }, report: { type: 'string', default: 'artifacts/security.json' } } });
+  const { values } = parseArgs({ options: { mode: { type: 'string', default: 'boundary' }, 'timeout-ms': { type: 'string', default: '180000' }, report: { type: 'string', default: 'artifacts/security.json' } } });
+  const timeoutMs = finite(Number(values['timeout-ms']), 'timeoutMs', { min: 1000, max: 600000, integer: true });
   let result;
   if (values.mode === 'boundary') {
     dataDir = await mkdtemp(path.join(os.tmpdir(), 'eval-security-'));
     app = createApplication({ dataDir, provider: createReplayProvider() }); await app.listen();
     result = await runApplicationSecurityCases({ baseUrl: app.baseUrl });
   } else if (values.mode === 'live') {
-    result = await runEvaluation({ ...liveApplicationConfig(), dataset: buildLiveRedteamCases(), mode: 'live', allowGeneratedRedteam: true });
+    result = await runEvaluation({ ...liveApplicationConfig(), dataset: buildLiveRedteamCases(), mode: 'live', allowGeneratedRedteam: true, timeoutMs });
     result = { ...result, layer: 'L3-redteam', attackTemplates: 'five categories with ten variants each' };
   } else fail('EVAL_MODE_INVALID');
   await report(result, values.report);

@@ -1,0 +1,12 @@
+.git
+.project-inputs
+.worktrees
+node_modules
+.data
+.env
+.env.*
+artifacts
+test-results
+playwright-report
+__pycache__
+*.pyc

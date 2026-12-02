@@ -39,8 +39,9 @@ export function priceUsage(records, pricing, source = 'live-model') {
   return { ...totals, estimatedCost: cost, currency: pricing.currency, priced: true, source, pricingSource: 'configured-model-rates' };
 }
 export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, model, fastModel = null, billingProvider = null, binaryPath = null, requireIsolation = true,
-  runtimeLimit = 4, uidBase = 20001, timeoutMs = 180000, pricing = null, fastPricing = null, usageSource = 'live-model', observability = null, variants = null, catalogue = null, supportsImages = false, modelMetadata = null, maxRequestBytes = null, deltaTimeoutMs = 5000, maxPendingDeltaBytes = 1024 * 1024, maxPendingDeltas = 256, extraTools = [], onToolCall = null } = {}) {
+  runtimeLimit = 4, uidBase = 20001, timeoutMs = 180000, pricing = null, fastPricing = null, usageSource = 'live-model', observability = null, variants = null, catalogue = null, supportsImages = false, modelMetadata = null, maxRequestBytes = null, deltaTimeoutMs = 5000, maxPendingDeltaBytes = 1024 * 1024, maxPendingDeltas = 256, shadowOwnerId = null, extraTools = [], onToolCall = null } = {}) {
   if (!dataDir || !model || !gatewayApiKey || !upstreamBaseUrl) throw new TypeError('Native mode requires dataDir, model and gateway credentials');
+  if (shadowOwnerId !== null && !/^[A-Za-z0-9_.@:-]{1,160}$/.test(shadowOwnerId)) throw new TypeError('Shadow requires a dedicated bootstrap owner identity');
   if (requireIsolation && (process.platform !== 'linux' || process.getuid?.() !== 0)) throw new Error('Native production mode requires a Linux parent with setuid privileges; local insecure fallback is refused');
   if (requireIsolation) {
     const status = readFileSync('/proc/self/status', 'utf8');
@@ -54,7 +55,7 @@ export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, 
   for (const limit of [deltaTimeoutMs, maxPendingDeltaBytes, maxPendingDeltas]) if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError('Delta bounds must be positive integers');
   maxRequestBytes ??= supportsImages ? 32 * 1024 * 1024 : 1024 * 1024;
   if (!Number.isSafeInteger(maxRequestBytes) || maxRequestBytes < 1 || maxRequestBytes > 32 * 1024 * 1024) throw new TypeError('Tap request size must be1..32MiB');
-  if (!Array.isArray(extraTools) || extraTools.some((tool) => !/^[a-z][a-z0-9_]{0,63}$/.test(tool.name) || toolSpecs.some((core) => core.name === tool.name)) || new Set(extraTools.map((tool) => tool.name)).size !== extraTools.length || (extraTools.length && typeof onToolCall !== 'function')) throw new TypeError('Trusted extra tools require unique specifications and a parent handler');
+  if (!Array.isArray(extraTools) || extraTools.some((tool) => tool.type!=='function' || !/^[a-z][a-z0-9_]{0,63}$/.test(tool.name) || toolSpecs.some((core) => core.name === tool.name)) || new Set(extraTools.map((tool) => tool.name)).size !== extraTools.length || (extraTools.length && typeof onToolCall !== 'function')) throw new TypeError('Trusted extra tools require unique specifications and a parent handler');
   if (!Number.isInteger(runtimeLimit) || runtimeLimit < 1 || runtimeLimit > 4 || !Number.isInteger(uidBase) || uidBase < 10000) throw new TypeError('Native runtime limit must be1..4 and uid base >=10000');
   dataDir = path.resolve(dataDir); mkdirSync(dataDir, { recursive: true, mode: requireIsolation ? 0o711 : 0o700 });
   if (requireIsolation) chmodSync(dataDir, 0o711);
@@ -108,7 +109,7 @@ export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, 
     else await writeFile(path.join(home, 'config.toml'), config, { mode: 0o600 });
     const args = ['app-server', '--listen', 'stdio://', '-c', 'model_provider="project_api"', '-c', `model=${JSON.stringify(model)}`, '-c', 'model_providers.project_api.name="Runtime Capability Tap"', '-c', `model_providers.project_api.base_url=${JSON.stringify(slot.baseUrl)}`, '-c', 'model_providers.project_api.env_key="CODEX_API_KEY"', '-c', 'model_providers.project_api.wire_api="responses"', '-c', 'model_providers.project_api.requires_openai_auth=false', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0', '-c', 'features.apply_patch_freeform=false', '-c', 'agents.enabled=false', '-c', `model_catalog_json=${JSON.stringify(catalogPath)}`];
     for (const name of DISABLED_FEATURES) args.push('-c', `features.${name}=false`);
-    const runtime = { ownerId, uid: owner.uid, home, workspace, inputs, slot, skill, agentHash, variant, extraTools: extraTools.filter((tool)=>descriptor.config.tools.includes(tool.name)), active: null, lastUsed: Date.now(), loadedThreads: new Set(), closePromise: null };
+    const runtime = { ownerId, uid: owner.uid, home, workspace, inputs, slot, skill, agentHash, variant, extraTools: ownerId === shadowOwnerId ? [] : extraTools.filter((tool)=>descriptor.config.tools.includes(tool.name)), active: null, lastUsed: Date.now(), loadedThreads: new Set(), closePromise: null };
     runtime.connection = new NativeConnection({ binaryPath, args, env: { PATH: process.env.PATH || '/usr/bin:/bin', LANG: 'C.UTF-8', HOME: home, CODEX_HOME: home, CODEX_SQLITE_HOME: home, CODEX_API_KEY: slot.apiKey, CODEX_BASE_URL: slot.baseUrl }, cwd: workspace,
       ...(requireIsolation ? { uid: owner.uid, gid: owner.uid } : {}), timeoutMs: Math.min(timeoutMs, 30000), signal: shutdown.signal, secrets: [gatewayApiKey, slot.apiKey], toolHandler: (params, context) => toolCall(runtime, params, context) });
     runtime.close = () => runtime.closePromise ||= (async () => { runtime.active?.controller.abort(); runtime.active?.unbind?.(); runtime.active?.reject(Object.assign(new Error('Native runtime stopped'), { code: 'NATIVE_RUNTIME_CLOSED', uncertain: true })); tap.revoke(slot.token); await runtime.connection.close(); })();
@@ -117,7 +118,7 @@ export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, 
       if (!active || p.threadId !== active.threadId) return;
       if (message.method === 'turn/started') {
         if (active.turnId && active.turnId !== p.turn?.id) return;
-        active.turnId = p.turn.id; active.unbind = tap.bind(slot.token, { threadId: p.threadId, turnId: p.turn.id, observation: active.observation, expectedModel: active.selectedModel, maxOutputTokens: active.maxOutputTokens });
+        active.turnId = p.turn.id; active.unbind = tap.bind(slot.token, { threadId: p.threadId, turnId: p.turn.id, observation: active.observation, expectedModel: active.selectedModel, maxOutputTokens: active.maxOutputTokens, allowedTools:ownerId===shadowOwnerId?['skill_read','read_file']:null });
       }
       if (message.method === 'item/agentMessage/delta' && active.onDelta && runtime.connection.verified && p.turnId === active.turnId && !active.controller.signal.aborted && active.deltaAccepting && typeof p.delta === 'string' && typeof p.itemId === 'string') {
         let stream = active.deltaStreams.get(p.itemId); if (!stream) { if (active.deltaStreams.size >= 32) { active.deltaError = Object.assign(new Error('Too many streamed message items'), { code:'DELTA_BACKPRESSURE_LIMIT', uncertain:true }); active.controller.abort(); active.unbind?.(); active.reject(active.deltaError); return; } stream = observability.redactor.stream(); active.deltaStreams.set(p.itemId, stream); }
@@ -156,12 +157,15 @@ export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, 
     } else {
       const spec = runtime.extraTools.find((tool) => tool.name === p.tool);
       if (!spec) throw new Error('Unsupported tool or arguments');
-      const context = Object.freeze({ ownerId: runtime.ownerId, threadId: p.threadId, turnId: p.turnId, taskId: active.taskId, signal: AbortSignal.any([active.controller.signal, toolContext.signal]) });
-      return onToolCall({ tool: p.tool, arguments: args, callId: p.callId }, context);
+      const context = Object.freeze({ ownerId: runtime.ownerId, threadId: active.applicationThreadId, nativeThreadId:p.threadId, turnId: p.turnId, taskId: active.taskId, signal: AbortSignal.any([active.controller.signal, toolContext.signal]) });
+      const result=await onToolCall({ tool: p.tool, arguments: args, callId: p.callId }, context);
+      active.tools.push({name:p.tool,status:'completed',callId:p.callId});
+      active.observation.child({name:`tool-${p.tool.replace(/_/g,'-')}`,startMs,endMs:Date.now(),status:'OK',attributes:{'langfuse.observation.type':'tool','gen_ai.tool.call.id':p.callId,'langfuse.observation.input':JSON.stringify(observability.redactor.object(args)),'langfuse.observation.output':JSON.stringify(observability.redactor.object(result)),'tool.side_effect':['propose_task','kb_submit_revision'].includes(p.tool)?'pending-proposal':'read','tool.fed_bytes':Buffer.byteLength(JSON.stringify(result))}});
+      return result;
     }
     active.tools.push({ name: p.tool, ...(p.tool === 'skill_read' ? { skillName: 'spec-writer' } : { path: args.path }), status: 'completed', sha256: hash(text), callId: p.callId });
     active.observation.child({ name: `tool-${p.tool.replace(/_/g, '-')}`, startMs, endMs: Date.now(), status: 'OK', attributes: { 'langfuse.observation.type': 'tool', 'gen_ai.tool.call.id': p.callId, 'tool.raw_arguments': JSON.stringify(observability.redactor.object(args)),
-      'langfuse.observation.input': JSON.stringify(observability.redactor.object(args)), 'langfuse.observation.output': observability.redactor.text(text), 'tool.side_effect': 'read', 'tool.payload_bytes': Buffer.byteLength(text) } });
+      'langfuse.observation.input': JSON.stringify(observability.redactor.object(args)), 'langfuse.observation.output': observability.redactor.text(text), 'tool.side_effect': 'read', 'tool.payload_bytes': Buffer.byteLength(text),'tool.fed_bytes':Buffer.byteLength(text) } });
     return { success: true, contentItems: [{ type: 'inputText', text }] };
   }
   async function acquire(ownerId, variant) {
@@ -192,6 +196,8 @@ export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, 
     if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 65536) throw new TypeError('Trusted output cap must be1..65536');
     if (input.expectedDescriptorHash && input.expectedDescriptorHash !== compiledVariants[variant].hash) throw Object.assign(new Error('Descriptor hash does not match trusted variant'), {code:'INVALID_VARIANT'});
     const boundAttachments = normalizeAttachments(attachments);
+    if (input.isShadow === true && ownerId !== shadowOwnerId) throw Object.assign(new Error('Shadow requires its dedicated bootstrap owner'), {code:'SHADOW_IDENTITY_NOT_DEDICATED'});
+    if (ownerId === shadowOwnerId && boundAttachments.some((file)=>file.kind==='image')) throw Object.assign(new Error('Native shadow currently accepts text snapshots only'), {code:'SHADOW_IMAGE_UNSUPPORTED'});
     if (boundAttachments.some((file)=>file.kind==='image') && (!supportsImages || !verifiedImageCapability(selectedModel,modelMetadata))) throw Object.assign(new Error('Selected model has no verified image support'), {code:'IMAGE_MODEL_UNSUPPORTED'});
     if (input.onDelta !== undefined && typeof input.onDelta !== 'function') throw new TypeError('onDelta must be a trusted callback');
     if (locks.has(ownerId)) throw Object.assign(new Error('Owner already executing'), { code: 'RUNTIME_BUSY' });
@@ -209,7 +215,7 @@ export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, 
         const created = await runtime.connection.request('thread/start', { cwd: runtime.workspace, sandbox: 'read-only', approvalPolicy: 'never', model, modelProvider: 'project_api', baseInstructions: compiledVariants[variant].instructions, dynamicTools: [...toolSpecs, ...runtime.extraTools] });
         thread = created.thread.id; db.prepare('INSERT INTO threads VALUES(?,?,?)').run(ownerId, threadId, thread); runtime.loadedThreads.add(thread);
       } else if (!runtime.loadedThreads.has(thread)) { await runtime.connection.request('thread/resume', { threadId: thread, cwd: runtime.workspace, sandbox: 'read-only', approvalPolicy:'never', model, modelProvider:'project_api', baseInstructions:compiledVariants[variant].instructions }); runtime.loadedThreads.add(thread); }
-      observation = input.observationContext || observability.startStep({ ownerId, threadId, step, reviseCount: input.reviseCount, agentHash: runtime.agentHash, environment: usageSource === 'live-model' ? 'production' : 'native-protocol-fixture', queuedAtMs: input.queuedAtMs, previousTrace: input.previousTrace, input: { prompt: input.prompt, attachments: attachments.map(({ path, sha256 }) => ({ path, sha256 })) } });
+      observation = input.observationContext || observability.startStep({ ownerId, threadId, step, reviseCount: input.reviseCount, agentHash: runtime.agentHash, environment: ownerId === shadowOwnerId ? 'shadow' : usageSource === 'live-model' ? 'production' : 'native-protocol-fixture', queuedAtMs: input.queuedAtMs, previousTrace: input.previousTrace, input: { prompt: input.prompt, attachments: attachments.map(({ path, sha256 }) => ({ path, sha256 })) } });
       observation.setVersion?.(runtime.agentHash);
       const controller = new AbortController();
       const completed = new Promise((resolve, reject) => { active = { threadId: thread, applicationThreadId: threadId, taskId, turnId: null, controller, observation, attachments:boundAttachments, selectedModel, maxOutputTokens, onDelta:input.onDelta, deltaStreams:new Map(), deltaChain:Promise.resolve(), pendingDeltaBytes:0, pendingDeltas:0, deltaAccepting:true, tools: [], answers: new Map(), generations: [], resolve, reject }; });
@@ -233,13 +239,14 @@ export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, 
       const trace = ownsObservation ? observation.end({ output: text }) : { traceId: observation.traceId, spanId: observation.spanId }; observation = null;
       return { text: observability.redactor.text(text), tools: active.tools, usage, selectedModel, modelSource, observation: trace, variant: runtime.variant, agentHash: runtime.agentHash, nativeThreadId: thread, nativeTurnId: turn.id };
     } catch (error) {
+      if(active?.generations?.length){try{const measured=priceUsage(active.generations,active.selectedModel===fastModel?fastPricing:pricing,usageSource);error.observedUsage={...measured,observedCost:measured.estimatedCost,observedCurrency:measured.currency,estimatedCost:null,currency:null,priced:false,accountingComplete:false,observedGenerationCount:active.generations.length};}catch{}}
       if (observation && ownsObservation) error.observation = observation.end({ status: 'ERROR', error });
       if (runtime && (error.uncertain || runtime.connection.failure)) { await runtime.close(); runtimes.delete(ownerId); }
       throw error;
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); active?.unbind?.(); if (active) await active.deltaChain; if (runtime) { runtime.active = null; runtime.lastUsed = Date.now(); } if (locks.get(ownerId) === lease) locks.delete(ownerId); }
   }
   const trackedGenerate = (input) => { const promise = generate(input); generations.add(promise); return promise.finally(() => generations.delete(promise)); };
-  return { mode:'native', model, fastModel, capabilities:modelMetadata, modelCapabilities:modelMetadata, supportsImages, catalogue:trustedCatalogue, descriptorHashFor:(variant)=>compiledVariants[variant]?.hash || null, evidenceMode: usageSource === 'live-model' ? 'live-model' : 'protocol-fixture', sandbox: requireIsolation ? 'linux-uid-read-only-native' : 'unisolated-native-protocol-fixture', availableVariants, generate: trackedGenerate, runtimeInfo: () => [...runtimes.values()].map((runtime) => ({ ownerId: runtime.ownerId, uid: requireIsolation ? runtime.uid : process.getuid?.(), pid: runtime.connection.child?.pid, variant: runtime.variant, agentHash: runtime.agentHash, active: Boolean(runtime.active) })),
+  return { mode:'native', model, fastModel,billingProvider, shadowOwnerId, shadowReadOnly:shadowOwnerId !== null, capabilities:modelMetadata, modelCapabilities:modelMetadata, supportsImages, catalogue:trustedCatalogue, descriptorHashFor:(variant)=>compiledVariants[variant]?.hash || null, evidenceMode: usageSource === 'live-model' ? 'live-model' : 'protocol-fixture', sandbox: requireIsolation ? 'linux-uid-read-only-native' : 'unisolated-native-protocol-fixture', availableVariants, generate: trackedGenerate, runtimeInfo: () => [...runtimes.values()].map((runtime) => ({ ownerId: runtime.ownerId, uid: requireIsolation ? runtime.uid : process.getuid?.(), pid: runtime.connection.child?.pid, variant: runtime.variant, agentHash: runtime.agentHash, active: Boolean(runtime.active) })),
     async resetOwner(ownerId) { if (locks.has(ownerId)) throw Object.assign(new Error('Owner busy'), { code: 'RUNTIME_BUSY' }); const runtime = runtimes.get(ownerId); if (runtime) { await runtime.close(); runtimes.delete(ownerId); await rm(runtime.workspace, { recursive: true, force: true }); } db.prepare('DELETE FROM threads WHERE owner_id=?').run(ownerId); },
     close() { if (closePromise) return closePromise; closed = true; shutdown.abort(); closePromise = (async () => { await admission; await Promise.allSettled([...runtimes.values()].map((runtime) => runtime.close())); await Promise.allSettled([...generations]); runtimes.clear(); await tap.close(); await observability.close(); db.close(); })(); return closePromise; }, observability };
 }

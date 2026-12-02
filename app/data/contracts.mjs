@@ -41,7 +41,7 @@ export function validatePolicy(policy) {
   number(policy.minUsersPerArm, { min: 20, integer: true }); number(policy.minTasksPerArm, { min: 20, integer: true });
   number(policy.baselineRate, { min: 0.01, max: 0.99 }); number(policy.mde, { min: 0.001, max: 0.5 });
   if (policy.baselineRate + policy.mde >= 1) fail('INVALID_MDE', 400);
-  number(policy.unitValue, { min: 0.01, max: 1e6 });
+  policy.currency ||= 'CNY';if(!['CNY','USD'].includes(policy.currency))fail('INVALID_VALUATION_CURRENCY',400);policy.unitValueKnown ??= false;if(typeof policy.unitValueKnown!=='boolean')fail('INVALID_UNIT_VALUE_PROVENANCE',400);if(policy.unitValueKnown)number(policy.unitValue,{min:0.01,max:1e6});else policy.unitValue=null;
   if (!Array.isArray(policy.blockedHashes)) fail('INVALID_BLOCKED_HASHES', 400);
   policy.blockedHashes.forEach(hash);
   if (!Number.isFinite(Date.parse(policy.windowStart)) || (policy.windowEnd && (!Number.isFinite(Date.parse(policy.windowEnd)) || Date.parse(policy.windowEnd) <= Date.parse(policy.windowStart)))) fail('INVALID_EXPERIMENT_WINDOW', 400);

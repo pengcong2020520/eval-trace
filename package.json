@@ -21,7 +21,11 @@
     "test:gateway": "node --test tests/go-gateway.test.mjs",
     "gateway:start": "node --env-file-if-exists=.env app/gateway/go-proxy.mjs",
     "gateway:smoke": "node --env-file-if-exists=.env app/gateway/go-smoke.mjs",
-    "verify": "npm run check && npm test && npm run smoke && npm run test:e2e && npm run eval:offline && npm run docs:check && npm run test:deploy"
+    "verify": "npm run check && npm test && npm run smoke && npm run test:e2e && npm run eval:offline && npm run docs:check && npm run test:deploy",
+    "test:docker": "node scripts/docker-smoke.mjs",
+    "test:backup": "node scripts/backup-smoke.mjs",
+    "stack:configure": "node scripts/configure-local-stack.mjs",
+    "stack:observability": "node scripts/prepare-observability.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1"

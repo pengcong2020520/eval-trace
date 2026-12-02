@@ -40,9 +40,18 @@ Go commands use Node's `--env-file-if-exists=.env` option. Explicit `--env-file`
 | `app/scripts/eval-calibration.mjs` | `--mode`, `--input`, `--rubric`, `--model`, `--model-revision`, `--report` | Per-rubric calibration artifact |
 | `app/scripts/eval-judge.mjs` | `--input`, `--rubric`, `--calibration`, `--admission`, `--report` | Two-order binary judgment |
 | `app/scripts/eval-pareto.mjs` | `--input`, `--mode`, `--calibration`, `--candidate-id`, `--baseline-id`, `--report` | Strict frontier and regression gate |
-| `app/scripts/eval-security.mjs` | `--mode`, `--report` | Boundary contracts or live redteam |
+| `app/scripts/eval-security.mjs` | `--mode`, `--timeout-ms`, `--report` | Boundary contracts or live redteam; explicit whole-trial budget |
 | `app/scripts/eval-l3.mjs` | `--dataset`, `--report` | Native pass^3 gate |
 
 Evaluation modes are `fixture` or `live`; security modes are `boundary` or `live`. Judge admission is `calibration` or `release`. Live commands fail when required configuration or provenance is absent. Generated reports default to ignored `artifacts/` paths.
 
 The offline Python tool `app/eval/dspy-opt/compile_skill.py` accepts `--mode`, `--train`, `--val`, `--holdout`, `--calibration`, `--model`, `--judge-model`, `--judge-model-revision`, `--out-program`, `--out-skill` and `--min-holdout`. Its default mode, `validate-only`, makes zero model calls and rejects output flags. `compile` requires actual model execution and a live calibration artifact.
+Container acceptance uses Docker `--cap-drop`, `--cap-add` and `--mount` flags. They select the actual Linux privilege and temporary-volume boundaries. `node scripts/configure-local-stack.mjs` creates protected local stack configuration. `node scripts/docker-smoke.mjs` builds and tests a disposable replay container; `node --env-file=.env scripts/native-go-smoke.mjs` is the separate paid live native probe.
+
+`docker compose --profile go --profile observability up -d --build` starts the local stack. `docker compose --profile data run --rm --build data-init` prepares fenced facts. `--profile`, `--build` and `-d` are Compose flags. The tested deployment is described in the [stack guide](../guides/run-local-stack.md).
+
+`node scripts/prepare-observability.mjs` verifies or creates a compatible score configuration and review queue. The resumable `node --env-file=.env scripts/langfuse-v4-smoke.mjs --resume` uses a saved nonsecret checkpoint after asynchronous observation ingestion. `--resume` belongs to this acceptance script. `node --env-file=.env scripts/native-vision-smoke.mjs` spends Go quota to test a real PNG through native image input and asserts its color layout.
+
+`npm run test:docker` validates the actual application image; `npm run test:backup` checks a stopped local store copy and restore. `npm run stack:configure` generates protected local configuration, and `npm run stack:observability` prepares a verified shared review queue. Distribution artifacts include the Dockerfile, Compose configuration and maintained documentation when those files are present.
+
+The opt-in live security CLI accepts `--timeout-ms`; its report records the actual total trial budget. `node --env-file=.env app/scripts/eval-security.mjs --mode live --timeout-ms 480000` exercises generated attack cases, not human-reviewed business gold.

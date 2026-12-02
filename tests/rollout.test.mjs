@@ -11,11 +11,11 @@ import { summarizeGuardrails } from '../app/rollout/guardrails.mjs';
 import { sha256 } from '../app/data/contracts.mjs';
 
 const actor = { id: 'admin', role: 'admin' };
-const policy = () => createPolicy({ agentId: 'writer', experimentId: 'exp-1', stableHash: sha256('stable'), canaryHash: sha256('canary'), stableVersion: 'v1', canaryVersion: 'v2', mode: 'ab_50_50', weight: 50, minUsersPerArm: 20, minTasksPerArm: 20, baselineRate: 0.1, mde: 0.4, windowStart: '2026-01-01T00:00:00Z', windowEnd: '2026-01-02T00:00:00Z' });
+const policy = () => createPolicy({unitValueKnown:true,unitValue:5, agentId: 'writer', experimentId: 'exp-1', stableHash: sha256('stable'), canaryHash: sha256('canary'), stableVersion: 'v1', canaryVersion: 'v2', mode: 'ab_50_50', weight: 50, minUsersPerArm: 20, minTasksPerArm: 20, baselineRate: 0.1, mde: 0.4, windowStart: '2026-01-01T00:00:00Z', windowEnd: '2026-01-02T00:00:00Z' });
 function cohort() {
   const p = policy();
   return [0, 1].flatMap((i) => Array.from({ length: 30 }, (_, n) => ({ ownerId: `${i}-owner-${n}`, taskId: `task-${n}`, variant: i ? p.canaryVersion : p.stableVersion, agentHash: i ? p.canaryHash : p.stableHash, experimentId: p.experimentId,
-    status: 'completed', createdAt: '2026-01-01T01:00:00Z', finishedAt: '2026-01-01T02:00:00Z', adoptedAt: '2026-01-01T03:00:00Z', cost: 0.1, costSource: 'live', priceKnown: true, currency: 'CNY', adopted: i ? n < 27 : n < 9, ratingUp: false, elapsedMs: 100, editDistance: 0 }))); // Synthetic ledgers exercise the gate, not observed live traffic.
+    accountingComplete:true,status: 'completed', createdAt: '2026-01-01T01:00:00Z', finishedAt: '2026-01-01T02:00:00Z', adoptedAt: '2026-01-01T03:00:00Z', cost: 0.1, costSource: 'live', priceKnown: true, currency: 'CNY', adopted: i ? n < 27 : n < 9, ratingUp: false, elapsedMs: 100, editDistance: 0 }))); // Synthetic ledgers exercise the gate, not observed live traffic.
 }
 test('user-level statistics reject overlap, illegal counts and invalid power parameters', () => {
   assert.equal(requiredUsersPerArm(), 392);
@@ -110,7 +110,7 @@ test('progressive rollout requires each dwell, shadow contract and canary guard'
   now += 86400001;
   await assert.rejects(router.advance({ agentId: p.agentId, actor }), /GUARDRAIL/);
   for (let i = 0; i < 20; i++) {
-    const task = { taskId: `canary-${i}`, threadId: 'thread', agentHash: p.canaryHash, variant: p.canaryVersion, experimentId: p.experimentId, status: 'completed', createdAt: '2026-02-02T01:00:00Z', finishedAt: '2026-02-02T02:00:00Z', elapsedMs: 100 };
+    const task = { taskId: `canary-${i}`, threadId: 'thread', agentHash: p.canaryHash, variant: p.canaryVersion, experimentId: p.experimentId, accountingComplete:true,status: 'completed', createdAt: '2026-02-02T01:00:00Z', finishedAt: '2026-02-02T02:00:00Z', elapsedMs: 100 };
     await store.recordSession('canary-owner', { id: 'thread' }); await store.recordTask('canary-owner', task); await store.recordUsage('canary-owner', { taskId: task.taskId, cost: 0.1, currency: 'CNY', source: 'live', priceKnown: true });
   }
   assert.equal((await router.advance({ agentId: p.agentId, actor })).weight, 20);
@@ -141,3 +141,5 @@ test('shadow reserves capacity and denies unknown tools, input writes and symlin
   await assert.rejects(runner.run({ ...input, sourceOwnerId: 'shadow' }), /IDENTITY/);
   assert.equal(new RuntimeCapacity(1).reserve('shadow', { shadow: true }), null);
 });
+
+test('USD evidence remains typed and unknown business value or zero ROI denominator never promotes',()=>{const p={...policy(),currency:'USD'};const rows=cohort().map(row=>({...row,currency:'USD'}));assert.equal(computeABEvidence(p,rows,{now:Date.parse('2026-01-03')} ).arms[0].currency,'USD');assert.throws(()=>computeABEvidence({...p,unitValueKnown:false},rows,{now:Date.parse('2026-01-03')}),/UNIT_VALUE_UNKNOWN/);assert.throws(()=>computeABEvidence(p,rows.map(row=>({...row,cost:0})),{now:Date.parse('2026-01-03')}),/ROI_UNKNOWN/);});

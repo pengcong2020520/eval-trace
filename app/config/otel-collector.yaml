@@ -1,0 +1,59 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: '0.0.0.0:4318'
+        auth: {authenticator: bearertokenauth/ingest}
+processors:
+  memory_limiter:
+    check_interval: 2s
+    limit_mib: 512
+    spike_limit_mib: 128
+  transform/redaction:
+    error_mode: propagate
+    trace_statements:
+      - context: span
+        statements:
+          - 'replace_all_patterns(attributes, "value", "(sk-|oc_sk_|rtk_|ghp_|gho_)[A-Za-z0-9_-]{12,}", "[REDACTED]")'
+          - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[EMAIL]")'
+  tail_sampling:
+    decision_wait: 20s
+    num_traces: 15000
+    policies:
+      - name: errors
+        type: status_code
+        status_code: {status_codes: [ERROR]}
+      - name: slow-execution
+        type: latency
+        latency: {threshold_ms: 12000}
+      - name: oversized-tool
+        type: boolean_attribute
+        boolean_attribute: {key: tool.context_bloat_warn, value: true}
+      - name: fallback
+        type: boolean_attribute
+        boolean_attribute: {key: gen_ai.gateway.fallback_triggered, value: true}
+      - name: revised
+        type: numeric_attribute
+        numeric_attribute: {key: workflow.revise_count, min_value: 1, max_value: 10}
+      - name: healthy-baseline
+        type: probabilistic
+        probabilistic: {sampling_percentage: 10}
+  batch:
+    send_batch_size: 200
+    timeout: 3s
+exporters:
+  otlphttp/langfuse:
+    endpoint: '${env:LANGFUSE_BASE_URL}/api/public/otel'
+    headers: {Authorization: 'Basic ${env:LANGFUSE_OTEL_BASIC_AUTH}'}
+    sending_queue: {enabled: true, queue_size: 1024}
+    retry_on_failure: {enabled: true, max_elapsed_time: 30s}
+extensions:
+  health_check: {endpoint: '0.0.0.0:13133'}
+  bearertokenauth/ingest: {token: '${env:OTEL_INGEST_TOKEN}'}
+service:
+  extensions: [health_check, bearertokenauth/ingest]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/redaction, tail_sampling, batch]
+      exporters: [otlphttp/langfuse]
