@@ -29,6 +29,46 @@ async function runTask(page) {
 }
 async function token(page) { return page.evaluate(() => localStorage.getItem('eval-trace-token')); }
 
+test('waterfall protocol fixture preserves hierarchy, timing gaps and payload inspection on every viewport', async ({ page }, testInfo) => {
+  await login(page, 'alice'); await runTask(page);
+  // This tests visualization of recorded-shaped spans, not live model quality.
+  const root = { spanId: 'root', name: 'workflow', startMs: 1000, endMs: 2000, status: 'OK', attributes: { 'langfuse.observation.type': 'agent' } };
+  const tool = { spanId: 'tool', parentSpanId: 'generation', name: 'skill_read', startMs: 1150, endMs: 1200, status: 'OK', attributes: { 'langfuse.observation.type': 'tool', 'langfuse.observation.output': 'safe <img src=x onerror="window.waterfallInjected=true">' } };
+  const spans = [
+    { spanId: 'later', parentSpanId: 'root', name: 'later-generation', startMs: 1400, endMs: 1800, status: 'ERROR' },
+    { spanId: 'missing', parentSpanId: 'root', name: 'missing-time', startMs: null, endMs: null },
+    { spanId: 'generation', parentSpanId: 'root', name: 'first-generation', startMs: 1100, endMs: 1300 }, root,
+    { spanId: 'reversed', parentSpanId: 'root', name: 'reversed-time', startMs: 1700, endMs: 1600 }, tool,
+    { spanId: 'orphan', parentSpanId: 'missing-parent', name: 'orphan', startMs: 1250, endMs: 1300 },
+    { spanId: 'point', parentSpanId: 'root', name: 'instant', startMs: 1500, endMs: 1500 },
+  ];
+  await page.route('**/traces?threadId=*', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ source: 'waterfall-protocol-fixture', traces: [{ traceId: 'timeline-fixture', stepIndex: 0, elapsedMs: 1000, source: 'waterfall-protocol-fixture', snapshot: { spans } }] }) }));
+  await page.getByRole('button', { name: 'Diagnostics', exact: true }).click();
+  const waterfall = page.getByRole('region', { name: 'Execution waterfall', exact: true });
+  await expect(waterfall).toBeVisible(); await expect(page.locator('#trace-source')).toContainText('waterfall-protocol-fixture');
+  await expect(waterfall.locator('.waterfall-label strong')).toHaveText(['agent · workflow', 'span · first-generation', 'tool · skill_read', 'span · later-generation', 'span · instant', 'span · reversed-time', 'span · missing-time', 'span · orphan']);
+  await expect(waterfall).toContainText('0–1000 ms');
+  const first = waterfall.locator('button[data-span-index="2"]');
+  await expect(first).toContainText('200 ms · starts +100 ms');
+  const bar = await first.locator('.waterfall-bar').evaluate(node => ({ left: node.style.left, width: node.style.width }));
+  expect(bar).toEqual({ left: '10%', width: '20%' });
+  for (const name of ['missing-time', 'reversed-time']) {
+    const row = waterfall.getByRole('button').filter({ hasText: name });
+    await expect(row).toContainText('Duration unavailable'); await expect(row.locator('.waterfall-bar')).toHaveCount(0);
+  }
+  await expect(waterfall.getByRole('button').filter({ hasText: 'orphan' })).toContainText('Parent not retained');
+  await expect(waterfall.getByRole('button').filter({ hasText: 'instant' })).toContainText('0 ms');
+  await expect(waterfall.locator('.waterfall-bar.point')).toHaveCount(1);
+  const selected = waterfall.getByRole('button').filter({ hasText: 'tool · skill_read' });
+  await selected.focus(); await page.keyboard.press('Enter'); await expect(selected).toHaveAttribute('aria-pressed', 'true');
+  const payload = page.locator('#trace-span-5'); await expect(payload).toHaveAttribute('open', '');
+  await expect(payload.locator('summary').first()).toBeFocused(); await expect(payload).toContainText(tool.attributes['langfuse.observation.output']);
+  await expect(payload.locator('img')).toHaveCount(0); expect(await page.evaluate(() => window.waterfallInjected)).toBeUndefined();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+  const box = await waterfall.boundingBox(); expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width + 1);
+  await page.locator('#trace-inspector').screenshot({ path: testInfo.outputPath('execution-waterfall.png') });
+});
+
 test('real console APIs provide traces, hash-bound preview/adoption, exports and zero-evidence release locks', async ({ page, context, baseURL }, testInfo) => {
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   await login(page, 'alice');
