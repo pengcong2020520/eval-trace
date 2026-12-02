@@ -6,7 +6,7 @@ This plan tracks work discovered while reviewing main `da7d085` on 2026-12-02. T
 
 | Work package | Result to review | Acceptance |
 | --- | --- | --- |
-| Single-host recovery exclusion | A second application cannot recover or mutate a live process's data directory | Real competing processes, killed-owner recovery, startup/close cleanup and full regression |
+| [Single-host recovery exclusion](https://github.com/pengcong2020520/eval-trace/pull/15) | A second application cannot recover or mutate a live process's data directory | Real competing processes, killed-owner recovery, startup/close cleanup and full regression |
 | [Diagnostic execution waterfall](https://github.com/pengcong2020520/eval-trace/pull/12) | Existing span timings and hierarchy become an accessible visual timeline | Desktop/mobile ordering, geometry, missing/invalid timings, selection and safe text |
 | [Evaluation failure evidence](https://github.com/pengcong2020520/eval-trace/pull/13) | Preserve the underlying failure, trial identity and verified partial usage | Actual HTTP failure/cancellation paths; incomplete bills remain unavailable; assertions stay unchanged |
 | [Offline evaluation preflight](https://github.com/pengcong2020520/eval-trace/pull/11) | Check artifact admission with the console's validators and shared configuration | Missing gold blocks; bound protocol fixtures test admission; zero network calls and credential-free output |
