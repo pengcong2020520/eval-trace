@@ -25,11 +25,13 @@ Feedback is available at the waiting boundary and after completion. A negative s
 
 ## Inspect the first failure
 
-Open **Diagnostics**. Each recorded trace reports machine execution and queue time separately. Expand a generation or tool node to compare its reported input/output and payload bytes.
+Open **Diagnostics**. Each recorded trace reports machine execution and queue time separately. The **Execution waterfall** groups recorded spans by their parent and places valid intervals on a shared time scale. Siblings appear in start-time order. Each row also reports its duration and offset from the first retained start, so overlapping calls remain visible.
+
+Select a waterfall row with a click or the keyboard to open its reported input/output and payload details. Missing or invalid times show **Duration unavailable** without a bar. An instant event has a thin marker and a recorded duration of zero. Missing parents, cyclic references and children outside their parent's interval have explicit labels; timing alone never establishes a parent relationship.
 
 Payloads above 16 KiB and reported length truncation are highlighted. A reasoning representation is labeled raw, summary or unavailable according to the adapter. The viewer does not relabel a summary as original reasoning.
 
-Follow a retained trace link to the previous step. If no linked payload is loaded, the console says so rather than inventing a waterfall.
+Follow a retained trace link to the previous step. The waterfall covers the selected trace's retained snapshot; truncation can omit spans. If no linked payload is loaded, the console says so.
 
 ## Review without an accidental prior answer
 

@@ -38,6 +38,17 @@
 .trace-child.bloated{border-color:#e5b9ab;border-left-color:var(--red);background:#fff3ee}
 .trace-child summary{cursor:pointer;font-size:12px;font-weight:550;overflow-wrap:anywhere}
 .trace-child .fact-row{font-size:10px}.trace-child pre,.trace-inspector pre{font:11px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace;background:#f5f7f0;padding:12px;border-radius:7px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto}
+.trace-waterfall{margin:22px 0;padding:16px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);min-width:0}
+.trace-waterfall>h3{font-size:13px;margin-bottom:5px}.trace-waterfall>.small{font-size:11px}
+.waterfall-axis{display:flex;justify-content:space-between;gap:12px;margin:15px 0 7px;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+.waterfall-list{list-style:none;padding:0;margin:0;display:grid;gap:5px;min-width:0}.waterfall-list li{min-width:0}
+.waterfall-row{display:grid;grid-template-columns:minmax(0,45%) minmax(0,1fr);align-items:center;gap:12px;width:100%;border:1px solid transparent;background:#fafbf8;border-radius:6px;padding:8px;text-align:left;color:var(--ink)}
+.waterfall-row:hover{background:var(--tint)}.waterfall-row[aria-pressed=true]{background:var(--tint);border-color:#9fbaa4}
+.waterfall-label{display:block;min-width:0;overflow-wrap:anywhere}.waterfall-label strong{display:block;font-size:10px;font-weight:600}.waterfall-label small{display:block;font-size:9px;color:var(--muted);margin-top:3px}.waterfall-label .waterfall-warning{color:var(--amber)}
+.waterfall-track{display:block;position:relative;height:22px;min-width:0;overflow:hidden;border-inline:1px solid #cdd9cf;background:repeating-linear-gradient(to right,#e8eee5 0,#e8eee5 1px,transparent 1px,transparent 25%)}
+.waterfall-bar{display:block;position:absolute;top:5px;height:12px;background:#709c86;border-radius:2px}.waterfall-bar.error{background:var(--red)}.waterfall-bar.point{width:2px!important;transform:translateX(-1px);border-radius:0}
+.waterfall-unavailable{display:block;padding:3px 5px;font-size:9px;color:var(--muted);background:#fafbf8}
+@media(max-width:650px){.waterfall-row{grid-template-columns:minmax(0,1fr);gap:7px}.waterfall-track{height:20px}.waterfall-axis{font-size:9px}.waterfall-label strong{font-size:11px}.waterfall-label small{font-size:10px}}
 .context-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:12px}.context-columns h3{font-size:11px}
 .source-label{font-size:10px;padding:4px 7px;background:#f2f5ed;color:var(--muted);border-radius:5px;overflow-wrap:anywhere;display:inline-block}
 #admin-review-section{border-top:1px solid var(--line);padding-top:30px}

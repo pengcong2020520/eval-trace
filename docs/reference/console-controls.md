@@ -48,8 +48,14 @@ Reported samples and user counts are not interchangeable. The release button use
 
 Trace timing comes from stored execution records. Reasoning mode remains raw, summary or unavailable; attributes are displayed as text. The viewer does not generate substitute model explanations or traces.
 
+The execution waterfall uses `spanId` and `parentSpanId` for hierarchy and numeric `startMs`/`endMs` for geometry. Roots and siblings are sorted by start time, with retained snapshot order resolving ties. All valid intervals share a scale beginning at the earliest retained start. Rows keep textual duration, offset and parent labels at desktop and mobile widths. Selecting a row opens and focuses its existing payload details.
+
+Missing, negative, nonfinite or reversed timestamps have no bar and no inferred duration. Zero-duration intervals use a thin marker. Unknown or ambiguous parent IDs remain roots with a warning; cyclic references are broken with a warning. A child extending outside its recorded parent's interval preserves its actual timing and is labeled. Snapshot truncation remains visible above the waterfall.
+
 ## Verification scope
 
 [Browser cases](../../tests/console.browser.spec.mjs) cover actual trace APIs, signed preview/adoption, convergent annotation, executable export, L1 runs, insufficient-evidence release locks, session search and waiting feedback. The existing desktop/mobile main journey remains a separate regression.
+
+The waterfall browser case supplies an explicitly labeled trace protocol fixture to check ordering, geometry, keyboard payload selection, unavailable values, safe text and mobile bounds. [Timeline unit cases](../../tests/trace-timeline.test.mjs) also cover cyclic and ambiguous parents, zero durations and children outside their parent interval. These visualization checks do not measure model quality.
 
 These checks require the integrated backend. A front-end build or an unavailable-state screenshot does not establish endpoint or live model acceptance.
