@@ -4,6 +4,7 @@ import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { createLiveEvaluationRunner, validateLiveReport } from '../app/server/live-evaluation.mjs';
 import { createEvaluationJobs } from '../app/server/evaluation-jobs.mjs';
 import { runEvaluation } from '../app/eval/runner.mjs';
@@ -66,6 +67,32 @@ async function configuration(t,http=syntheticHttp()){
   http.calls.length=0;
   return{config,dir,http,baseline};
 }
+test('offline preflight CLI reports missing gold and admits bound protocol artifacts without leaking credentials', async (t) => {
+  const fixture = await configuration(t);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(APP_|EVAL_|AGENT_|CODEX_|MODEL_)/.test(key)));
+  const filename = path.join(fixture.dir, 'preflight.json');
+  const run = (extra) => spawnSync(process.execPath, ['app/scripts/eval-preflight.mjs', '--report', filename], { env: { ...env, ...extra }, encoding: 'utf8' });
+  const missing = run({});
+  assert.equal(missing.status, 1);
+  const blocked = JSON.parse(missing.stdout);
+  assert.equal(blocked.modelApiCalls, 0); assert.equal(blocked.networkCalls, 0);
+  assert.deepEqual(blocked.stages.L2.reasonCodes, ['HUMAN_CALIBRATION_REQUIRED']);
+  assert.deepEqual(blocked.stages.L3.reasonCodes, ['HUMAN_CALIBRATION_REQUIRED']);
+  const { config } = fixture;
+  const ready = run({ APP_CALIBRATION_FILE: config.calibrationPath, APP_BASELINE_FILE: config.baselinePath,
+    APP_RUBRIC_FILE: config.rubricPath, APP_LIVE_DATASET_FILE: config.datasetPath,
+    EVAL_JUDGE_URL: judge.baseUrl, EVAL_JUDGE_API_KEY: judge.apiKey, EVAL_JUDGE_MODEL: judge.model,
+    EVAL_JUDGE_MODEL_REVISION: judge.modelRevision, EVAL_APP_URL: appConfig.baseUrl,
+    APP_EVAL_PASSWORD: appConfig.slotPassword, AGENT_EVAL_RESET_SECRET: appConfig.resetSecret,
+    EVAL_BASELINE_VARIANT: config.baselineVariant, EVAL_CANDIDATE_VARIANT: config.candidateVariant });
+  assert.equal(ready.status, 0, ready.stderr);
+  const admitted = JSON.parse(ready.stdout);
+  assert.equal(admitted.available, true); assert.equal(admitted.modelApiCalls, 0);
+  assert.match(admitted.scope, /Artifact and configuration admission only/);
+  assert.equal(admitted.stages.L3.available, true);
+  for (const secret of [judge.apiKey, appConfig.slotPassword, appConfig.resetSecret, config.calibrationPath, cases[0].prompt]) assert.equal(ready.stdout.includes(secret), false);
+  assert.deepEqual(JSON.parse(await readFile(filename)), admitted);
+});
 test('missing artifacts and invalid provenance block jobs before any HTTP/model call',async(t)=>{
   let requests=0;const fetchImpl=async()=>{requests++;assert.fail('preflight must not access the network');};
   const empty=createLiveEvaluationRunner({fetchImpl});

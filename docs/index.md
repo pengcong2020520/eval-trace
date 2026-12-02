@@ -31,6 +31,7 @@ Choose the page that answers the question you have now.
 
 ## Evaluation tasks
 
+- [Follow-up delivery and remaining acceptance](plans/post-v020-delivery.md)
 - [Run evaluation gates](guides/run-evaluation-gates.md)
 - [Calibrate a binary judge](guides/calibrate-binary-judge.md)
 - [Validate and compile an offline skill](guides/optimize-skill-with-dspy.md)

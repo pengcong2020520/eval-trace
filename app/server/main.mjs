@@ -2,6 +2,7 @@ import path from 'node:path';
 import { createServices } from '../data/services.mjs';
 import { openPostgres } from '../data/postgres.mjs';
 import { createLiveEvaluationRunner } from './live-evaluation.mjs';
+import { liveEvaluationConfig } from './live-evaluation-config.mjs';
 import { nativeToolSpecs,createParentToolHandler } from './native-tools.mjs';
 import { createNativeShadowExecutor } from '../rollout/native-shadow.mjs';
 import { createLangfuseV4Transport } from '../flywheel/langfuse-v4.mjs';
@@ -55,13 +56,7 @@ if(process.env.LANGFUSE_ANNOTATION_QUEUE_ID){
   const transport=createLangfuseV4Transport({baseUrl:process.env.LANGFUSE_BASE_URL || 'http://langfuse-web:3000',basicAuth:process.env.LANGFUSE_OTEL_BASIC_AUTH,observability:provider.observability,ingestUrl:process.env.OTEL_TRACES_URL,ingestToken:process.env.OTEL_INGEST_TOKEN,annotationQueueId:process.env.LANGFUSE_ANNOTATION_QUEUE_ID});
   const {OutboxWorker}=await import('../flywheel/outbox-worker.mjs');services.worker=new OutboxWorker({store:services.store,transport});services.annotationQueueId=process.env.LANGFUSE_ANNOTATION_QUEUE_ID;
 }
-const liveRunner=mode==='native'?createLiveEvaluationRunner({config:{
-  app:{baseUrl:process.env.EVAL_APP_URL || 'http://127.0.0.1:4317',slotPassword:process.env.APP_EVAL_PASSWORD,resetSecret:process.env.AGENT_EVAL_RESET_SECRET},
-  judge:{baseUrl:process.env.EVAL_JUDGE_URL || process.env.AGENT_GATEWAY_URL,apiKey:process.env.EVAL_JUDGE_API_KEY || process.env.AGENT_GATEWAY_KEY,model:process.env.EVAL_JUDGE_MODEL || process.env.CODEX_MODEL,modelRevision:process.env.EVAL_JUDGE_MODEL_REVISION || goCapabilities?.entry?.canonical_id,revisionPolicy:process.env.EVAL_JUDGE_REVISION_POLICY || (goCapabilities?'catalog-attested':'response-revision'),catalogBaseUrl:goCapabilities?process.env.AGENT_GATEWAY_URL:process.env.EVAL_JUDGE_CATALOG_BASE_URL,trustedGatewayBaseUrl:process.env.AGENT_GATEWAY_URL,billingProvider:process.env.MODEL_BILLING_PROVIDER},
-  calibrationPath:process.env.APP_CALIBRATION_FILE,rubricPath:process.env.APP_RUBRIC_FILE,datasetPath:process.env.APP_LIVE_DATASET_FILE,baselinePath:process.env.APP_BASELINE_FILE,
-  timeoutMs:Number(process.env.APP_EVAL_TRIAL_TIMEOUT_MS || 480000),
-  baselineVariant:process.env.EVAL_BASELINE_VARIANT || provider.catalogue?.stable,candidateVariant:process.env.EVAL_CANDIDATE_VARIANT || provider.catalogue?.candidate
-}}):null;
+const liveRunner = mode === 'native' ? createLiveEvaluationRunner({ config: liveEvaluationConfig({ catalogue: provider.catalogue, goCapabilities }) }) : null;
 app = createApplication({ dataDir, provider, accounts, services, liveRunner,tokenLimit: Number(process.env.APP_TOKEN_LIMIT || 1000000), evalResetSecret: process.env.AGENT_EVAL_RESET_SECRET || null });
 const port = Number(process.env.APP_PORT || 4317);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('APP_PORT must be an integer between 0 and 65535');
