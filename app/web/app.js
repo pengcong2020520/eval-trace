@@ -125,7 +125,7 @@ async function refreshSessions() {
   if (!app.threadId && sessions.length) app.threadId = sessions[0].id;
   for (const session of sessions) {
     const button = element('button', undefined, `session-item${session.id === app.threadId ? ' active' : ''}`);
-    button.type = 'button';
+    button.type = 'button'; button.dataset.taskAction = 'true'; button.disabled = app.action;
     button.setAttribute('aria-label', `Session ${session.name || 'Untitled session'}`);
     button.append(element('strong', session.name || 'Untitled session'), element('span', session.id.slice(0, 12)));
     button.addEventListener('click', async () => {
@@ -230,7 +230,7 @@ function renderProposals(proposals) {
   for (const proposal of proposals) {
     const card = element('article', undefined, 'proposal-card'); card.append(element('span', 'Permission required · model cannot approve', 'source-label'), element('h3', proposal.workflow || 'Proposed workflow'), element('p', proposal.reason || 'Review the requested resources before authorizing.'), element('pre', consoles.jsonText(proposal.params || {})));
     const controls = element('div', undefined, 'button-row');
-    for (const [route, label] of [['confirm', 'Authorize proposal'], ['cancel', 'Decline proposal']]) { const button = element('button', label, `button ${route === 'confirm' ? 'secondary' : 'quiet'}`); button.type = 'button'; button.addEventListener('click', () => action(async () => { await api(`/tasks/${route}`, { method: 'POST', body: { threadId: app.threadId, taskId: taskIdentifier(proposal) } }); if (route === 'confirm') app.taskId = taskIdentifier(proposal); })); controls.append(button); }
+    for (const [route, label] of [['confirm', 'Authorize proposal'], ['cancel', 'Decline proposal']]) { const button = element('button', label, `button ${route === 'confirm' ? 'secondary' : 'quiet'}`); button.type = 'button'; button.dataset.taskAction = 'true'; button.disabled = app.action; button.addEventListener('click', () => action(async () => { await api(`/tasks/${route}`, { method: 'POST', body: { threadId: app.threadId, taskId: taskIdentifier(proposal) } }); if (route === 'confirm') app.taskId = taskIdentifier(proposal); })); controls.append(button); }
     card.append(controls); $('proposal-list').append(card);
   }
 }
@@ -264,6 +264,8 @@ function renderTask(task, turns) {
   $('revise-task').disabled = app.action || Number(task?.reviseCount || 0) >= 10;
   $('confirm-task').disabled = app.action;
   $('cancel-task').disabled = app.action;
+  for (const id of ['new-session', 'demo-reference', 'upload', 'feedback-up', 'feedback-down']) $(id).disabled = app.action;
+  for (const button of document.querySelectorAll('[data-task-action]')) button.disabled = app.action;
   $('send-task').disabled = app.action || !app.threadId || app.context.budget?.exceeded === true || ['running', 'queued', 'waiting', 'unconfirmed'].includes(task?.status);
   $('retry-task').disabled = app.action; $('cancel-recovery-task').disabled = app.action;
   const checks = task?.checks || latest?.checks;

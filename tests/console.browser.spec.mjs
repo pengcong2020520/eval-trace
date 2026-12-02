@@ -95,7 +95,10 @@ test('real console APIs provide traces, hash-bound preview/adoption, exports and
     await expect(admin.locator('#eval-runs')).toContainText('passed');
     const row = admin.locator('#eval-runs tbody tr').filter({ hasText: run.id });
     await expect(row.locator('td')).toHaveCount(5);
-    if (admin.viewportSize().width < 650) for (const metric of await row.locator('td').all()) { const box = await metric.boundingBox(); expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(admin.viewportSize().width + 1); }
+    if (admin.viewportSize().width < 650) await expect.poll(() => row.locator('td').evaluateAll(cells => ({
+      count: cells.length,
+      withinViewport: cells.every(cell => { const box = cell.getBoundingClientRect(); return cell.isConnected && box.width > 0 && box.x >= 0 && box.right <= innerWidth + 1; }),
+    }))).toEqual({ count: 5, withinViewport: true });
     const denied = await adminContext.request.post('/admin/rollout/promote', { headers: { authorization: `Bearer ${auth}` }, data: {} }); expect(denied.status()).toBe(409);
     const paid = await adminContext.request.post('/admin/evals', { headers: { authorization: `Bearer ${auth}` }, data: { stage: 'L2' } }); expect(paid.status()).toBe(409);
     await expect(admin.locator('#promotion-reasons')).not.toHaveText('');
@@ -103,6 +106,41 @@ test('real console APIs provide traces, hash-bound preview/adoption, exports and
     await admin.screenshot({ path: testInfo.outputPath('evaluation-rollout.png'), fullPage: true });
   } finally { await adminContext.close(); }
   expect(errors).toEqual([]);
+});
+
+test('feedback waits for the pending action refresh and sends one acknowledged request', async ({ page }) => {
+  await login(page, 'alice');
+  const taskId = await runTask(page);
+  let releaseState, stateReached;
+  const heldState = new Promise(resolve => { stateReached = resolve; });
+  const resumeState = new Promise(resolve => { releaseState = resolve; });
+  let holding = false, feedbackRequests = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/tasks/feedback' && request.method() === 'POST') feedbackRequests++; });
+  await page.route('**/state?**', async route => {
+    if (!holding) { holding = true; stateReached(); await resumeState; }
+    await route.continue();
+  });
+  try {
+    await page.getByRole('button', { name: 'Confirm & finish', exact: true }).click();
+    await heldState;
+    // SSE has delivered the completion while the confirmation's HTTP refresh
+    // is still pending. Its visible result must not enable a swallowed action.
+    await expect(page.getByTestId('task-status')).toHaveText('Completed');
+    const feedback = page.getByRole('button', { name: 'Report a problem', exact: true });
+    await expect(feedback).toBeVisible(); await expect(feedback).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Useful', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'New session', exact: true })).toBeDisabled();
+    expect(feedbackRequests).toBe(0);
+    const receipt = page.waitForResponse(response => new URL(response.url()).pathname === '/tasks/feedback' && response.request().method() === 'POST');
+    releaseState();
+    await feedback.click();
+    const response = await receipt;
+    expect(response.status()).toBe(200);
+    expect(JSON.parse(response.request().postData()).taskId).toBe(taskId);
+    await expect(page.locator('#feedback-result')).toContainText('Feedback saved');
+    await expect(feedback).toBeEnabled();
+    expect(feedbackRequests).toBe(1);
+  } finally { releaseState(); await page.unrouteAll({ behavior: 'wait' }); }
 });
 
 test('session search and waiting feedback use server state; replay image capability stays disabled', async ({ page, context }) => {
