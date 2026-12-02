@@ -27,6 +27,7 @@ export function createServices({ dataDir, instanceId = null, postgres = null, tr
   return {
     store, rollout, worker, shadow, guardrails, capacity, instanceId, mode: postgres ? 'postgres-fenced' : 'sqlite-demo',
     async configureRollout(actor, input) { admin(actor); if (input.mode && input.mode !== 'off') fail('USE_SERVER_ADVANCE_GATE'); const existing = await store.loadPolicy(input.agentId); if (existing && existing.mode !== 'off') fail('ROLLOUT_ALREADY_ACTIVE'); const policy = await store.setPolicy(createPolicy({ ...input, mode: 'off', weight: 0 })); rollout.cache.delete(policy.agentId); return policy; },
+    controlWrite: operation => store.withControlLease(operation),
     recordSession: (ownerId, session) => store.recordSession(ownerId, session),
     recordTask: (ownerId, task) => store.recordTask(ownerId, task),
     recordTurn: (ownerId, turn) => store.recordTurn(ownerId, turn),

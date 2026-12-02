@@ -1,10 +1,11 @@
-import pg from 'pg';
+import { createRequire } from 'node:module';
+const require=createRequire(import.meta.url);
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { fail, identifier, sha256, snapshotJson, validatePolicy, number } from './contracts.mjs';
 
 export async function migratePostgres(pool) {
-  const migrations = await Promise.all(['001-foundation.sql', '002-outbox.sql'].map(async (name, i) => {
+  const migrations = await Promise.all(['001-foundation.sql', '002-outbox.sql', '003-accounting-completeness.sql'].map(async (name, i) => {
     const sql = await readFile(new URL(`migrations/${name}`, import.meta.url), 'utf8');
     return { version: i + 1, name, sql, checksum: sha256(sql) };
   }));
@@ -24,7 +25,7 @@ export async function migratePostgres(pool) {
 }
 export function openPostgres(url) {
   if (!url) fail('DATABASE_CONFIGURATION_REQUIRED', 400);
-  const pool = new pg.Pool({ connectionString: url, max: 8, connectionTimeoutMillis: 3000, query_timeout: 10000, statement_timeout: 8000, idle_in_transaction_session_timeout: 15000 });
+  const pool = new (require('pg').Pool)({ connectionString: url, max: 8, connectionTimeoutMillis: 3000, query_timeout: 10000, statement_timeout: 8000, idle_in_transaction_session_timeout: 15000 });
   pool.on('error', () => {});
   return pool;
 }
@@ -46,11 +47,12 @@ export class PostgresStore {
       await client.query('COMMIT'); return result;
     } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
   }
+  async withControlLease(operation){return this.transaction(null,async client=>{const mapping=(await client.query('SELECT * FROM eval_trace.lock_control_mapping($1)',[this.instanceId])).rows[0];if(!mapping || mapping.node_id!==this.nodeId || String(mapping.epoch)!==String(this.controlEpoch))fail('CONTROL_LEASE_REQUIRED',503);return operation();},{control:true});}
   async verify() {
     const { rows } = await this.pool.query('SELECT rolsuper,rolcreatedb,rolcreaterole,pg_has_role(session_user,$1,\'MEMBER\') AS member FROM pg_roles WHERE rolname=session_user', [this.role || `eval_trace_${this.nodeId.replace('-', '_')}`]);
     if (!rows[0] || rows[0].rolsuper || rows[0].rolcreatedb || rows[0].rolcreaterole || !rows[0].member) fail('DATABASE_RUNTIME_ROLE_UNSAFE', 503);
-    const actual = (await this.pool.query('SELECT * FROM eval_trace.migrations ORDER BY version')).rows;
-    const names = ['001-foundation.sql', '002-outbox.sql'];
+    const actual = (await this.transaction(null,client=>client.query('SELECT * FROM eval_trace.migrations ORDER BY version'))).rows;
+    const names = ['001-foundation.sql', '002-outbox.sql', '003-accounting-completeness.sql'];
     if (actual.length !== names.length) fail('DATABASE_MIGRATION_REQUIRED', 503);
     for (let i = 0; i < names.length; i++) if (actual[i].version !== i + 1 || actual[i].checksum !== sha256(await readFile(new URL(`migrations/${names[i]}`, import.meta.url), 'utf8'))) fail('MIGRATION_CHECKSUM_MISMATCH', 503);
     return { mode: 'postgres-fenced', migrations: names.length };
@@ -63,9 +65,9 @@ export class PostgresStore {
     return this.transaction(ownerId, async (c) => {
       const old = (await c.query('SELECT * FROM eval_trace.tasks WHERE instance_id=$1 AND owner_id=$2 AND id=$3 FOR UPDATE', [this.instanceId, ownerId, task.taskId])).rows[0];
       if (old && (old.thread_id !== task.threadId || old.agent_hash !== task.agentHash || old.variant !== task.variant || old.experiment_id !== (task.experimentId || null))) fail('TASK_BINDING_IMMUTABLE');
-      return c.query(`INSERT INTO eval_trace.tasks(instance_id,owner_id,id,thread_id,agent_hash,variant,experiment_id,status,is_seed,is_shadow,is_eval,created_at,finished_at,elapsed_ms,revise_count,contract_passed)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT(instance_id,owner_id,id) DO UPDATE SET status=excluded.status,finished_at=excluded.finished_at,elapsed_ms=excluded.elapsed_ms,revise_count=excluded.revise_count,contract_passed=excluded.contract_passed`,
-      [this.instanceId, ownerId, task.taskId, task.threadId, task.agentHash, task.variant, task.experimentId || null, task.status, !!task.isSeed, !!task.isShadow, !!task.isEval, task.createdAt, task.finishedAt || null, task.elapsedMs || 0, task.reviseCount || 0, task.contractPassed ?? null]);
+      return c.query(`INSERT INTO eval_trace.tasks(instance_id,owner_id,id,thread_id,agent_hash,variant,experiment_id,status,is_seed,is_shadow,is_eval,created_at,finished_at,elapsed_ms,revise_count,contract_passed,accounting_complete)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT(instance_id,owner_id,id) DO UPDATE SET status=excluded.status,finished_at=excluded.finished_at,elapsed_ms=excluded.elapsed_ms,revise_count=excluded.revise_count,contract_passed=excluded.contract_passed,accounting_complete=excluded.accounting_complete`,
+      [this.instanceId, ownerId, task.taskId, task.threadId, task.agentHash, task.variant, task.experimentId || null, task.status, !!task.isSeed, !!task.isShadow, !!task.isEval, task.createdAt, task.finishedAt || null, task.elapsedMs || 0, task.reviseCount || 0, task.contractPassed ?? null,task.accountingComplete===true]);
     });
   }
   async recordTurn(ownerId, turn) {
@@ -75,7 +77,7 @@ export class PostgresStore {
   async recordUsage(ownerId, usage) {
     number(usage.cost, { max: 999999 });
     if (usage.source === 'live' && usage.priceKnown !== true) fail('PRICE_UNKNOWN', 400);
-    return this.transaction(ownerId, (c) => c.query('INSERT INTO eval_trace.usage(instance_id,owner_id,id,task_id,cost,currency,source,is_shadow,price_known) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)', [this.instanceId, ownerId, usage.id || randomUUID(), usage.taskId, usage.cost, usage.currency, usage.source, !!usage.isShadow, usage.priceKnown === true]));
+    return this.transaction(ownerId, (c) => c.query('INSERT INTO eval_trace.usage(instance_id,owner_id,id,task_id,cost,currency,source,is_shadow,price_known) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING', [this.instanceId, ownerId, usage.id || randomUUID(), usage.taskId, usage.cost, usage.currency, usage.source, !!usage.isShadow, usage.priceKnown === true]));
   }
   async recordEvent(ownerId, event) {
     return this.transaction(ownerId, (c) => c.query(`INSERT INTO eval_trace.adoption_events(instance_id,owner_id,task_id,event_key,event_type,created_at,edit_distance) VALUES($1,$2,$3,$4,$5,$6,$7)
@@ -149,7 +151,7 @@ export class PostgresStore {
       SELECT t.*,co.cost,co.price_known,co.currency,co.source,co.currencies,co.sources,COALESCE(e.adopted,false) AS adopted,COALESCE(e.rating_up,false) AS rating_up,a.created_at AS adopted_at,a.edit_distance
       FROM eval_trace.tasks t LEFT JOIN costs co ON co.owner_id=t.owner_id AND co.task_id=t.id LEFT JOIN events e ON e.owner_id=t.owner_id AND e.task_id=t.id LEFT JOIN adopted a ON a.owner_id=t.owner_id AND a.task_id=t.id
       WHERE t.instance_id=$1 AND t.experiment_id=$2 AND t.created_at>=$3 AND t.created_at<$4 ORDER BY t.owner_id,t.id`, [this.instanceId, policy.experimentId, policy.windowStart, policy.windowEnd || new Date()]);
-    return rows.map((row) => ({ taskId: row.id, ownerId: row.owner_id, variant: row.variant, agentHash: row.agent_hash, experimentId: row.experiment_id, status: row.status, contractPassed: row.contract_passed, elapsedMs: row.elapsed_ms, reviseCount: row.revise_count, createdAt: row.created_at.toISOString(), finishedAt: row.finished_at?.toISOString(), isSeed: row.is_seed, isShadow: row.is_shadow, isEval: row.is_eval, cost: row.cost, priceKnown: row.price_known === true, currency: Number(row.currencies) === 1 ? row.currency : null, costSource: Number(row.sources) === 1 ? row.source : null, adopted: row.adopted, adoptedAt: row.adopted_at?.toISOString(), ratingUp: row.rating_up, editDistance: row.edit_distance === null ? null : Number(row.edit_distance) }));
+    return rows.map((row) => ({ taskId: row.id, ownerId: row.owner_id, variant: row.variant, agentHash: row.agent_hash, experimentId: row.experiment_id, status: row.status, contractPassed: row.contract_passed, elapsedMs: row.elapsed_ms, reviseCount: row.revise_count, createdAt: row.created_at.toISOString(), finishedAt: row.finished_at?.toISOString(), isSeed: row.is_seed, isShadow: row.is_shadow, isEval: row.is_eval, cost: row.cost, accountingComplete:row.accounting_complete===true,priceKnown: row.accounting_complete===true && row.price_known === true, currency: Number(row.currencies) === 1 ? row.currency : null, costSource: Number(row.sources) === 1 ? row.source : null, adopted: row.adopted, adoptedAt: row.adopted_at?.toISOString(), ratingUp: row.rating_up, editDistance: row.edit_distance === null ? null : Number(row.edit_distance) }));
   }
   async promoteAtomic(agentId, decide) {
     return this.transaction(null, async (c) => {

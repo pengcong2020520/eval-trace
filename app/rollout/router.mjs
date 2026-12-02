@@ -4,7 +4,7 @@ import { computeABEvidence } from './statistics.mjs';
 import { summarizeGuardrails } from './guardrails.mjs';
 
 export function createPolicy(input) {
-  return validatePolicy({ mode: 'off', weight: 0, rollbackEpoch: 0, revision: 0, blockedHashes: [], minUsersPerArm: 392, minTasksPerArm: 392, baselineRate: 0.45, mde: 0.1, unitValue: 5, stageStartedAt: new Date().toISOString(), windowStart: new Date().toISOString(), windowEnd: null, ...input });
+  return validatePolicy({ mode: 'off', weight: 0, rollbackEpoch: 0, revision: 0, blockedHashes: [], minUsersPerArm: 392, minTasksPerArm: 392, baselineRate: 0.45, mde: 0.1, currency: 'CNY',unitValue: null,unitValueKnown:false, stageStartedAt: new Date().toISOString(), windowStart: new Date().toISOString(), windowEnd: null, ...input });
 }
 export class RolloutRouter {
   constructor({ store, instanceId, broadcast = () => {}, now = Date.now, cacheTtlMs = 500 }) {
@@ -101,7 +101,7 @@ export class RolloutRouter {
         return { ...policy, mode: 'canary', weight: 5, stageStartedAt: at };
       }
       if (policy.mode !== 'canary') fail('USE_SERVER_PROMOTION_GATE');
-      const report = summarizeGuardrails(samples.filter((task) => !task.isShadow));
+      const report = summarizeGuardrails(samples.filter((task) => !task.isShadow),{currency:policy.currency});
       if (!report.sufficient || report.breached) fail('CANARY_GUARDRAIL_NOT_MET');
       if (policy.weight === 5) return { ...policy, weight: 20, stageStartedAt: at };
       return { ...policy, mode: 'ab_50_50', weight: 50, stageStartedAt: at, windowStart: at, windowEnd: null };

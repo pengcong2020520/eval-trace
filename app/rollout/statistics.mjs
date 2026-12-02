@@ -41,8 +41,9 @@ export function computeABEvidence(policy, tasks, { now = Date.now(), allowFixtur
   const start = Date.parse(policy.windowStart), end = Date.parse(policy.windowEnd);
   if (!policy.windowEnd || end > now || end <= start) fail('EXPERIMENT_WINDOW_NOT_FROZEN');
   if (!Array.isArray(tasks) || !tasks.length) fail('EMPTY_AB_COHORT');
+  if(policy.unitValueKnown!==true)fail('AB_UNIT_VALUE_UNKNOWN');
   const variants = [policy.stableVersion, policy.canaryVersion], maps = [new Map(), new Map()], ids = new Set(), owners = new Map();
-  const arms = variants.map((variant) => ({ variant, tasks: 0, adopted: 0, cost: 0, users: 0, explicitRatingUp: 0, editDistanceTotal: 0, editDistanceSamples: 0 }));
+  const arms = variants.map((variant) => ({ variant,currency:policy.currency, tasks: 0, adopted: 0, cost: 0, users: 0, explicitRatingUp: 0, editDistanceTotal: 0, editDistanceSamples: 0 }));
   for (const task of tasks) {
     if (task.isShadow || task.isEval || task.isSeed) continue;
     if (task.experimentId !== policy.experimentId) fail('AB_EXPERIMENT_MISMATCH');
@@ -54,7 +55,7 @@ export function computeABEvidence(policy, tasks, { now = Date.now(), allowFixtur
     if (!Number.isFinite(created) || created < start || created >= end || !Number.isFinite(finished) || finished < created || finished > end || !['completed', 'failed', 'cancelled'].includes(task.status)) fail('AB_IMMATURE_OR_INVALID_TASK');
     if (owners.has(task.ownerId) && owners.get(task.ownerId) !== i) fail('OVERLAPPING_USER_CLUSTERS');
     owners.set(task.ownerId, i);
-    if (task.currency !== 'CNY' || !['live', 'fixture'].includes(task.costSource) || (!allowFixtures && task.costSource !== 'live')) fail('AB_COST_PROVENANCE_UNKNOWN');
+    if (task.currency !== policy.currency || !['live', 'fixture'].includes(task.costSource) || (!allowFixtures && task.costSource !== 'live')) fail('AB_COST_PROVENANCE_UNKNOWN');
     if (task.costSource === 'live' && task.priceKnown !== true) fail('AB_COST_PROVENANCE_UNKNOWN');
     number(task.cost, { max: 1e6 });
     if (typeof task.adopted !== 'boolean' || typeof task.ratingUp !== 'boolean') fail('AB_ADOPTION_UNKNOWN');

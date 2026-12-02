@@ -6,7 +6,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { openPostgres, migratePostgres, PostgresStore } from '../app/data/postgres.mjs';
 import { createPolicy, RolloutRouter } from '../app/rollout/router.mjs';
 import { sha256 } from '../app/data/contracts.mjs';
-import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createNativeProvider } from '../app/runtime/native-provider.mjs';
+import { createNativeShadowExecutor } from '../app/rollout/native-shadow.mjs';
+import { RuntimeCapacity } from '../app/rollout/shadow.mjs';
+import { nativeGateway } from '../tests/fixtures/native-gateway.mjs';
 
 const command = promisify(execFile);
 const container = `eval-trace-pg-${randomBytes(6).toString('hex')}`;
@@ -29,8 +35,8 @@ try {
   const deadline = Date.now() + 45000;
   while (true) { try { await pool.query('SELECT 1'); break; } catch { if (Date.now() > deadline) throw new Error('PostgreSQL readiness timed out'); await delay(100); } }
   await check('checksummed migrations apply once and remain unchanged', async () => {
-    assert.deepEqual(await migratePostgres(pool), { migrations: 2, applied: 2 });
-    assert.deepEqual(await migratePostgres(pool), { migrations: 2, applied: 0 });
+    assert.deepEqual(await migratePostgres(pool), { migrations: 3, applied: 3 });
+    assert.deepEqual(await migratePostgres(pool), { migrations: 3, applied: 0 });
     const checksum = (await pool.query('SELECT checksum FROM eval_trace.migrations WHERE version=1')).rows[0].checksum;
     await pool.query("UPDATE eval_trace.migrations SET checksum='tampered' WHERE version=1");
     await rejectsCode(migratePostgres(pool), 'MIGRATION_CHECKSUM_MISMATCH');
@@ -70,7 +76,7 @@ try {
     await runtimeStore.recordSession(alice, { id: 'restricted-principal' });
     await rejectsCode(runtimeStore.recordSession(bob, { id: 'restricted-foreign' }), 'SH001');
   });
-  const task = { taskId: 'task', threadId: 'alice-thread', agentHash: sha256('stable'), variant: 'v1', experimentId: 'exp', status: 'completed', createdAt: '2026-01-01T01:00:00Z', finishedAt: '2026-01-01T02:00:00Z' };
+  const task = { taskId: 'task', threadId: 'alice-thread', agentHash: sha256('stable'), variant: 'v1', experimentId: 'exp', accountingComplete:true,status: 'completed', createdAt: '2026-01-01T01:00:00Z', finishedAt: '2026-01-01T02:00:00Z' };
   await store.recordTask(alice, task);
   await store.recordTurn(alice, { id: 'turn', taskId: 'task', traceId: 'a'.repeat(32), stepIndex: 1, snapshot: { reply: 'redacted summary' }, elapsedMs: 20 });
   await check('composite foreign keys reject another owner and mismatched task thread', async () => {
@@ -99,7 +105,7 @@ try {
     await store.enqueue(alice, { ...outboxItem, taskId: 'next-task', traceId: 'b'.repeat(32) });
     assert.equal((await store.outbox(alice)).length, 2);
   });
-  const p = createPolicy({ agentId: 'writer', experimentId: 'exp', stableHash: sha256('stable'), canaryHash: sha256('canary'), stableVersion: 'v1', canaryVersion: 'v2', mode: 'ab_50_50', weight: 50, minUsersPerArm: 20, minTasksPerArm: 20, baselineRate: 0.1, mde: 0.4, windowStart: '2026-01-01T00:00:00Z', windowEnd: '2026-01-02T00:00:00Z' });
+  const p = createPolicy({unitValueKnown:true,unitValue:5, agentId: 'writer', experimentId: 'exp', stableHash: sha256('stable'), canaryHash: sha256('canary'), stableVersion: 'v1', canaryVersion: 'v2', mode: 'ab_50_50', weight: 50, minUsersPerArm: 20, minTasksPerArm: 20, baselineRate: 0.1, mde: 0.4, windowStart: '2026-01-01T00:00:00Z', windowEnd: '2026-01-02T00:00:00Z' });
   await store.setPolicy(p);
   await check('global policy writes require the control node and current control epoch', async () => {
     await rejectsCode(wrongNode.setPolicy(p), 'SH001');
@@ -139,7 +145,26 @@ try {
     await rejectsCode(router.assertDispatchAllowed({ agentId: 'writer', agentHash: p.canaryHash }), 'CANARY_ROLLED_BACK');
     assert.equal((await router.resolve({ agentId: 'writer', ownerId: alice })).agentHash, p.stableHash);
   });
-  console.log(`POSTGRES INTEGRATION PASS: ${checks} real database scenarios; synthetic cohort accounting only`);
+  await check('partial priced receipts do not attest a whole task cost',async()=>{const owner=randomUUID();await pool.query('INSERT INTO eval_trace.owners VALUES($1,$2,$3,$4)',[instanceId,owner,'0','user']);await store.recordSession(owner,{id:'partial-thread'});const partial={...task,taskId:'partial-task',threadId:'partial-thread',accountingComplete:false};await store.recordTask(owner,partial);await store.recordUsage(owner,{taskId:'partial-task',cost:0.1,currency:'CNY',source:'live',priceKnown:true});const row=(await store.cohort('writer')).find(item=>item.taskId==='partial-task');assert.equal(row.priceKnown,false);assert.equal(row.accountingComplete,false);});
+  await check('real native shadow writes UUID usage and integer latency through fenced PostgreSQL', async () => {
+    const shadowOwnerId=randomUUID(),dataDir=await mkdtemp(path.join(os.tmpdir(),'native-shadow-pg-')),gateway=await nativeGateway();
+    const provider=createNativeProvider({dataDir,upstreamBaseUrl:gateway.url,gatewayApiKey:'pg-native-shadow-protocol-fixture',model:'native-shadow-fixture',shadowOwnerId,requireIsolation:false,usageSource:'native-protocol-fixture',pricing:{inputPerMillion:3,cachedInputPerMillion:0.3,outputPerMillion:12,currency:'CNY'},timeoutMs:15000});
+    try {
+      await pool.query('INSERT INTO eval_trace.owners VALUES($1,$2,$3,$4)',[instanceId,shadowOwnerId,'0','shadow']);
+      const catalogue=provider.catalogue;
+      await store.setPolicy(createPolicy({agentId:catalogue.agentId,experimentId:'native-shadow-exp',stableHash:catalogue.hashFor(catalogue.stable),canaryHash:catalogue.hashFor(catalogue.candidate),stableVersion:catalogue.stable,canaryVersion:catalogue.candidate,mode:'shadow',weight:0}));
+      const services={store,capacity:new RuntimeCapacity(),rollout:new RolloutRouter({store,instanceId}),...Object.fromEntries(['recordSession','recordTask','recordTurn','recordUsage'].map(method=>[method,(owner,payload)=>store[method](owner,payload)]))};
+      const result=await createNativeShadowExecutor({provider,services,shadowOwnerId}).run({sourceOwnerId:alice,taskId:'primary-for-shadow',canaryHash:catalogue.hashFor(catalogue.candidate),inputSnapshot:{text:'Write a short Markdown outline.',files:[]}});
+      assert.equal(result.contractPassed,true);
+      const taskRow=(await pool.query('SELECT * FROM eval_trace.tasks WHERE instance_id=$1 AND owner_id=$2',[instanceId,shadowOwnerId])).rows[0];
+      assert.equal(taskRow.is_shadow,true);assert.equal(taskRow.status,'completed');assert.equal(taskRow.contract_passed,true);assert.equal(taskRow.variant,catalogue.candidate);assert.ok(Number.isInteger(taskRow.elapsed_ms));
+      const usageRow=(await pool.query('SELECT * FROM eval_trace.usage WHERE instance_id=$1 AND owner_id=$2',[instanceId,shadowOwnerId])).rows[0];
+      assert.match(usageRow.id,/^[a-f0-9-]{36}$/);assert.equal(usageRow.is_shadow,true);assert.equal(usageRow.source,'fixture');
+      const turnRow=(await pool.query('SELECT * FROM eval_trace.turns WHERE instance_id=$1 AND owner_id=$2',[instanceId,shadowOwnerId])).rows[0];assert.ok(Number.isInteger(turnRow.elapsed_ms));
+      assert.equal((await store.budgetUsage(shadowOwnerId)).requests,0);assert.equal((await store.cohort(catalogue.agentId))[0].isShadow,true);assert.equal(services.capacity.active.size,0);
+    } finally {await provider.close();await gateway.close();await rm(dataDir,{recursive:true,force:true});}
+  });
+  console.log(`POSTGRES INTEGRATION PASS: ${checks} real database scenarios; synthetic cohort accounting and native protocol fixture`);
   passed = true;
 } finally {
   await runtimePool?.end();

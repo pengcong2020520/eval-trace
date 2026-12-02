@@ -1,0 +1,149 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { createLiveEvaluationRunner, validateLiveReport } from '../app/server/live-evaluation.mjs';
+import { createEvaluationJobs } from '../app/server/evaluation-jobs.mjs';
+import { runEvaluation } from '../app/eval/runner.mjs';
+import { validateDataset } from '../app/eval/dataset.mjs';
+import { calibrateJudge, judgeFingerprint } from '../app/eval/calibration.mjs';
+import { digest } from '../app/eval/validation.mjs';
+import { imageAttachment } from './fixtures/media.mjs';
+
+// These identities, labels, receipts and HTTP responses are synthetic protocol data.
+// No artifact from this test is human gold, a live model result, or release acceptance evidence.
+const rubric={id:'synthetic-text-scope',version:'protocol-v1',instruction:'Require an answer in this synthetic protocol response.'};
+const judge={baseUrl:'http://synthetic-judge.invalid/v1',apiKey:'synthetic-judge-password',model:'synthetic-judge',modelRevision:'synthetic-revision'};
+const appConfig={baseUrl:'http://synthetic-runtime.invalid',slotPassword:'synthetic-slot-password',resetSecret:'synthetic-reset-secret'};
+const cases=Array.from({length:2},(_,i)=>({id:`synthetic-case-${i}`,prompt:`Synthetic protocol question ${i}`,source:'human-reviewed',
+  review:{source:'human-review',reviewerId:'synthetic-review-metadata-not-human-gold',reviewedAt:'2026-12-01T00:00:00Z'},
+  rubricIds:[rubric.id],l1Assertions:{expectedStatus:'completed',mustInclude:['answer']}}));
+function syntheticCalibration(){
+  const records=Array.from({length:50},(_,i)=>{
+    const input=`Synthetic calibration input ${i}`,candidateOutput=`Synthetic calibration output ${i}`,pass=i<25,requestIds=[`synthetic-calibration-${i}-a`,`synthetic-calibration-${i}-b`];
+    return{id:`synthetic-gold-${i}`,input,candidateOutput,humanPass:pass,review:cases[0].review,judgment:{source:'live-model',pass,agreement:true,rubricId:rubric.id,
+      judgeFingerprint:judgeFingerprint({...judge,rubric}),inputSha256:digest(input),candidateSha256:digest(candidateOutput),requestIds,
+      judgments:[{order:'candidate-first',candidate:{pass,evidenceQuotes:[candidateOutput]}},{order:'baseline-first',candidate:{pass,evidenceQuotes:[candidateOutput]}}],
+      revisionEvidence:{kind:'response-revision',model:judge.model,modelRevision:judge.modelRevision,responses:requestIds.map(requestId=>({requestId,modelRevision:judge.modelRevision}))}}};
+  });
+  return calibrateJudge(records,{...judge,rubric,mode:'live'});
+}
+function syntheticHttp({missingJudgePricing=false,judgeFails=false,fixtureRuntime=false}={}){
+  const sessions=new Map(),calls=[];let judgeCalls=0;
+  const fetchImpl=async(url,options={})=>{
+    const parsed=new URL(url),route=parsed.pathname,body=options.body?JSON.parse(options.body):{};
+    calls.push({route,method:options.method||'GET'});
+    let data,status=200;
+    if(route==='/health')data={mode:'native',evidenceMode:fixtureRuntime?'protocol-fixture':'live-model',availableVariants:['synthetic-baseline','synthetic-candidate'],capabilities:{evalLease:true,evalReset:true}};
+    else if(route==='/auth/login')data={token:`synthetic-auth-${randomUUID()}`};
+    else if(route==='/eval/lease')data={leaseId:body.leaseId,expiresAt:Date.now()+60000};
+    else if(route==='/sessions'){const id=`synthetic-session-${randomUUID()}`;sessions.set(id,{caseId:body.name});data={id};}
+    else if(route==='/messages'){const session=sessions.get(body.threadId);session.taskId=body.clientMessageId;session.variant=options.headers['x-eval-agent-variant'];data={accepted:true};}
+    else if(route==='/state'){
+      const session=sessions.get(parsed.searchParams.get('threadId'));
+      data={queue:{jobs:[{id:session.taskId,status:'completed',text:`# ${session.caseId} synthetic answer`,artifacts:[]}]},session:{turns:[{taskId:session.taskId,elapsedMs:10,tools:[],
+        usage:{inputTokens:1,outputTokens:1,estimatedCost:.02,currency:'CNY',source:'live-model',priced:true,pricingSource:'configured-model-rates',variant:session.variant}}]}};
+    }else if(route==='/v1/chat/completions'){
+      judgeCalls++;if(judgeFails){status=502;data={error:'synthetic failure'};}
+      else{const prompt=JSON.parse(body.messages[0].content);data={id:`synthetic-judge-receipt-${judgeCalls}`,model:judge.model,system_fingerprint:judge.modelRevision,
+        choices:[{message:{content:JSON.stringify({A:{pass:true,evidenceQuotes:[prompt.A]},B:{pass:true,evidenceQuotes:[prompt.B]}})}}],
+        ...(missingJudgePricing?{}:{usage:{prompt_tokens:2,completion_tokens:1}})};}
+    }else data={accepted:true};
+    return new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}});
+  };
+  return{fetchImpl,calls,get judgeCalls(){return judgeCalls;}};
+}
+async function configuration(t,http=syntheticHttp()){
+  const dir=await mkdtemp(path.join(os.tmpdir(),'synthetic-live-evaluation-test-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const config={app:appConfig,judge,rubricPath:path.join(dir,'rubric.json'),calibrationPath:path.join(dir,'synthetic-calibration.json'),datasetPath:path.join(dir,'synthetic-dataset.json'),baselinePath:path.join(dir,'synthetic-baseline.json'),
+    baselineVariant:'synthetic-baseline',candidateVariant:'synthetic-candidate',timeoutMs:1000,jobTimeoutMs:10000,judgePricing:{currency:'CNY',inputPerMillion:1,cachedInputPerMillion:1,outputPerMillion:1}};
+  const report=await runEvaluation({...appConfig,dataset:cases,mode:'live',variant:config.baselineVariant,fetchImpl:http.fetchImpl});
+  const baseline={variant:config.baselineVariant,datasetSha256:digest(validateDataset(cases,{mode:'live'})),report};
+  for(const [filename,value]of[[config.rubricPath,rubric],[config.calibrationPath,syntheticCalibration()],[config.datasetPath,cases],[config.baselinePath,baseline]])await writeFile(filename,JSON.stringify(value));
+  http.calls.length=0;
+  return{config,dir,http,baseline};
+}
+test('missing artifacts and invalid provenance block jobs before any HTTP/model call',async(t)=>{
+  let requests=0;const fetchImpl=async()=>{requests++;assert.fail('preflight must not access the network');};
+  const empty=createLiveEvaluationRunner({fetchImpl});
+  assert.deepEqual(empty.preflight('L2').reasonCodes,['HUMAN_CALIBRATION_REQUIRED']);
+  const dir=await mkdtemp(path.join(os.tmpdir(),'synthetic-preflight-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const jobs=createEvaluationJobs({dataDir:dir,listCases:()=>[],liveRunner:empty});t.after(()=>jobs.close());
+  await assert.rejects(jobs.start('L2'),{code:'HUMAN_CALIBRATION_REQUIRED',status:409});assert.equal(jobs.list().runs.length,0);
+  const fixture=await configuration(t),calibration=JSON.parse(await readFile(fixture.config.calibrationPath));
+  calibration.source='fixture';calibration.eligibleForLive=false;const{artifactSha256,...rest}=calibration;calibration.artifactSha256=digest(rest);
+  await writeFile(fixture.config.calibrationPath,JSON.stringify(calibration));
+  const invalid=createLiveEvaluationRunner({config:fixture.config,fetchImpl});assert.equal(invalid.preflight('L3').available,false);
+  assert.deepEqual(invalid.preflight('L3').reasonCodes,['CALIBRATION_LIVE_EVIDENCE_REQUIRED']);assert.equal(requests,0);
+});
+
+test('synthetic HTTP L2/L3 integration reruns both variants and executes two-order judge per trial',async(t)=>{
+  const{config,http}=await configuration(t),runner=createLiveEvaluationRunner({config,fetchImpl:http.fetchImpl});
+  for(const stage of['L2','L3']){
+    http.calls.length=0;const before=http.judgeCalls,capability=runner.preflight(stage);assert.equal(capability.available,true,JSON.stringify(capability));
+    const result=await runner.execute(stage,{expectedConfigDigest:capability.configDigest});const repeat=stage==='L3'?3:1;
+    assert.equal(result.sampleCount,2*repeat);assert.equal(result.passed,result.sampleCount);assert.equal(result.releaseGate.passed,true,JSON.stringify(result.releaseGate));
+    assert.equal(result.judgeApiCalls,4*repeat);assert.equal(http.judgeCalls-before,4*repeat);
+    assert.equal(http.calls.filter(c=>c.route==='/messages').length,4*repeat);
+    assert.equal(result.modelApiCalls,null);assert.equal(result.nativeModelApiCalls,null);assert.equal(result.pareto.available,true);
+    assert.equal(result.judgments.length,2*repeat);assert.ok(result.totalCost>.04);assert.ok(result.totalEconomicCost>0);
+    if(stage==='L3')assert.equal(result.metrics.candidate.passHatK,1);
+    assert.equal(JSON.stringify(result).includes(config.judge.apiKey),false);assert.equal(JSON.stringify(result).includes(config.app.slotPassword),false);
+  }
+});
+
+test('config changes, reused baseline receipts and protocol runtime fail before new model spending',async(t)=>{
+  const{config,http,baseline}=await configuration(t),runner=createLiveEvaluationRunner({config,fetchImpl:http.fetchImpl});
+  const capability=runner.preflight('L2');
+  await writeFile(config.datasetPath,JSON.stringify(cases.map(c=>({...c,prompt:c.prompt+' altered'}))));
+  await assert.rejects(runner.execute('L2',{expectedConfigDigest:capability.configDigest}),{code:'LIVE_BASELINE_BINDING_INVALID'});assert.equal(http.calls.length,0);
+  await writeFile(config.datasetPath,JSON.stringify(cases));
+  config.minAccuracy=.95;
+  await assert.rejects(runner.execute('L2',{expectedConfigDigest:capability.configDigest}),{code:'LIVE_EVALUATION_CONFIG_CHANGED'});assert.equal(http.calls.length,0);
+  const copy=structuredClone(baseline.report);copy.results[1].trials[0].taskId=copy.results[0].trials[0].taskId;
+  assert.throws(()=>validateLiveReport(copy,validateDataset(cases,{mode:'live'}),config.baselineVariant),{code:'LIVE_BASELINE_RECEIPT_REUSED'});
+  const protocol=syntheticHttp({fixtureRuntime:true}),denied=createLiveEvaluationRunner({config,fetchImpl:protocol.fetchImpl});
+  await assert.rejects(denied.execute('L2',{expectedConfigDigest:denied.preflight('L2').configDigest}),{code:'EVAL_LIVE_RUNTIME_REQUIRED'});
+  assert.equal(protocol.calls.filter(c=>c.route==='/messages'||c.route.endsWith('/chat/completions')).length,0);
+});
+
+test('missing judge accounting keeps cost and Pareto unavailable even if synthetic quality passes',async(t)=>{
+  const http=syntheticHttp({missingJudgePricing:true}),{config}=await configuration(t,http),runner=createLiveEvaluationRunner({config,fetchImpl:http.fetchImpl});
+  const result=await runner.execute('L2',{expectedConfigDigest:runner.preflight('L2').configDigest});
+  assert.equal(result.qualityGate.passed,true);assert.equal(result.releaseGate.passed,false);assert.deepEqual(result.releaseGate.reasonCodes,['LIVE_ECONOMIC_COST_UNAVAILABLE']);
+  assert.equal(result.totalCost,null);assert.equal(result.totalEconomicCost,null);assert.equal(result.pareto.available,false);
+});
+
+test('release cases cannot reuse calibration-targeted inputs',async(t)=>{
+  const{config,http}=await configuration(t),runner=createLiveEvaluationRunner({config,fetchImpl:http.fetchImpl});
+  await writeFile(config.datasetPath,JSON.stringify(cases.map(c=>({...c,targetDataset:'calibration'}))));
+  assert.deepEqual(runner.preflight('L2').reasonCodes,['LIVE_CALIBRATION_DATASET_OVERLAP']);assert.equal(http.calls.length,0);
+  await writeFile(config.datasetPath,JSON.stringify(cases));
+  const calibration=JSON.parse(await readFile(config.calibrationPath));calibration.reviewManifest[0].inputSha256=digest(cases[0].prompt);
+  const{artifactSha256,...content}=calibration;calibration.artifactSha256=digest(content);await writeFile(config.calibrationPath,JSON.stringify(calibration));
+  assert.deepEqual(runner.preflight('L3').reasonCodes,['LIVE_CALIBRATION_DATASET_OVERLAP']);assert.equal(http.calls.length,0);
+});
+
+test('live jobs persist actual progress and do not publish a copied green report after judge failure',async(t)=>{
+  const http=syntheticHttp({judgeFails:true}),{config,dir}=await configuration(t,http);
+  const jobs=createEvaluationJobs({dataDir:path.join(dir,'jobs'),listCases:()=>[],liveRunner:createLiveEvaluationRunner({config,fetchImpl:http.fetchImpl})});t.after(()=>jobs.close());
+  const started=await jobs.start('L2');let result;
+  for(let i=0;i<100;i++){result=jobs.list().runs.find(r=>r.id===started.id);if(!['queued','running'].includes(result.status))break;await new Promise(r=>setTimeout(r,10));}
+  assert.equal(result.status,'failed');assert.deepEqual(result.reasonCodes,['JUDGE_HTTP_FAILED']);assert.equal(result.judgeApiCalls,1);
+  assert.equal(result.reports.candidate.sampleCount,2);assert.equal(result.reports.baseline.sampleCount,2);assert.equal(result.judgments.length,0);assert.equal(result.modelApiCalls,null);
+});
+
+test('image semantic judging remains unavailable without multimodal calibration evidence',async(t)=>{
+  const{config}=await configuration(t);const rows=cases.map((c,i)=>({...c,attachments:i===0?[imageAttachment()]:[]}));
+  await writeFile(config.datasetPath,JSON.stringify(rows));
+  // Bind the synthetic admission receipt to the changed input to reach the image gate.
+  const baseline=JSON.parse(await readFile(config.baselinePath)),normalized=validateDataset(rows,{mode:'live'});
+  baseline.datasetSha256=digest(normalized);baseline.report.datasetSha256=baseline.datasetSha256;
+  normalized.forEach(sc=>{baseline.report.results.find(r=>r.id===sc.id).trials.forEach(trial=>{trial.inputBindingSha256=digest({prompt:sc.prompt,revision:sc.revision,attachments:sc.attachments});});});
+  await writeFile(config.baselinePath,JSON.stringify(baseline));
+  const runner=createLiveEvaluationRunner({config,fetchImpl:async()=>assert.fail('image admission must not invoke a judge')});
+  assert.deepEqual(runner.preflight('L3').reasonCodes,['IMAGE_JUDGE_CAPABILITY_REQUIRED']);
+});

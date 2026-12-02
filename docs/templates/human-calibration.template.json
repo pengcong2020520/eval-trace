@@ -1,0 +1,10 @@
+{
+  "rubric": {
+    "id": "replace-with-rubric-id",
+    "version": "replace-with-approved-version",
+    "instruction": "Replace with one binary, observable criterion and required evidence quotes."
+  },
+  "records": [],
+  "status": "awaiting-human-review",
+  "note": "No human labels or judge calibration are supplied by this template."
+}

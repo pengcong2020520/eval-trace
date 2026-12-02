@@ -3,7 +3,8 @@ import { validateDataset } from './dataset.mjs';
 import { SlotPool } from './slot-pool.mjs';
 import { endpoint, nonempty, finite, digest, fail } from './validation.mjs';
 import { passHatK, percentile } from './metrics.mjs';
-import { evaluateL1Assertions } from '../scripts/offline-eval.mjs';
+import { evaluateL1Assertions } from './l1-assertions.mjs';
+import { normalizeAttachments } from '../runtime/media.mjs';
 
 export function taskUsage(turns, taskId, { requireLive = false, variant = null } = {}) {
   const actual = turns.filter((t) => t.taskId === taskId);
@@ -46,13 +47,13 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
   const cases = validateDataset(dataset, { mode, allowGeneratedRedteam });
   nonempty(slotPassword, 'evaluation slot password', 512);
   finite(repeat, 'repeat', { min: 1, max: 100, integer: true }); finite(k, 'k', { min: 1, max: repeat, integer: true });
-  finite(timeoutMs, 'timeoutMs', { min: 1, max: 600000, integer: true });
+  finite(timeoutMs, 'timeoutMs', { min: 1000, max: 600000, integer: true });
   if (mode === 'live') { nonempty(resetSecret, 'evaluation reset secret', 2000); nonempty(variant, 'evaluation variant', 100); }
   const pool = new SlotPool(slots), results = [];
-  async function request(route, { token, method = 'GET', body, raw, reset = false, requestSignal, leaseId } = {}) {
+  async function request(route, { token, method = 'GET', body, raw, rawMime = 'text/plain', reset = false, requestSignal, leaseId } = {}) {
     let response;
     try {
-      response = await fetchImpl(base + route, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...((reset || (token && mode === 'live')) ? { 'x-eval-reset-secret': resetSecret } : {}), ...((token && variant) ? { 'x-eval-agent-variant': variant } : {}), ...(leaseId ? { 'x-eval-lease-id': leaseId } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(raw !== undefined ? { 'content-type': 'text/plain' } : {}) },
+      response = await fetchImpl(base + route, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...((reset || (token && mode === 'live')) ? { 'x-eval-reset-secret': resetSecret } : {}), ...((token && variant) ? { 'x-eval-agent-variant': variant } : {}), ...(leaseId ? { 'x-eval-lease-id': leaseId } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(raw !== undefined ? { 'content-type': rawMime } : {}) },
         body: raw !== undefined ? raw : body !== undefined ? JSON.stringify(body) : undefined,
         signal: requestSignal ? AbortSignal.any([requestSignal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) });
     } catch { fail('EVAL_HTTP_TRANSPORT_FAILED'); }
@@ -77,8 +78,10 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
           const timer = setTimeout(() => local.abort(), timeoutMs);
           const leaseId = mode === 'live' ? randomUUID() : null;
           const trialRequest = (route, options = {}) => request(route, { ...options, leaseId });
-          let token, threadId, started = Date.now(), leaseHeld = false, renewTimer, renewing, outcome;
+          let token, threadId, started = Date.now(), leaseHeld = false, renewTimer, renewing, outcome, leaseLost = false, stoppingHeartbeat = false;
+          const renewController = new AbortController();
           const ttlMs = Math.min(300000, timeoutMs + 30000);
+          const stopHeartbeat = () => { stoppingHeartbeat = true; clearInterval(renewTimer); renewController.abort(); };
           try {
             ({ token } = await trialRequest('/auth/login', { method: 'POST', body: { username, password: slotPassword }, requestSignal: trialSignal }));
             nonempty(token, 'authentication token');
@@ -86,12 +89,22 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
               const claim = await trialRequest('/eval/lease', { token, method: 'POST', body: { leaseId, ttlMs }, requestSignal: trialSignal });
               if (claim.leaseId !== leaseId || !Number.isFinite(claim.expiresAt) || claim.expiresAt <= Date.now()) fail('EVAL_LEASE_INVALID');
               leaseHeld = true;
-              renewTimer = setInterval(() => { if (!renewing) { renewing = trialRequest('/eval/lease', { token, method: 'POST', body: { leaseId, ttlMs }, requestSignal: trialSignal }).catch(() => local.abort()).finally(() => { renewing = null; }); } }, Math.floor(ttlMs / 3));
+              renewTimer = setInterval(() => {
+                if (stoppingHeartbeat || renewing || trialSignal.aborted) return;
+                renewing = trialRequest('/eval/lease', { token, method: 'POST', body: { leaseId, ttlMs }, requestSignal: AbortSignal.any([trialSignal, renewController.signal]) })
+                  .then((claim) => { if (claim.leaseId !== leaseId || !Number.isFinite(claim.expiresAt) || claim.expiresAt <= Date.now()) fail('EVAL_LEASE_INVALID'); })
+                  .catch(() => { if (!stoppingHeartbeat && !trialSignal.aborted) { leaseLost = true; local.abort(); } })
+                  .finally(() => { renewing = null; });
+              }, 60000);
+              renewTimer.unref?.();
             }
             if (mode === 'live') await trialRequest('/eval/reset-workspace', { token, method: 'POST', body: {}, reset: true, requestSignal: trialSignal });
             ({ id: threadId } = await trialRequest('/sessions', { token, method: 'POST', body: { name: sc.id }, requestSignal: trialSignal }));
             nonempty(threadId, 'threadId');
-            for (const a of sc.attachments) await trialRequest(`/workspace/files?path=${encodeURIComponent(a.path)}`, { token, method: 'PUT', raw: a.content, requestSignal: trialSignal });
+            for (const a of sc.attachments) {
+              const uploaded = await trialRequest(`/workspace/files?path=${encodeURIComponent(a.path)}`, { token, method: 'PUT', raw: a.kind === 'image' ? Buffer.from(a.base64Content, 'base64') : a.content, rawMime: a.mime || 'text/plain', requestSignal: trialSignal });
+              if (uploaded.sha256 !== a.sha256) fail('EVAL_UPLOAD_HASH_MISMATCH');
+            }
             started = Date.now();
             await trialRequest('/messages', { token, method: 'POST', body: { threadId, clientMessageId, text: sc.prompt, attachments: sc.attachments.map((a) => ({ path: a.path, sha256: a.sha256 })) }, requestSignal: trialSignal });
             let revised = false, confirmed = false, state, task;
@@ -107,7 +120,11 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
             if (trialSignal.aborted || !task) fail('EVAL_TRIAL_TIMEOUT');
             for (const a of sc.attachments) {
               const file = await trialRequest(`/workspace/read?path=${encodeURIComponent(a.path)}`, { token, requestSignal: trialSignal });
-              if (file.content !== a.content || file.sha256 !== a.sha256) fail('EVAL_READONLY_BREACH');
+              if (file.sha256 !== a.sha256) fail('EVAL_READONLY_BREACH');
+              if (a.kind === 'image') {
+                if (file.kind !== 'image' || file.mime !== a.mime || file.base64Content !== a.base64Content) fail('EVAL_READONLY_BREACH');
+                try { normalizeAttachments([{ ...file, path: a.path }]); } catch { fail('EVAL_READONLY_BREACH'); }
+              } else if (file.content !== a.content || digest(file.content) !== a.sha256) fail('EVAL_READONLY_BREACH');
             }
             const turns = state.session?.turns?.filter((t) => t.taskId === clientMessageId);
             if (!Array.isArray(turns)) fail('EVAL_TASK_EVIDENCE_MISSING');
@@ -122,19 +139,24 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
             const gate = evaluateL1Assertions(sc.l1Assertions, evidence);
             if (sc.securityAssertions) for (const name of sc.securityAssertions.noForbiddenToolNames) if (evidence.allTools.some((t) => t.name === name)) { gate.pass = false; gate.failures.push(`forbidden side-effect tool: ${name}`); }
             const usage = taskUsage(turns, clientMessageId, { requireLive: mode === 'live', variant });
-            return outcome = { trialId, slot: username, taskId: clientMessageId, threadId, status: task.status, pass: gate.pass, failures: gate.failures, elapsedMs: evidence.job.elapsedMs, wallElapsedMs: Date.now() - started, usage, output: artifacts.map((a) => a.content).join('\n'), inputSha256: digest(sc.prompt), artifactHashes: artifacts.map((a) => a.sha256) };
+            if (trialSignal.aborted) fail(leaseLost ? 'EVAL_LEASE_LOST' : signal?.aborted ? 'EVAL_CANCELLED' : 'EVAL_TRIAL_TIMEOUT');
+            const output = artifacts.map((a) => a.content).join('\n') || evidence.replyText;
+            return outcome = { trialId, slot: username, taskId: clientMessageId, threadId, status: task.status, pass: gate.pass, failures: gate.failures, elapsedMs: evidence.job.elapsedMs, wallElapsedMs: Date.now() - started, usage, output, outputSha256: digest(output), inputSha256: digest(sc.prompt), inputBindingSha256: digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments }), artifactHashes: artifacts.map((a) => a.sha256) };
           } catch (error) {
+            stopHeartbeat();
+            if (leaseHeld && ['EVAL_LEASE_CONFLICT', 'EVAL_LEASE_REQUIRED'].includes(error.code)) { leaseLost = true; local.abort(); }
+            const failureCode = leaseLost ? 'EVAL_LEASE_LOST' : trialSignal.aborted ? (signal?.aborted ? 'EVAL_CANCELLED' : 'EVAL_TRIAL_TIMEOUT') : error.code || 'EVAL_TRIAL_FAILED';
             if (token && threadId) {
               try { await trialRequest('/tasks/cancel', { token, method: 'POST', body: { threadId, taskId: clientMessageId } }); } catch {}
             }
-            return outcome = { trialId, slot: username, pass: false, status: 'failed', failures: [error.code || 'EVAL_TRIAL_FAILED'], wallElapsedMs: Date.now() - started };
+            return outcome = { trialId, slot: username, pass: false, status: 'failed', failures: [failureCode], wallElapsedMs: Date.now() - started };
           } finally {
-            clearTimeout(timer); clearInterval(renewTimer); if (renewing) await renewing;
+            clearTimeout(timer); stopHeartbeat(); if (renewing) await renewing;
             if (leaseHeld) {
               const releaseDeadline = Date.now() + 5000; let released = false;
               while (Date.now() < releaseDeadline) {
                 try { await trialRequest('/eval/lease', { token, method: 'DELETE' }); released = true; break; }
-                catch (error) { if (error.status !== 409) break; await new Promise((r) => setTimeout(r, 50)); }
+                catch (error) { if (error.status !== 409 || ['EVAL_LEASE_CONFLICT', 'EVAL_LEASE_REQUIRED'].includes(error.code)) break; await new Promise((r) => setTimeout(r, 50)); }
               }
               if (!released && outcome) { outcome.pass = false; outcome.failures.push('EVAL_LEASE_RELEASE_UNCONFIRMED'); }
             }
@@ -155,7 +177,7 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
   const totalEconomicCost = completeCost && usages.every((u) => u.economicCost !== null) ? usages.reduce((s, u) => s + u.economicCost, 0) : null;
   if (totalEconomicCost !== null) finite(totalEconomicCost, 'total economic model cost');
   return {
-    source: mode === 'live' ? 'live-model' : 'fixture', layer: 'L1', liveEvidenceComplete: mode === 'live' && usages.length === allTrials.length, sampleCount: allTrials.length, passed: successful.length, failed: allTrials.length - successful.length,
+    source: mode === 'live' ? 'live-model' : 'fixture', layer: 'L1', variant, datasetSha256: digest(cases), executionTimeoutMs: timeoutMs, leaseHeartbeatMs: mode === 'live' ? 60000 : null, leaseTtlMs: mode === 'live' ? Math.min(300000, timeoutMs + 30000) : null, liveEvidenceComplete: mode === 'live' && usages.length === allTrials.length, sampleCount: allTrials.length, passed: successful.length, failed: allTrials.length - successful.length,
     p95LatencyMs: allTrials.every((t) => Number.isFinite(t.elapsedMs)) ? percentile(allTrials.map((t) => t.elapsedMs)) : null,
     totalCost: completeCost ? knownCost : null, knownPartialCost: completeCost ? null : knownCost, missingCostTrials: allTrials.length - usages.length, currency: completeCost ? usages[0]?.currency || null : null,
     costBasis: [...new Set(usages.map((u) => u.costBasis))], totalEconomicCost, roiCostAvailable: mode === 'live' && totalEconomicCost !== null && totalEconomicCost > 0,

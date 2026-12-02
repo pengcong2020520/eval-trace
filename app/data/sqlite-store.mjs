@@ -36,7 +36,7 @@ export class SqliteStore {
     number(usage.cost, { max: 999999 }); if (!['CNY', 'USD'].includes(usage.currency) || !['live', 'fixture'].includes(usage.source)) fail('INVALID_USAGE', 400);
     if (usage.source === 'live' && usage.priceKnown !== true) fail('PRICE_UNKNOWN', 400);
     const task = this.rows('SELECT data FROM tasks WHERE owner=? AND id=?', owner, usage.taskId)[0]; if (task && !!task.isShadow !== !!usage.isShadow) fail('USAGE_SHADOW_BINDING_MISMATCH');
-    this.run('INSERT INTO usage VALUES(?,?,?,?)', owner, usage.id || randomUUID(), usage.taskId, JSON.stringify(usage));
+    this.run('INSERT INTO usage VALUES(?,?,?,?) ON CONFLICT DO NOTHING', owner, usage.id || randomUUID(), usage.taskId, JSON.stringify(usage));
   }
   async recordEvent(owner, event) {
     if (!['rating_up', 'rating_down', 'artifact_adopted', 'confirm', 'revise', 'cancel'].includes(event.type)) fail('INVALID_EVENT', 400);
@@ -100,7 +100,7 @@ export class SqliteStore {
       const events = this.rows('SELECT data FROM events WHERE owner=? AND task=?', task.ownerId, task.taskId).filter((row) => Date.parse(row.createdAt) < Date.parse(policy.windowEnd || new Date().toISOString()));
       const adoption = events.filter((row) => row.type === 'artifact_adopted').sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
       const currency = new Set(usage.map((row) => row.currency)), source = new Set(usage.map((row) => row.source));
-      return { ...task, cost: usage.length ? usage.reduce((sum, row) => sum + row.cost, 0) : null, priceKnown: usage.length > 0 && usage.every((row) => row.priceKnown === true), currency: currency.size === 1 ? [...currency][0] : null, costSource: source.size === 1 ? [...source][0] : null, adopted: !!adoption, adoptedAt: adoption?.createdAt, ratingUp: events.some((row) => row.type === 'rating_up'), editDistance: adoption?.editDistance ?? null };
+      return { ...task, cost: usage.length ? usage.reduce((sum, row) => sum + row.cost, 0) : null, priceKnown: task.accountingComplete===true && usage.length > 0 && usage.every((row) => row.priceKnown === true), currency: currency.size === 1 ? [...currency][0] : null, costSource: source.size === 1 ? [...source][0] : null, adopted: !!adoption, adoptedAt: adoption?.createdAt, ratingUp: events.some((row) => row.type === 'rating_up'), editDistance: adoption?.editDistance ?? null };
     });
   }
   async cohort(agent) { const policy = await this.loadPolicy(agent); if (!policy) fail('ROLLOUT_POLICY_MISSING'); return this.cohortIn(policy); }
@@ -123,5 +123,6 @@ export class SqliteStore {
       const next = validatePolicy(update(policy, this.cohortIn(policy))); if (next.rollbackEpoch !== policy.rollbackEpoch) fail('ROLLOUT_EPOCH_CONFLICT');
       next.revision = policy.revision + 1; this.run('UPDATE policies SET data=? WHERE id=?', JSON.stringify(next), agent); return next; });
   }
+  async withControlLease(operation) { return operation(); }
   async close() { this.db.close(); }
 }
