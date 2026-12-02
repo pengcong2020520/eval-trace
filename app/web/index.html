@@ -14,20 +14,21 @@
       <div class="brand"><span class="brand-mark" aria-hidden="true">e.</span><span>eval trace</span></div>
       <span class="eyebrow">A small loop. A visible result.</span>
       <h1>From a first draft<br>to a better next run.</h1>
-      <p>Replay a fixed Agent scenario, review its work, and turn a failure into a repeatable check.</p>
-      <div class="replay-note"><span class="status-dot"></span><div><strong>Deterministic replay · 确定性回放</strong><p>This local workbench uses protocol fixtures. No API key, model charge, or live model claim.</p></div></div>
+      <p>Review an Agent's work, trace the first failure, and turn a useful correction into a repeatable check.</p>
+      <div class="replay-note"><span class="status-dot"></span><div><strong>One workbench. Visible evidence.</strong><p>Sign in to see the actual runtime, model, billing basis and available evaluation stages. Model keys stay on the server.</p></div></div>
     </section>
     <section class="login-panel">
       <form id="login-form" class="login-card">
-        <span class="eyebrow">LOCAL WORKSPACE</span>
-        <h2>Choose your seat</h2>
-        <p>Each account has its own sessions and files. The admin account can review feedback.</p>
+        <span id="login-workspace-mode" class="eyebrow">WORKSPACE</span>
+        <h2>Sign in to your workspace</h2>
+        <p>Each account has its own sessions and files. Administrators review feedback and shared revisions.</p>
         <label for="username">Account</label>
-        <select id="username" name="username"><option value="alice">alice — developer</option><option value="bob">bob — developer</option><option value="admin">admin — reviewer</option></select>
+        <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="80" required>
+        <datalist id="demo-accounts"><option value="alice">Developer</option><option value="bob">Developer</option><option value="admin">Reviewer</option></datalist>
         <label for="password">Password</label>
-        <input id="password" name="password" type="password" value="local-demo" autocomplete="current-password" required>
-        <p class="small">Demo password: <code>local-demo</code>. These accounts are for local use.</p>
-        <button class="button primary" type="submit">Open workbench <span aria-hidden="true">↗</span></button>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <p id="login-mode-hint" class="small" aria-live="polite">Checking the workspace sign-in mode.</p>
+        <button id="login-submit" class="button primary" type="submit" disabled>Open workbench <span aria-hidden="true">↗</span></button>
         <p id="login-error" class="error-text" role="alert"></p>
       </form>
     </section>
@@ -36,22 +37,25 @@
   <div id="workbench" hidden>
     <header class="topbar">
       <a class="brand" href="/" aria-label="Eval Trace home"><span class="brand-mark" aria-hidden="true">e.</span><span>eval trace</span></a>
-      <div class="topbar-mode"><span class="status-dot"></span>Deterministic replay <span class="desktop-only">· no live model</span></div>
-      <div class="identity"><span id="viewer-name"></span><button id="logout" class="button quiet" type="button">Sign out</button></div>
+      <div class="topbar-mode"><span class="status-dot"></span><span id="mode-label">Checking runtime mode…</span></div>
+      <div class="identity"><span id="viewer-name"></span><button id="review-tab" class="button quiet" type="button" hidden>Feedback &amp; regression</button><button id="logout" class="button quiet" type="button">Sign out</button></div>
     </header>
-    <nav id="view-tabs" class="view-tabs" aria-label="Workbench views"><button id="work-tab" class="active" type="button">Workbench</button><button id="review-tab" type="button" hidden>Feedback &amp; regression</button></nav>
+    <nav id="view-tabs" class="view-tabs" aria-label="Workbench views"><button id="work-tab" class="active" type="button">Workbench</button><button id="diagnostics-tab" type="button">Diagnostics</button><button id="eval-tab" type="button" hidden>Evaluation &amp; rollout</button></nav>
     <div id="notice" class="notice" role="status" hidden></div>
 
     <div id="work-view" class="workspace-grid">
       <aside class="sidebar">
         <div class="section-heading"><h2>Your sessions</h2><button id="new-session" class="icon-button" type="button" aria-label="New session" title="New session">+</button></div>
         <p class="small muted">A separate workspace for your work.</p>
+        <label class="sr-only" for="session-search">Search sessions</label><input id="session-search" type="search" placeholder="Find a session…" autocomplete="off">
         <div id="session-list" class="session-list"></div>
-        <div class="sidebar-foot"><span class="eyebrow">REPLAY MODE</span><p>The same fixture-backed request produces a repeatable result.</p><span id="connection-status" class="connection-label">Connecting…</span></div>
+        <section id="runtime-card" class="runtime-card"><span class="eyebrow">RUNTIME &amp; USAGE</span><div id="runtime-facts"></div><div id="usage-facts"></div></section>
+        <div class="sidebar-foot"><span id="sidebar-mode" class="eyebrow">RUNTIME MODE</span><p id="sidebar-evidence">Checking the server's evidence source.</p><span id="connection-status" class="connection-label">Connecting…</span></div>
       </aside>
 
       <main class="task-workspace">
         <div class="workspace-heading"><div><span class="eyebrow">AGENT WORKBENCH</span><h1 id="session-title">Start with a session</h1></div><span id="task-status" class="pill" data-testid="task-status">Ready</span></div>
+        <div id="model-routing" class="model-routing"></div><div id="budget-alert" class="budget-alert" role="status" hidden></div><div id="replica-alert" class="budget-alert danger" role="status" hidden></div>
         <ol class="workflow-steps" aria-label="Workflow progress"><li id="outline-step" class="current"><span>01</span> Outline &amp; review</li><li id="deliver-step"><span>02</span> Final artifact</li></ol>
         <section id="task-output" class="task-output" aria-live="polite">
           <div id="empty-state" class="empty-state"><span class="empty-symbol" aria-hidden="true">↗</span><h2>Follow one scenario, from draft to delivery.</h2><p>The included fixture drafts an outline, pauses for your review, then writes the final artifact. Keep the prefilled demo prompt; unknown requests fail with REPLAY_TAPE_MISSING.</p></div>
@@ -59,6 +63,8 @@
           <div id="checks" class="checks"></div>
           <div id="tool-history" class="tool-history"></div>
         </section>
+        <section id="recovery-controls" class="recovery-controls" hidden><h2>Review before retrying.</h2><p id="recovery-message" class="small muted"></p><div class="button-row"><button id="retry-task" class="button secondary" type="button">Retry task</button><button id="cancel-recovery-task" class="button quiet danger" type="button">Cancel task</button></div></section>
+        <section id="proposal-list" class="proposal-list" aria-label="Permission proposals"></section>
         <section id="review-controls" class="review-controls" hidden>
           <div class="review-heading"><span class="review-symbol" aria-hidden="true">✓</span><div><h2>Your review comes next.</h2><p>The machine step has ended. Human waiting is separate from execution time.</p></div></div>
           <label for="revision-text">Revision instructions</label>
@@ -75,7 +81,7 @@
         <form id="message-form" class="composer">
           <label for="prompt">Task instructions</label><textarea id="prompt" rows="3" maxlength="20000" placeholder="Draft a short project brief with goals, constraints, and acceptance checks…" required></textarea>
           <div id="attachment-list" class="attachment-list"></div>
-          <p class="demo-hint">Fixed replay scenario. Editing the prompt requires a matching tape.</p>
+          <p id="demo-hint" class="demo-hint">Checking the active request mode.</p>
           <div class="composer-footer"><button id="demo-reference" class="button quiet" type="button">Example reference</button><label class="upload-button" for="upload"><span aria-hidden="true">+</span> Upload<input id="upload" type="file" accept=".md,.txt" hidden></label><button id="send-task" class="button primary" type="submit">Run task <span aria-hidden="true">↗</span></button></div>
         </form>
       </main>
@@ -83,28 +89,39 @@
       <aside class="artifacts-panel">
         <div class="section-heading"><h2>Artifacts</h2><span class="pill subtle">outputs/</span></div>
         <p class="small muted">Created files, with content-bound hashes.</p>
+        <label class="sr-only" for="workspace-root">Workspace area</label><select id="workspace-root"><option value="outputs">outputs/ — delivered files</option><option value="drafts">drafts/ — intermediate work</option><option value="inputs/uploads">inputs/uploads/ — read-only references</option></select>
         <div id="artifact-list" class="artifact-list"></div>
-        <section id="artifact-preview" class="artifact-preview" hidden><div class="section-heading"><h3 id="artifact-name"></h3><button id="download-artifact" class="button quiet" type="button">Download</button></div><pre id="artifact-content" tabindex="0"></pre><label>SHA-256</label><code id="artifact-sha" class="hash"></code></section>
-        <div class="honesty-card"><h3>What you're seeing</h3><p>A fixed fixture with persisted local execution and feedback. Replay token counts are fixture metadata; they are not a live bill or a production quality score.</p></div>
+        <section id="artifact-preview" class="artifact-preview" hidden><div class="section-heading"><h3 id="artifact-name"></h3><button id="download-artifact" class="button quiet" type="button">Download</button></div><pre id="artifact-content" tabindex="0"></pre><label>SHA-256</label><code id="artifact-sha" class="hash"></code><div class="button-row artifact-actions"><button id="signed-preview" class="button secondary" type="button" disabled>Secure preview</button><button id="adopt-artifact" class="button primary" type="button" disabled>Adopt artifact</button></div><p id="adoption-result" class="small" role="status"></p><section id="signed-preview-panel" hidden><p id="preview-expiry" class="small muted"></p><iframe id="preview-frame" title="Signed artifact preview" sandbox="" referrerpolicy="no-referrer"></iframe><button id="close-preview" class="button quiet" type="button">Close preview</button></section></section>
+        <div class="honesty-card"><h3>What you're seeing</h3><p id="evidence-note">Evidence will be labeled with the server's runtime and cost source.</p></div>
       </aside>
     </div>
 
     <main id="review-view" class="review-view" hidden>
+      <section class="trace-section"><div class="workspace-heading"><div><span class="eyebrow">TRACE DIAGNOSTICS</span><h1>Find the first failure.</h1><p class="muted">Machine time, tool payload and reasoning availability from your selected session.</p></div><button id="refresh-traces" class="button secondary" type="button">Refresh traces</button></div><div id="trace-source" class="small muted"></div><div class="diagnostics-grid"><div id="trace-list" class="trace-list"></div><section id="trace-inspector" class="trace-inspector"><h2>Choose a trace</h2><p class="small muted">A summary is never presented as raw reasoning.</p></section></div></section>
+      <section id="admin-review-section" hidden>
       <div class="workspace-heading"><div><span class="eyebrow">FEEDBACK → REGRESSION</span><h1>Give a failure a useful next step.</h1><p class="muted">A reviewer-approved assertion makes the lesson executable.</p></div><button id="refresh-review" class="button secondary" type="button">Refresh queue</button></div>
       <div class="review-grid">
         <section class="queue-panel"><div class="section-heading"><h2>Review queue</h2><span id="queue-count" class="pill subtle">0</span></div><div id="review-queue"></div></section>
         <form id="annotation-form" class="annotation-panel">
           <span class="eyebrow">REVIEWER'S NOTE</span><h2 id="annotation-title">Select a review item</h2><pre id="queue-context" class="queue-context"></pre>
-          <fieldset><legend>Binary verdict</legend><label class="radio-label"><input type="radio" name="verdict" value="0" checked>Fail — needs a correction</label><label class="radio-label"><input type="radio" name="verdict" value="1">Pass — keep as a regression check</label></fieldset>
+          <label for="review-mode">Review mode</label><select id="review-mode"><option value="blind">Blind exploration — taxonomy hidden</option><option value="convergent">Convergent review — first failure</option></select>
+          <fieldset><legend>Binary verdict</legend><label class="radio-label"><input type="radio" name="verdict" value="0" required>Fail — needs a correction</label><label class="radio-label"><input type="radio" name="verdict" value="1" required>Pass — keep as a regression check</label></fieldset>
+          <fieldset id="failure-taxonomy" hidden><legend>First failure — choose exactly one</legend><label class="radio-label"><input type="radio" name="primary-failure" value="F1">F1 · Missing or polluted context</label><label class="radio-label"><input type="radio" name="primary-failure" value="F2">F2 · Tool/required-skill contract</label><label class="radio-label"><input type="radio" name="primary-failure" value="F3">F3 · Rules or confirmation boundary</label><label class="radio-label"><input type="radio" name="primary-failure" value="F4">F4 · Lost state or revision</label><label class="radio-label"><input type="radio" name="primary-failure" value="F5">F5 · Reasoning with complete inputs</label></fieldset>
+          <label for="secondary-tags">Secondary tags</label><input id="secondary-tags" placeholder="Optional comma-separated tags">
           <label for="open-note">Open review note</label><textarea id="open-note" rows="2" required placeholder="Describe the first failure in plain language."></textarea>
           <label for="corrected-output">Corrected output</label><textarea id="corrected-output" rows="3" required placeholder="One reasonable corrected answer, not the only valid wording."></textarea>
+          <label for="target-dataset">Destination</label><select id="target-dataset"><option value="regression">Executable regression dataset</option><option value="calibration">Human-reviewed judge calibration</option></select>
+          <section id="calibration-rubric" class="assertion-box" hidden><h3>Binary judge rubric</h3><label for="rubric-id">Rubric ID</label><input id="rubric-id"><label for="rubric-version">Rubric version</label><input id="rubric-version"><label for="rubric-instruction">Rubric instruction</label><textarea id="rubric-instruction" rows="3" placeholder="One binary rule and what evidence supports Pass or Fail."></textarea></section>
           <div class="assertion-box"><h3>Executable L1 assertion</h3><p class="small muted">Keep the rule specific enough to catch the failure and flexible enough to accept another good answer.</p><label for="must-include">Output must include</label><input id="must-include" placeholder="A required phrase or section"><label for="must-exclude">Output must exclude</label><input id="must-exclude" placeholder="An incorrect or forbidden phrase"><label for="must-read-skill">Required skill</label><input id="must-read-skill" placeholder="Optional exact skill name"><p class="small muted">Expected terminal status: <code>completed</code></p></div>
           <button id="save-annotation" class="button primary" type="submit" disabled>Save regression case</button><p id="annotation-result" role="status" class="small"></p>
         </form>
       </div>
-      <section class="dataset-panel"><div class="section-heading"><h2>Regression dataset</h2><span id="dataset-count" class="pill subtle">0</span></div><p class="small muted">Every case carries a reviewer note and an executable assertion.</p><div id="dataset-list"></div></section>
+      <section class="dataset-panel"><div class="section-heading"><h2>Reviewed datasets</h2><span id="dataset-count" class="pill subtle">Unavailable</span><button id="export-dataset" class="button secondary" type="button">Export executable dataset</button></div><p class="small muted">Saved cases and committed repository assertions are different evidence.</p><div id="dataset-list"></div><p id="export-result" class="small" role="status"></p></section>
+      </section>
     </main>
-    <footer class="footer"><span>Eval Trace · local MVP</span><span>Inspect the work. Keep the lesson.</span></footer>
+    <main id="eval-view" class="eval-view" hidden><div class="workspace-heading"><div><span class="eyebrow">EVALUATION &amp; RELEASE</span><h1>Let evidence decide the next step.</h1><p class="muted">Run status and release decisions come from the server.</p></div><button id="refresh-evaluation" class="button secondary" type="button">Refresh evidence</button></div><section class="console-card"><div class="section-heading"><h2>Evaluation gates</h2><span id="eval-source" class="source-label">Unavailable</span></div><div id="eval-stage-controls" class="stage-controls"></div><div id="eval-runs"></div></section><div class="release-grid"><section class="console-card"><div class="section-heading"><h2>Release policy</h2><span id="rollout-mode" class="pill subtle">Unavailable</span></div><div id="rollout-facts"></div><div id="rollout-versions"></div><div id="rollout-stage-controls" class="stage-controls"></div><h3>Emergency halt</h3><label for="rollback-reason">Halt reason</label><input id="rollback-reason" value="manual-console" maxlength="200"><button id="rollback-candidate" class="button danger-button" type="button" disabled>Halt candidate</button><p id="rollback-result" class="small" role="status"></p></section><section class="console-card"><div class="section-heading"><h2>Independent-user A/B</h2><span id="ab-status" class="pill subtle">Unavailable</span></div><div id="ab-arms"></div><div id="ab-evidence"></div><p id="promotion-reasons" class="reason-list"></p><button id="promote-candidate" class="button primary" type="button" disabled>Promote to full</button><p id="promotion-result" class="small" role="status"></p></section></div><div class="release-grid"><section class="console-card"><h2>Guardrails &amp; Pareto evidence</h2><div id="guardrail-evidence"></div><div id="pareto-evidence"></div></section><section class="console-card"><div class="section-heading"><h2>Flywheel &amp; outbox</h2><span id="flywheel-source" class="source-label">Unavailable</span></div><div id="flywheel-facts"></div></section></div><section id="knowledge-proposal-panel" class="console-card" hidden><div class="section-heading"><h2>Shared knowledgebase approvals</h2><span class="source-label">Administrator review</span></div><p class="small muted">Changes stay pending until an administrator approves the exact content and proposal hashes shown here.</p><p id="knowledge-proposal-result" class="small" role="status" aria-live="polite"></p><div id="knowledge-proposals"></div></section>
+<section class="console-card"><div class="section-heading"><h2>Administrative audit</h2><span class="small muted">Server-resolved actor, action and time</span></div><div id="audit-list"></div></section></main>
+    <footer class="footer"><span>Eval Trace · Agent workbench</span><span>Inspect the work. Keep the lesson.</span></footer>
   </div>
 </body>
 </html>
