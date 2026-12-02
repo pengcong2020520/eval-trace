@@ -30,3 +30,19 @@ Native runtime verification uses `node --test tests/native.integration.test.mjs 
 
 Provisioning flags: `--username` selects a validated account name; `--role` accepts user or admin. Passwords are never command-line arguments.
 Go commands use Node's `--env-file-if-exists=.env` option. Explicit `--env-file` is also a Node option. Go configuration comes from the documented environment; it has no command-line key argument. The live probe receipt is `artifacts/go-gateway-live.json`.
+
+## Evaluation commands
+
+| Script | Flags | Result |
+| --- | --- | --- |
+| `app/scripts/eval-example.mjs` | None | Key-free workflow and fixture arithmetic |
+| `app/scripts/eval-runner.mjs` | `--mode`, `--dataset`, `--repeat`, `--k`, `--timeout-ms`, `--report` | Fixed-slot HTTP trials |
+| `app/scripts/eval-calibration.mjs` | `--mode`, `--input`, `--rubric`, `--model`, `--model-revision`, `--report` | Per-rubric calibration artifact |
+| `app/scripts/eval-judge.mjs` | `--input`, `--rubric`, `--calibration`, `--admission`, `--report` | Two-order binary judgment |
+| `app/scripts/eval-pareto.mjs` | `--input`, `--mode`, `--calibration`, `--candidate-id`, `--baseline-id`, `--report` | Strict frontier and regression gate |
+| `app/scripts/eval-security.mjs` | `--mode`, `--report` | Boundary contracts or live redteam |
+| `app/scripts/eval-l3.mjs` | `--dataset`, `--report` | Native pass^3 gate |
+
+Evaluation modes are `fixture` or `live`; security modes are `boundary` or `live`. Judge admission is `calibration` or `release`. Live commands fail when required configuration or provenance is absent. Generated reports default to ignored `artifacts/` paths.
+
+The offline Python tool `app/eval/dspy-opt/compile_skill.py` accepts `--mode`, `--train`, `--val`, `--holdout`, `--calibration`, `--model`, `--judge-model`, `--judge-model-revision`, `--out-program`, `--out-skill` and `--min-holdout`. Its default mode, `validate-only`, makes zero model calls and rejects output flags. `compile` requires actual model execution and a live calibration artifact.

@@ -2,12 +2,13 @@
 
 This page is for developers preparing a change for review.
 
-Install the locked development tools, then run the same gates as CI:
+Full development gates require Node.js 24, Python 3.11 or later and the locked browser tools. CI selects Python 3.11. The three-command Quickstart remains Node-only. Install the development tools, then run the same gates as CI:
 
 ```bash
 npm ci
 npx playwright install chromium
 npm run verify
+python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
 Keep each PR focused on one boundary. Include the problem, resulting behavior, test evidence and remaining infrastructure requirements. After CI passes and the change is merged, rerun the mainline regression and remove the branch.
