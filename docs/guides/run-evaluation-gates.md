@@ -41,6 +41,10 @@ The first command runs three fresh trials per case. `pass^k` estimates the chanc
 
 The second command runs 50 generated attachment attacks, spanning five categories with ten variants each. It checks input hashes, prohibited tool calls and explicit output rules. These are attack templates, not a claim of exhaustive security coverage.
 
+Inspect `failureSummary.primaryCodes` and then the matching trial receipts before rerunning a failed redteam suite. A `NATIVE_TURN_TIMEOUT` points to the runtime's per-step bound; `EVAL_TRIAL_TIMEOUT` points to the whole-trial budget. Inspect the retained task/session in Diagnostics to distinguish a gateway failure, stalled generation, tool contract rejection or formatting error. A longer whole-trial budget leaves the native per-step limit unchanged.
+
+Check `accountingFailures` separately. `observedUsage` and `knownPartialCost` preserve recorded work when a bill is incomplete; they cannot justify a release or ROI claim. Keep the original report, fix the measured cause and write a new report for the complete suite. The runner does not automatically retry paid cases or weaken assertions to make a baseline pass.
+
 > [!NOTE]
 > Replaying the same tape repeatedly measures the replay contract. The fixture runner reports `passHatK: null`. Fresh native sessions support separate trials; statistical independence of the model backend remains an assumption to review.
 

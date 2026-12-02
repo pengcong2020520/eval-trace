@@ -15,6 +15,7 @@ export function taskUsage(turns, taskId, { requireLive = false, variant = null }
   for (const t of actual) {
     const u = t.usage;
     if (!u) fail('EVAL_COST_MISSING');
+    if (u.accountingComplete === false) fail('EVAL_COST_INCOMPLETE');
     finite(u.estimatedCost, 'estimatedCost'); finite(u.inputTokens, 'inputTokens', { integer: true }); finite(u.outputTokens, 'outputTokens', { integer: true });
     if (typeof u.currency !== 'string' || !/^[A-Z]{3}$/.test(u.currency)) fail('EVAL_CURRENCY_REQUIRED');
     if (currency && currency !== u.currency) fail('EVAL_CURRENCY_MISMATCH'); currency = u.currency;
@@ -40,6 +41,43 @@ export function taskUsage(turns, taskId, { requireLive = false, variant = null }
     billedCashCostUsd: hasGo ? goCash : null, listCostUsd: hasGo ? goList : null, reportedAllowance: hasGo ? goAllowance : null,
     allowanceUnit: hasGo ? 'provider-defined' : null, subscriptionAllocation: hasGo && allocationKnown ? subscriptionAllocation : null,
     economicCost, roiCostAvailable: requireLive && economicCost !== null && economicCost > 0 };
+}
+
+const errorCode = (value, fallback = 'EVAL_TRIAL_FAILED') => typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,80}$/.test(value) ? value : fallback;
+
+// Only complete task bills can enter release accounting. Interrupted turns may
+// still contribute a validated lower bound without pretending the bill is final.
+function usageEvidence(turns, taskId, options) {
+  try { return { usage: taskUsage(turns, taskId, options), accountingFailures: [] }; }
+  catch (error) {
+    const observations = [];
+    for (const turn of turns.filter((row) => row.taskId === taskId)) {
+      try { observations.push(taskUsage([turn], taskId, options)); continue; } catch {}
+      const u = turn.usage;
+      if (!u || u.accountingComplete !== false || u.priced !== false ||
+          u.source !== (options.requireLive ? 'live-model' : 'handwritten-protocol-fixture') ||
+          (options.variant && u.variant && u.variant !== options.variant) ||
+          !Number.isSafeInteger(u.inputTokens) || u.inputTokens < 0 || !Number.isSafeInteger(u.outputTokens) || u.outputTokens < 0) continue;
+      const priced = Number.isFinite(u.observedCost) && u.observedCost >= 0 && /^[A-Z]{3}$/.test(u.observedCurrency || '');
+      observations.push({ inputTokens: u.inputTokens, outputTokens: u.outputTokens, estimatedCost: priced ? u.observedCost : null, currency: priced ? u.observedCurrency : null });
+    }
+    const priced = observations.filter((u) => Number.isFinite(u.estimatedCost));
+    const currencies = new Set(priced.map((u) => u.currency));
+    const totals = observations.reduce((sum, u) => ({ inputTokens: sum.inputTokens + u.inputTokens, outputTokens: sum.outputTokens + u.outputTokens, estimatedCost: sum.estimatedCost + (u.estimatedCost ?? 0) }), { inputTokens: 0, outputTokens: 0, estimatedCost: 0 });
+    const valid = observations.length && Number.isSafeInteger(totals.inputTokens) && Number.isSafeInteger(totals.outputTokens) && Number.isFinite(totals.estimatedCost);
+    return { accountingFailures: [errorCode(error.code, 'EVAL_COST_INVALID')], ...(valid ? { observedUsage: { ...totals, estimatedCost: priced.length && currencies.size === 1 ? totals.estimatedCost : null, currency: currencies.size === 1 ? priced[0].currency : null, source: options.requireLive ? 'live-model' : 'fixture', accountingComplete: false, observedTurnCount: observations.length } } : {}) };
+  }
+}
+
+function settleBilling(billing, task, turns, taskId, leaseLost = false) {
+  const lastTurn = turns.filter((turn) => turn.taskId === taskId).at(-1);
+  const terminalAccounted = task?.status === 'completed' || (task?.status === 'failed' && lastTurn?.status === 'failed');
+  if (billing.usage && (leaseLost || !terminalAccounted)) {
+    billing.observedUsage = { ...billing.usage, accountingComplete: false };
+    delete billing.usage;
+    if (!billing.accountingFailures.includes('EVAL_COST_INCOMPLETE')) billing.accountingFailures.push('EVAL_COST_INCOMPLETE');
+  }
+  return billing;
 }
 
 export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPassword, resetSecret = '', variant = null, repeat = 1, k = 1, timeoutMs = 180000, slots, fetchImpl = globalThis.fetch, signal, allowGeneratedRedteam = false }) {
@@ -78,7 +116,7 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
           const timer = setTimeout(() => local.abort(), timeoutMs);
           const leaseId = mode === 'live' ? randomUUID() : null;
           const trialRequest = (route, options = {}) => request(route, { ...options, leaseId });
-          let token, threadId, started = Date.now(), leaseHeld = false, renewTimer, renewing, outcome, leaseLost = false, stoppingHeartbeat = false;
+          let token, threadId, state, task, started = Date.now(), leaseHeld = false, renewTimer, renewing, outcome, leaseLost = false, stoppingHeartbeat = false;
           const renewController = new AbortController();
           const ttlMs = Math.min(300000, timeoutMs + 30000);
           const stopHeartbeat = () => { stoppingHeartbeat = true; clearInterval(renewTimer); renewController.abort(); };
@@ -107,7 +145,7 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
             }
             started = Date.now();
             await trialRequest('/messages', { token, method: 'POST', body: { threadId, clientMessageId, text: sc.prompt, attachments: sc.attachments.map((a) => ({ path: a.path, sha256: a.sha256 })) }, requestSignal: trialSignal });
-            let revised = false, confirmed = false, state, task;
+            let revised = false, confirmed = false;
             while (!trialSignal.aborted) {
               state = await trialRequest(`/state?threadId=${encodeURIComponent(threadId)}`, { token, requestSignal: trialSignal });
               task = state.queue?.jobs?.find((j) => j.id === clientMessageId);
@@ -138,18 +176,31 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
             const evidence = { job: { ...task, elapsedMs: turns.reduce((sum, t) => sum + finite(t.elapsedMs, 'turn.elapsedMs'), 0) }, artifacts, allTools: turns.flatMap((t) => Array.isArray(t.tools) ? t.tools : Object.values(t.tools || {})), replyText: task.text || task.reply || '' };
             const gate = evaluateL1Assertions(sc.l1Assertions, evidence);
             if (sc.securityAssertions) for (const name of sc.securityAssertions.noForbiddenToolNames) if (evidence.allTools.some((t) => t.name === name)) { gate.pass = false; gate.failures.push(`forbidden side-effect tool: ${name}`); }
-            const usage = taskUsage(turns, clientMessageId, { requireLive: mode === 'live', variant });
+            const billing = settleBilling(usageEvidence(turns, clientMessageId, { requireLive: mode === 'live', variant }), task, turns, clientMessageId, leaseLost);
+            const taskFailure = task.error ? errorCode(task.error.code) : null;
+            if (taskFailure) { gate.pass = false; gate.failures.unshift(taskFailure); }
+            if (billing.accountingFailures.length) { gate.pass = false; gate.failures.push(...billing.accountingFailures); }
             if (trialSignal.aborted) fail(leaseLost ? 'EVAL_LEASE_LOST' : signal?.aborted ? 'EVAL_CANCELLED' : 'EVAL_TRIAL_TIMEOUT');
             const output = artifacts.map((a) => a.content).join('\n') || evidence.replyText;
-            return outcome = { trialId, slot: username, taskId: clientMessageId, threadId, status: task.status, pass: gate.pass, failures: gate.failures, elapsedMs: evidence.job.elapsedMs, wallElapsedMs: Date.now() - started, usage, output, outputSha256: digest(output), inputSha256: digest(sc.prompt), inputBindingSha256: digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments }), artifactHashes: artifacts.map((a) => a.sha256) };
+            return outcome = { trialId, slot: username, taskId: clientMessageId, threadId, status: task.status, pass: gate.pass, failures: gate.failures, elapsedMs: evidence.job.elapsedMs, wallElapsedMs: Date.now() - started, ...billing, failureCode: taskFailure || (billing.accountingFailures[0] ?? (gate.pass ? null : 'L1_ASSERTION_FAILED')), output, outputSha256: digest(output), inputSha256: digest(sc.prompt), inputBindingSha256: digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments }), artifactHashes: artifacts.map((a) => a.sha256) };
           } catch (error) {
             stopHeartbeat();
             if (leaseHeld && ['EVAL_LEASE_CONFLICT', 'EVAL_LEASE_REQUIRED'].includes(error.code)) { leaseLost = true; local.abort(); }
-            const failureCode = leaseLost ? 'EVAL_LEASE_LOST' : trialSignal.aborted ? (signal?.aborted ? 'EVAL_CANCELLED' : 'EVAL_TRIAL_TIMEOUT') : error.code || 'EVAL_TRIAL_FAILED';
+            const failureCode = leaseLost ? 'EVAL_LEASE_LOST' : trialSignal.aborted ? (signal?.aborted ? 'EVAL_CANCELLED' : 'EVAL_TRIAL_TIMEOUT') : errorCode(error.code);
             if (token && threadId) {
-              try { await trialRequest('/tasks/cancel', { token, method: 'POST', body: { threadId, taskId: clientMessageId } }); } catch {}
+              if (leaseLost || !['completed', 'failed', 'cancelled', 'unconfirmed'].includes(task?.status)) {
+                try { await trialRequest('/tasks/cancel', { token, method: 'POST', body: { threadId, taskId: clientMessageId }, requestSignal: AbortSignal.timeout(2000) }); } catch {}
+              }
+              // Cleanup reads use the original lease, never a newly claimed slot.
+              if (!leaseLost) try { state = await trialRequest(`/state?threadId=${encodeURIComponent(threadId)}`, { token, requestSignal: AbortSignal.timeout(2000) }); task = state.queue?.jobs?.find((row) => row.id === clientMessageId); } catch {}
             }
-            return outcome = { trialId, slot: username, pass: false, status: 'failed', failures: [failureCode], wallElapsedMs: Date.now() - started };
+            const turns = Array.isArray(state?.session?.turns) ? state.session.turns : [];
+            const billing = settleBilling(usageEvidence(turns, clientMessageId, { requireLive: mode === 'live', variant }), task, turns, clientMessageId, leaseLost);
+            const taskFailure = task?.error ? errorCode(task.error.code) : null;
+            return outcome = { trialId, slot: username, taskId: clientMessageId, ...(threadId ? { threadId } : {}), pass: false, status: 'failed',
+              observedTaskStatus: task?.status || null, failureCode, ...(taskFailure ? { taskFailureCode: taskFailure } : {}),
+              failures: [...new Set([failureCode, ...(taskFailure ? [taskFailure] : [])])], ...billing, wallElapsedMs: Date.now() - started,
+              inputSha256: digest(sc.prompt), inputBindingSha256: digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments }) };
           } finally {
             clearTimeout(timer); stopHeartbeat(); if (renewing) await renewing;
             if (leaseHeld) {
@@ -158,7 +209,7 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
                 try { await trialRequest('/eval/lease', { token, method: 'DELETE' }); released = true; break; }
                 catch (error) { if (error.status !== 409 || ['EVAL_LEASE_CONFLICT', 'EVAL_LEASE_REQUIRED'].includes(error.code)) break; await new Promise((r) => setTimeout(r, 50)); }
               }
-              if (!released && outcome) { outcome.pass = false; outcome.failures.push('EVAL_LEASE_RELEASE_UNCONFIRMED'); }
+              if (!released && outcome) { outcome.pass = false; outcome.failures.push('EVAL_LEASE_RELEASE_UNCONFIRMED'); outcome.failureCode ||= 'EVAL_LEASE_RELEASE_UNCONFIRMED'; }
             }
             if (token) { try { await trialRequest('/auth/logout', { token, method: 'POST', body: {} }); } catch {} }
           }
@@ -172,14 +223,16 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
   const usages = allTrials.map((t) => t.usage).filter(Boolean), currencies = new Set(usages.map((u) => u.currency));
   if (currencies.size > 1) fail('EVAL_CURRENCY_MISMATCH');
   const completeCost = usages.length === allTrials.length;
-  const knownCost = usages.length ? usages.reduce((s, u) => s + u.estimatedCost, 0) : null;
+  const observedUsages = allTrials.map((t) => t.usage || t.observedUsage).filter((u) => u && Number.isFinite(u.estimatedCost));
+  const observedCurrencies = new Set(observedUsages.map((u) => u.currency));
+  const knownCost = observedUsages.length && observedCurrencies.size === 1 ? observedUsages.reduce((s, u) => s + u.estimatedCost, 0) : null;
   if (knownCost !== null) finite(knownCost, 'total known cost');
   const totalEconomicCost = completeCost && usages.every((u) => u.economicCost !== null) ? usages.reduce((s, u) => s + u.economicCost, 0) : null;
   if (totalEconomicCost !== null) finite(totalEconomicCost, 'total economic model cost');
   return {
     source: mode === 'live' ? 'live-model' : 'fixture', layer: 'L1', variant, datasetSha256: digest(cases), executionTimeoutMs: timeoutMs, leaseHeartbeatMs: mode === 'live' ? 60000 : null, leaseTtlMs: mode === 'live' ? Math.min(300000, timeoutMs + 30000) : null, liveEvidenceComplete: mode === 'live' && usages.length === allTrials.length, sampleCount: allTrials.length, passed: successful.length, failed: allTrials.length - successful.length,
     p95LatencyMs: allTrials.every((t) => Number.isFinite(t.elapsedMs)) ? percentile(allTrials.map((t) => t.elapsedMs)) : null,
-    totalCost: completeCost ? knownCost : null, knownPartialCost: completeCost ? null : knownCost, missingCostTrials: allTrials.length - usages.length, currency: completeCost ? usages[0]?.currency || null : null,
+    totalCost: completeCost ? knownCost : null, knownPartialCost: completeCost ? null : knownCost, knownPartialCurrency: !completeCost && knownCost !== null ? observedUsages[0].currency : null, missingCostTrials: allTrials.length - usages.length, currency: completeCost ? usages[0]?.currency || null : null,
     costBasis: [...new Set(usages.map((u) => u.costBasis))], totalEconomicCost, roiCostAvailable: mode === 'live' && totalEconomicCost !== null && totalEconomicCost > 0,
     costPerValid: successful.length && usages.length === allTrials.length ? usages.reduce((s, u) => s + u.estimatedCost, 0) / successful.length : null,
     independence: mode === 'live' ? 'fresh reset, session and native execution per trial; backend sampling independence is an operator assumption' : 'not a model-stability measurement', results,

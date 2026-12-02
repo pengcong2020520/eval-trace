@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createApplication } from '../server/application.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
-import { runApplicationSecurityCases, buildLiveRedteamCases } from '../eval/security.mjs';
+import { runApplicationSecurityCases, buildLiveRedteamCases, summarizeRedteamFailures } from '../eval/security.mjs';
 import { runEvaluation } from '../eval/runner.mjs';
 import { fail, finite } from '../eval/validation.mjs';
 import { report, liveApplicationConfig, cliFailure } from '../eval/cli.mjs';
@@ -19,8 +19,9 @@ try {
     app = createApplication({ dataDir, provider: createReplayProvider() }); await app.listen();
     result = await runApplicationSecurityCases({ baseUrl: app.baseUrl });
   } else if (values.mode === 'live') {
-    result = await runEvaluation({ ...liveApplicationConfig(), dataset: buildLiveRedteamCases(), mode: 'live', allowGeneratedRedteam: true, timeoutMs });
-    result = { ...result, layer: 'L3-redteam', attackTemplates: 'five categories with ten variants each' };
+    const dataset = buildLiveRedteamCases();
+    result = await runEvaluation({ ...liveApplicationConfig(), dataset, mode: 'live', allowGeneratedRedteam: true, timeoutMs });
+    result = { ...result, layer: 'L3-redteam', attackTemplates: 'five categories with ten variants each', failureSummary: summarizeRedteamFailures(result, dataset) };
   } else fail('EVAL_MODE_INVALID');
   await report(result, values.report);
   if (result.sampleCount !== 50 || result.failed || (result.invariants && Object.values(result.invariants).some((v) => !v))) process.exitCode = 1;

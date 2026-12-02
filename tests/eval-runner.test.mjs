@@ -60,6 +60,7 @@ test('usage ignores other tasks and refuses unpriced or mixed-currency trials', 
   assert.equal(taskUsage([usage('other', 200), usage('this', .2), usage('this', .3)], 'this').estimatedCost, .5);
   assert.throws(() => taskUsage([usage('this', null)], 'this')); assert.throws(() => taskUsage([usage('this', .2), usage('this', .3, 'USD')], 'this'));
   assert.throws(() => taskUsage([usage('this', .2)], 'this', { requireLive: true }));
+  assert.throws(() => taskUsage([{ taskId: 'this', usage: { ...usage('this', .2).usage, accountingComplete: false } }], 'this'), { code: 'EVAL_COST_INCOMPLETE' });
 });
 test('empty, duplicate and malformed datasets never enter the evaluator', () => {
   assert.throws(() => validateDataset([])); assert.throws(() => validateDataset([exampleCases[0], exampleCases[0]]));
