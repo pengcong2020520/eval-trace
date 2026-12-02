@@ -1,6 +1,6 @@
 # From the local MVP to the V2 harness
 
-This page is for the project owner coordinating delivery. It answers what remains, which work can proceed in parallel, and what evidence permits a merge.
+This page is for the project owner coordinating delivery. It records the sequence from the first working loop to the integrated platform, and the evidence still needed for a measured production release.
 
 ## The starting point
 
@@ -10,18 +10,22 @@ The V2 source archive was read in full across five volumes, all reference module
 
 ## Delivery sequence
 
-The numbers below identify work packages, not reserved GitHub PR numbers. Runtime, evaluation and data/rollout work proceed in separate worktrees after the MVP. They merge one at a time after rebasing on current main and completing the combined regression.
+The MVP merged first. Runtime, evaluation and data/rollout then developed in isolated worktrees and merged sequentially after combined regression. Integration added actual service transport and the three consoles.
 
-| Package | Result | Dependency | Execution |
-| --- | --- | --- | --- |
-| MVP | Complete zero-key application loop | None | Merged PR 1 |
-| Plan | Source review, requirement map, delivery gates | MVP | This document |
-| Runtime | Native Codex, capability Tap, redaction, trace export | MVP | Runtime agent |
-| Evaluation | Strict metrics, calibrated judge, leases, DSPy | MVP; reset for live trials | Eval agent |
-| Data and rollout | PostgreSQL fences, outbox, sticky routing, A/B | MVP | Data/flywheel agent |
-| Platform | Integrated provider/services, container stack, deployment | Three parallel packages | Integration owner |
-| Consoles | Diagnostics, evaluation, rollout and adoption UI | Integrated services | UI agent |
-| Release evidence | Documentation, security and combined acceptance | All implemented packages | Integration owner |
+| PR | Delivered result | Current state |
+| --- | --- | --- |
+| [1](https://github.com/pengcong2020520/eval-trace/pull/1) | Zero-key workflow, review, artifact and feedback loop | Merged |
+| [2](https://github.com/pengcong2020520/eval-trace/pull/2) | Source review, requirement map and delivery gates | Merged |
+| [3](https://github.com/pengcong2020520/eval-trace/pull/3) | PostgreSQL fences, outbox, routing and clustered decisions | Merged |
+| [4](https://github.com/pengcong2020520/eval-trace/pull/4) | Pinned native Codex, capability Tap and observability | Merged |
+| [5](https://github.com/pengcong2020520/eval-trace/pull/5) | Authenticated OpenCode Go sidecar and real text smoke | Merged |
+| [6](https://github.com/pengcong2020520/eval-trace/pull/6) | Native images, durable streaming and version catalogue | Merged |
+| [7](https://github.com/pengcong2020520/eval-trace/pull/7) | Strict evaluation, judge admission and offline DSPy | Merged |
+| [8](https://github.com/pengcong2020520/eval-trace/pull/8) | Complete backend integration and local service stack | Merged |
+| [9](https://github.com/pengcong2020520/eval-trace/pull/9) | Workbench, Diagnostics, Evaluation & rollout, native login | Merged |
+| Release evidence | Current capability map and reproducible delivery record | Final documentation gate |
+
+The sections below retain the work-package contracts used during delivery. The [release acceptance record](release-acceptance.md) maps the current C0–C20 surfaces to their actual evidence. Historical package records retain their original test counts; the release record identifies the combined baseline.
 
 ## Runtime and observability PR
 
@@ -71,17 +75,9 @@ Complete the three reader-facing consoles with real service data. Preserve the e
 
 ## Requirements from C0 to C20
 
-| Components | Delivery surface | First package |
-| --- | --- | --- |
-| C0–C2 | Identity, sessions, runtime/usage | MVP; runtime + consoles complete |
-| C3–C5 | Workflow, tools, HITL | MVP; runtime extends |
-| C6 | Permission proposals | Platform + consoles |
-| C7–C10 | Feedback, uploads, workspace, adoption | MVP; platform + consoles complete |
-| C11–C13 | Trace timing, waterfall, reasoning | Runtime + consoles |
-| C14–C15 | Blind review, first failure, assertions | MVP; evaluation + consoles complete |
-| C16–C17 | Three-stage gates and Pareto | Evaluation + consoles |
-| C18–C19 | Rollout and clustered A/B | Data/rollout + consoles |
-| C20 | Triage, hydration, outbox counters | Data/flywheel + consoles |
+All twenty-one component responsibilities now have a backend or console surface. Their evidence differs: deterministic application tests, actual local infrastructure, live model trials and human-reviewed statistical acceptance must remain distinguishable. See the [C0–C20 evidence matrix](release-acceptance.md#component-evidence-matrix) for each boundary.
+
+The local deployment implements a single-host journal and fenced data service. It does not implement or certify the source archive's etcd replica promotion and tail-repair topology. The diagnostic console exposes recorded timing and child details; a graphic timeline is a remaining presentation enhancement.
 
 ## Merge and branch lifecycle
 
@@ -97,4 +93,6 @@ Public documentation follows the supplied reader map: tutorials teach one reprod
 
 All original inputs and project documents stay inside the project directory. The source inputs are ignored; maintained human-readable docs live in `docs/`.
 
-Code plus synthetic tests, real local infrastructure tests, and live model/production receipts are different evidence levels. Missing external credentials or a production destination is recorded as a specific outstanding acceptance item. No skipped service test becomes a green production claim.
+Code plus protocol tests, real local infrastructure tests, and live model/production receipts are different evidence levels. The configured Go text/image workflow and Langfuse V4 transport have real local receipts. The fifty-case generated-redteam baseline passed 33 cases and failed 17; it remains a failed live gate.
+
+The owner confirmed that no human calibration data exists and elected to finish code and the pending-review entry. The [review preparation guide](../guides/prepare-human-review.md), empty templates, administrator annotation and dataset export are available. Human L2 calibration, reviewed L3 business baselines, multimodal judge calibration, DSPy holdout quality and production A/B remain pending. No labels, baseline scores or ROI are invented to close those gates.
