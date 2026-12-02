@@ -368,7 +368,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       const file=await previews.read(url.pathname.slice('/preview/'.length));
       res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store','content-security-policy':"default-src 'none'; sandbox; frame-ancestors 'self'"});return res.end(file.content);
     }
-    if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.1.0', sandbox: provider.sandbox || 'demo-only', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { evalLease: true, evalReset: typeof evalResetSecret === 'string' && evalResetSecret.length >= 16 } });
+    if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'demo-only', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { evalLease: true, evalReset: typeof evalResetSecret === 'string' && evalResetSecret.length >= 16 } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
     if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css'].includes(url.pathname)) {
       const filename = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);

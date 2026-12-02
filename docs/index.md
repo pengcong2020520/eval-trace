@@ -27,7 +27,7 @@ Choose the page that answers the question you have now.
 
 **Inspect:** [API](reference/ui-and-api-contracts.md) · [Configuration](reference/env-and-config.md) · [CLI](reference/cli-commands.md).
 
-**Review delivery:** [MVP scope](plans/01-mvp.md) · [Acceptance evidence](plans/01-mvp-acceptance.md) · [Full implementation plan](plans/implementation-plan.md).
+**Review delivery:** [Integrated release acceptance](plans/release-acceptance.md) · [PR delivery map](plans/implementation-plan.md) · [Original MVP scope](plans/01-mvp.md) · [MVP acceptance](plans/01-mvp-acceptance.md).
 
 ## Evaluation tasks
 
@@ -44,8 +44,7 @@ Choose the page that answers the question you have now.
 - [Shared knowledgebase and proposals](reference/knowledgebase-and-proposals.md)
 - [Native shadow contract](reference/native-shadow-contract.md)
 - [Platform acceptance](plans/platform-acceptance.md)
-
 - [Prepare human review](guides/prepare-human-review.md)
-
 - [Use the three consoles](guides/use-the-consoles.md)
 - [Console controls](reference/console-controls.md)
+- [Console acceptance](plans/console-acceptance.md)

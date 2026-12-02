@@ -6,6 +6,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import os from 'node:os';
+import { performance } from 'node:perf_hooks';
 import { createNativeProvider, priceUsage } from '../app/runtime/native-provider.mjs';
 import { nativeGateway } from './fixtures/native-gateway.mjs';
 import { createApplication } from '../app/server/application.mjs';
@@ -151,7 +152,9 @@ test('killing one actual native process leaves the other owner running and recor
   const alice = provider.generate(input('alice', 'a')), bob = provider.generate(input('bob', 'b'));
   const observed = Promise.allSettled([alice, bob]);
   let target;
-  for (let attempt = 0; attempt < 200; attempt++) { target = provider.runtimeInfo().find((runtime) => runtime.ownerId === 'bob' && runtime.active); if (target) break; await new Promise((resolve) => setTimeout(resolve, 5)); }
+  // Wait for the actual active turn; native startup can exceed one second on a busy CI host.
+  const activeDeadline = performance.now() + 10000;
+  while (performance.now() < activeDeadline) { target = provider.runtimeInfo().find((runtime) => runtime.ownerId === 'bob' && runtime.active); if (target) break; await new Promise((resolve) => setTimeout(resolve, 5)); }
   assert.ok(target?.pid);
   if (process.platform === 'linux' && process.getuid() === 0) await new Promise((resolve, reject) => { const child = spawn(process.execPath, ['-e', 'process.kill(Number(process.argv[1]),"SIGKILL")', String(target.pid)], { uid: target.uid, gid: target.uid, env: {}, stdio: 'ignore' }); child.on('error', reject); child.on('close', resolve); });
   else process.kill(target.pid, 'SIGKILL');
