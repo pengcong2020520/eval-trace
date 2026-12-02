@@ -10,7 +10,7 @@ This plan tracks work discovered while reviewing main `da7d085` on 2026-12-02. T
 | [Diagnostic execution waterfall](https://github.com/pengcong2020520/eval-trace/pull/12) | Existing span timings and hierarchy become an accessible visual timeline | Desktop/mobile ordering, geometry, missing/invalid timings, selection and safe text |
 | [Evaluation failure evidence](https://github.com/pengcong2020520/eval-trace/pull/13) | Preserve the underlying failure, trial identity and verified partial usage | Actual HTTP failure/cancellation paths; incomplete bills remain unavailable; assertions stay unchanged |
 | [Offline evaluation preflight](https://github.com/pengcong2020520/eval-trace/pull/11) | Check artifact admission with the console's validators and shared configuration | Missing gold blocks; bound protocol fixtures test admission; zero network calls and credential-free output |
-| Feedback action acknowledgement | Keep feedback and session actions disabled through the pending operation and state refresh | Held HTTP refresh with an SSE completion; one acknowledged feedback request; atomic mobile table geometry sample |
+| [Console acknowledgement and CI state observation](https://github.com/pengcong2020520/eval-trace/pull/14) | Keep feedback and session actions disabled through refresh; observe native state within its actual execution budget | Held HTTP refresh with an SSE completion; one feedback receipt; atomic mobile geometry; delayed native responses with bounded state polling and immediate terminal-failure reporting |
 
 The implementation PRs improve software behavior and the next measurement. They do not replace the failed live baseline or supply human labels.
 
