@@ -2,7 +2,10 @@ import { test, expect } from '@playwright/test';
 
 async function signIn(page, username) {
   await page.goto('/');
-  await page.getByLabel('Account', { exact: true }).selectOption(username);
+  await expect(page.getByRole('button', { name: 'Open workbench' })).toBeEnabled();
+  await expect(page.getByLabel('Account', { exact: true })).toHaveValue('alice');
+  await expect(page.getByLabel('Password', { exact: true })).toHaveValue('local-demo');
+  await page.getByLabel('Account', { exact: true }).fill(username);
   await page.getByLabel('Password', { exact: true }).fill('local-demo');
   await page.getByRole('button', { name: 'Open workbench' }).click();
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
@@ -61,6 +64,7 @@ test('browser closes the replay → review → artifact → feedback → regress
     await queued.click();
     const reviewNote = `<img src=x onerror="window.badcaseExecuted=true"> Require SHA-256 acceptance.`;
     await admin.getByLabel('Open review note', { exact: true }).fill(reviewNote);
+    await admin.getByRole('radio', { name: 'Fail — needs a correction', exact: true }).check();
     await admin.getByLabel('Corrected output', { exact: true }).fill('Accept 500 files; deduplicate with SHA-256; leave the date policy unconfirmed.');
     await admin.getByLabel('Output must include', { exact: true }).fill('SHA-256');
     await admin.getByLabel('Required skill', { exact: true }).fill('spec-writer');

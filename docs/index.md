@@ -46,3 +46,6 @@ Choose the page that answers the question you have now.
 - [Platform acceptance](plans/platform-acceptance.md)
 
 - [Prepare human review](guides/prepare-human-review.md)
+
+- [Use the three consoles](guides/use-the-consoles.md)
+- [Console controls](reference/console-controls.md)
