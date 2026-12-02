@@ -7,6 +7,7 @@
 | `npm run smoke` | Boot and complete one HTTP workflow |
 | `npm run test:http` | Verify feedback-to-regression E2E |
 | `npm run test:browser` | Desktop and mobile browser journeys |
+| `npm run eval:preflight` | Check L2/L3 artifact admission locally with zero network/model calls |
 | `npm run eval:offline` | Run fixture-backed L1 evaluation |
 | `npm run docs:check` | Links, paths, drift and Quickstart |
 | `npm run test:deploy` | Boot the packaged distribution |

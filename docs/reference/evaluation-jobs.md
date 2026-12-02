@@ -65,3 +65,11 @@ Judge billing is read from the same real HTTP responses. Verified Go cash cost, 
 Existing annotations do not replace real calibration or a live baseline. Image cases can run through the native L1/repetition harness, with exact binary upload and immutable input checks. The current text-only judge cannot inspect images, so L2/L3 image semantic admission returns `IMAGE_JUDGE_CAPABILITY_REQUIRED`. An attachment hash is integrity evidence, not visual understanding. Real image gold and multimodal judge calibration remain outstanding.
 
 Adapter input artifacts are capped at 32 MiB each and 100 business cases. All live progress and terminal failures are persisted. A failed judge request leaves its actual partial native reports and observed judge-call count visible instead of copying a prior green result.
+
+## Offline admission check
+
+`npm run eval:preflight` loads the protected local `.env` when present and runs the same artifact validators as the console. It writes `artifacts/evaluation-preflight.json`; `--report` selects another local report. Exit 0 means both L2 and L3 pass local artifact/configuration admission. Exit 1 reports the first unmet prerequisite for each stage. Fill that prerequisite and rerun the check.
+
+The command uses the shared bootstrap configuration in `app/server/live-evaluation-config.mjs`. `APP_EVAL_PASSWORD` takes precedence over the CLI alias `EVAL_SLOT_PASSWORD`. Default stable/candidate names come from the checked-in catalogue. No native runtime, login, model request, or catalogue HTTP lookup runs. Set the judge model revision explicitly. For a Go sidecar, also set `EVAL_JUDGE_REVISION_POLICY=catalog-attested` and `EVAL_JUDGE_CATALOG_BASE_URL` to the trusted sidecar URL; native bootstrap can resolve these from already verified catalogue metadata, while this offline command cannot.
+
+The report contains admission reasons and digests, without credentials, artifact paths, or reviewed content. A local admission pass does not establish runtime health, successful live quality, reviewer authenticity, economic cost, or production readiness. The subsequent live job revalidates artifacts and obtains fresh runtime and judge receipts.

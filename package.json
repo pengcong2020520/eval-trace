@@ -14,6 +14,7 @@
     "test:e2e": "node scripts/e2e.mjs && playwright test",
     "test:http": "node scripts/e2e.mjs",
     "test:browser": "playwright test",
+    "eval:preflight": "node --env-file-if-exists=.env app/scripts/eval-preflight.mjs",
     "eval:offline": "node app/scripts/offline-eval.mjs",
     "docs:check": "node scripts/docs-check.mjs",
     "test:deploy": "node scripts/package-smoke.mjs",
