@@ -92,7 +92,9 @@ test('fast scene changes the model per turn while keeping the same owner process
 });
 
 test('native HTTP fixed slots require durable exclusive leases, safe reset and trusted variants', { timeout: 60000 }, async (t) => {
-  const { provider, dataDir } = await setup(t);
+  // Two model protocol responses deliberately take at least three seconds.
+  // A valid native turn may exceed the old two-second polling assumption.
+  const { provider, dataDir } = await setup(t, { gateway: { delayMs: 1500 } });
   const secret = 'fixture-reset-capability-not-a-real-secret';
   const app = createApplication({ dataDir, provider, evalResetSecret: secret, allowDemoAccounts: true });
   await app.listen();
@@ -112,10 +114,21 @@ test('native HTTP fixed slots require durable exclusive leases, safe reset and t
     const session = await request('/sessions', { token, leaseId, method: 'POST', body: {} });
     const threadId = session.data.id;
     assert.equal((await request('/messages', { token, leaseId, method: 'POST', headers: { 'x-eval-agent-variant': 'unknown' }, body: { threadId, clientMessageId: 'native-http', text: 'Native test' } })).status, 400);
+    const waitStarted = performance.now();
     assert.equal((await request('/messages', { token, leaseId, method: 'POST', headers: { 'x-eval-agent-variant': 'doc-architect@1.0.0' }, body: { threadId, clientMessageId: 'native-http', text: 'Native test' } })).status, 202);
-    let state;
-    for (let attempt = 0; attempt < 200; attempt++) { state = (await request(`/state?threadId=${threadId}`, { token })).data; if (state.queue.jobs[0]?.status === 'waiting') break; await new Promise((resolve) => setTimeout(resolve, 10)); }
-    assert.equal(state.queue.jobs[0].status, 'waiting'); assert.equal(state.session.turns[0].usage.variant, 'doc-architect@1.0.0'); assert.ok(state.session.turns[0].usage.estimatedCost > 0);
+    let state, task;
+    const waitDeadline = waitStarted + 20000;
+    while (performance.now() < waitDeadline) {
+      const response = await request(`/state?threadId=${threadId}`, { token });
+      assert.equal(response.status, 200);
+      state = response.data;
+      task = state.queue.jobs.find(job => job.id === 'native-http');
+      if (task?.status === 'waiting') break;
+      if (['failed', 'unconfirmed', 'cancelled'].includes(task?.status)) assert.fail(`Native HTTP task stopped before review: ${task.status} (${task.error?.code || 'unknown'})`);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.ok(performance.now() - waitStarted >= 2500, 'delayed protocol responses exercise a turn longer than the old polling window');
+    assert.equal(task?.status, 'waiting', 'native turn must reach review within its bounded observation deadline'); assert.equal(state.session.turns[0].usage.variant, 'doc-architect@1.0.0'); assert.ok(state.session.turns[0].usage.estimatedCost > 0);
     assert.equal((await request('/usage', { token })).data.total.currency, 'CNY');
     assert.equal((await request('/eval/reset-workspace', { token, leaseId, reset: false, method: 'POST', body: {} })).status, 403);
     assert.equal((await request('/eval/lease', { token, leaseId, method: 'DELETE' })).status, 200);
