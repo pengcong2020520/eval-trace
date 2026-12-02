@@ -23,6 +23,12 @@ npm ci
 npx playwright install chromium
 ```
 
+## Another application already owns the data directory
+
+`APP_DATA_DIR_BUSY` means another application holds the local directory lock. Stop that application and wait for shutdown, or choose another data directory. Never delete `application-lock.sqlite` while a process might be using it: replacing its inode bypasses the held lock. The OS releases ownership after a process crash, so an existing lock file alone is not a reason to remove it.
+
+`APP_LOCAL_FILESYSTEM_REQUIRED` means a known Linux NFS/SMB mount was detected. Move the stopped data directory to local storage. Shared filesystems and simultaneous application hosts are unsupported. After restarting, a second launch should still return `APP_DATA_DIR_BUSY` while the first continues serving.
+
 ## Service restarted mid-task
 
 An interrupted execution becomes `unconfirmed` rather than completed. Inspect the workspace before retrying; the application must not infer success from a partial file.

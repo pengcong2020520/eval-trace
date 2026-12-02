@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { claimApplicationLock } from './application-lock.mjs';
 import { createKnowledgebase } from './knowledgebase.mjs';
 import { createEvaluationJobs } from './evaluation-jobs.mjs';
 import { createControlPlane } from './control-plane.mjs';
@@ -37,11 +38,15 @@ function workspacePath(value = '', allowRoot = false) {
 }
 
 /** A durable, loopback-first demonstrator. It provides no Linux uid sandbox. */
-export function createApplication({ dataDir, provider, evalResetSecret = null, accounts = null, allowDemoAccounts = provider?.mode !== 'native', services = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null }) {
+export function createApplication({ dataDir, provider, evalResetSecret = null, accounts = null, allowDemoAccounts = provider?.mode !== 'native', services = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null }) {
   if (!dataDir || typeof provider?.generate !== 'function') throw new TypeError('dataDir and provider.generate are required');
   dataDir = path.resolve(dataDir);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(path.join(dataDir, 'eval-trace.sqlite'));
+  const lock = claimApplicationLock(dataDir, applicationLock);
+  dataDir = lock.dataDir;
+  let db, platform, knowledgebase, ownedEvaluationJobs;
+  try {
+  db = new DatabaseSync(path.join(dataDir, 'eval-trace.sqlite'));
   chmodSync(path.join(dataDir, 'eval-trace.sqlite'), 0o600);
   db.exec(`
     PRAGMA journal_mode=WAL;
@@ -108,9 +113,9 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
 
   if(!all('PRAGMA table_info(events)').some(column=>column.name==='event_type'))db.exec("ALTER TABLE events ADD COLUMN event_type TEXT NOT NULL DEFAULT 'state'");
   db.exec('CREATE TABLE IF NOT EXISTS task_streams(owner_id TEXT NOT NULL,task_id TEXT NOT NULL,turn_id TEXT NOT NULL,text TEXT NOT NULL,PRIMARY KEY(owner_id,task_id))');
-  const platform = createControlPlane({ dataDir, db, provider, services, tokenLimit });
-  evaluationJobs ??= evaluationJobs===null ? null : createEvaluationJobs({dataDir,liveRunner,listCases:()=>all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json))});
-  const knowledgebase=createKnowledgebase({dataDir});
+  platform = createControlPlane({ dataDir, db, provider, services, tokenLimit });
+  evaluationJobs ??= evaluationJobs===null ? null : (ownedEvaluationJobs = createEvaluationJobs({dataDir,liveRunner,listCases:()=>all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json))}));
+  knowledgebase=createKnowledgebase({dataDir});
   const previews = createArtifactCapabilities({ readFile: fileContents });
   const active = new Map();
   const resetting = new Set();
@@ -668,21 +673,40 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       if (closePromise) return closePromise;
       closing = true;
       closePromise = (async () => {
-        for (const listeners of streams.values()) for (const res of listeners) res.destroy();
-        for (const entry of active.values()) entry.controller.abort();
-        const networkClosed = server.listening ? new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }) : Promise.resolve();
-        let providerError;
-        try { await provider.close?.(); } catch (error) { providerError = error; }
-        await Promise.allSettled([...active.values()].map((entry) => entry.promise));
-        await networkClosed;
-        await Promise.allSettled([...pendingRequests]);
-        run("UPDATE tasks SET status='unconfirmed',error_json=?,updated_ms=? WHERE status='running'", json({ code: 'RUNTIME_RESTARTED', message: 'The server stopped during this step. Review before retrying.' }), Date.now());
-        await evaluationJobs?.close?.();
-        previews.clear();knowledgebase.close();await platform.close();
-        db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); closed = true; db.close();
-        if (providerError) throw providerError;
+        let failure;
+        try {
+          for (const listeners of streams.values()) for (const res of listeners) res.destroy();
+          for (const entry of active.values()) entry.controller.abort();
+          const networkClosed = server.listening ? new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }) : Promise.resolve();
+          try { await provider.close?.(); } catch (error) { failure = error; }
+          await Promise.allSettled([...active.values()].map((entry) => entry.promise));
+          await networkClosed;
+          await Promise.allSettled([...pendingRequests]);
+          run("UPDATE tasks SET status='unconfirmed',error_json=?,updated_ms=? WHERE status='running'", json({ code: 'RUNTIME_RESTARTED', message: 'The server stopped during this step. Review before retrying.' }), Date.now());
+        } catch (error) { failure ||= error; }
+        // A failed journal update must still stop all service timers and drains.
+        try {
+          previews.clear();
+          const cleanup = await Promise.allSettled([() => evaluationJobs?.close?.(), () => knowledgebase.close(), () => platform.close()].map(close => Promise.resolve().then(close)));
+          failure ||= cleanup.find(result => result.status === 'rejected')?.reason;
+          try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch (error) { failure ||= error; }
+        } finally {
+          closed = true;
+          try { db.close(); } catch (error) { failure ||= error; }
+          try { lock.release(); } catch (error) { failure ||= error; }
+        }
+        if (failure) throw failure;
       })();
       return closePromise;
     },
   };
+  } catch (error) {
+    // Keep the lock until any constructed service has stopped draining facts.
+    const cleanup = [platform && (() => platform.close()), ownedEvaluationJobs && (() => ownedEvaluationJobs.close())].filter(Boolean);
+    try { knowledgebase?.close(); } catch {}
+    if (cleanup.length) {
+      void Promise.allSettled(cleanup.map(close => Promise.resolve().then(close))).finally(() => { try { db?.close(); } catch {} finally { lock.release(); } });
+    } else { try { db?.close(); } catch {} finally { lock.release(); } }
+    throw error;
+  }
 }

@@ -4,6 +4,11 @@ Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Hold exclusive local application ownership through startup recovery and every shutdown cleanup path.
+- Add a Diagnostics waterfall from recorded span timings, hierarchy and unavailable-value labels.
+- Preserve evaluation failure causes and verified partial usage; add offline artifact admission checks with zero network calls.
+- Keep console actions disabled until state refresh settles; make browser geometry checks and native CI state observation deterministic.
+
 ## [0.2.0] - 2026-12-02
 
 ### Runtime

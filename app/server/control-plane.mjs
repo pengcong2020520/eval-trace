@@ -106,6 +106,15 @@ export function createControlPlane({ dataDir, db, provider, services = null, tok
     traces(session){return all('SELECT * FROM turns WHERE session_id=? AND owner_id=? ORDER BY created_ms,rowid',session.id,session.owner_id).map(turn=>({turnId:turn.id,taskId:turn.task_id,stepIndex:turn.step_index,traceId:turn.trace_id,spanId:turn.span_id,links:turn.previous_trace_id?[{traceId:turn.previous_trace_id,spanId:turn.previous_span_id}]:[],elapsedMs:turn.elapsed_ms,queueWaitMs:parsed(turn.result_json).observation?.snapshot?.spans?.[0]?.attributes?.['latency.queue_wait_ms'] ?? null,source:mode==='replay'?'protocol-fixture':'observed-native-execution',snapshot:snapshot(turn),truncated:snapshot(turn).truncated,reasoningMode:snapshot(turn).spans?.some(span=>span.attributes?.['gen_ai.reasoning.mode']==='summary')?'summary':'unavailable'}));},
     async flywheel(){const boxes=(await Promise.all(all('SELECT id FROM users').map(row=>services.store.outbox(row.id)))).flat();return {source:services.mode,signals:q('SELECT COUNT(*) AS n FROM feedback').n,queuedForReview:q('SELECT COUNT(*) AS n FROM triage').n,annotated:q("SELECT COUNT(*) AS n FROM triage WHERE status='annotated'").n,savedRegressionCases:q('SELECT COUNT(*) AS n FROM cases').n,committedRepositoryAssertions:null,factDeliveryPending:q("SELECT COUNT(*) AS n FROM platform_journal WHERE status='queued'").n,outbox:{queued:boxes.filter(row=>row.status==='queued').length,running:boxes.filter(row=>row.status==='running').length,completed:boxes.filter(row=>row.status==='completed').length,dead:boxes.filter(row=>row.status==='dead').length,hydrated:boxes.filter(row=>row.hydrated).length},observability:provider.observability?.counters || null};},
     auditView(){return {items:all('SELECT * FROM platform_audit ORDER BY created_ms DESC LIMIT 200').map(row=>({id:row.id,actorId:row.actor_id,action:row.action,createdAt:row.created_ms,...parsed(row.payload)}))};},
-    async close(){stopped=true;clearInterval(timer);await maintenance;await draining;await Promise.allSettled([...shadowRuns]);await drain();await services.close();}
+    async close(){
+      stopped=true;clearInterval(timer);
+      try {
+        // Settle every started operation even when another drain already failed.
+        const pending=await Promise.allSettled([maintenance,draining,...shadowRuns]);
+        const failed=pending.find(result=>result.status==='rejected');
+        if(failed)throw failed.reason;
+        await drain();
+      } finally {await services.close();}
+    }
   };
 }

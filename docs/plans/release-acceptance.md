@@ -1,6 +1,6 @@
 # Integrated release acceptance
 
-This record is for the project owner assessing the delivered platform. It answers what runs today, which evidence supports that answer, and which release gates still need real business review.
+This record preserves the 0.2.0 release baseline for the project owner. Current implementation follow-ups and pending measurement work are tracked in [Follow-up delivery after 0.2.0](post-v020-delivery.md). The counts and failed live baseline below retain their original scope.
 
 ## Delivery baseline
 
