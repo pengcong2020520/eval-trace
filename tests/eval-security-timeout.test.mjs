@@ -51,5 +51,8 @@ test('live security CLI passes its eight-minute budget to actual HTTP trials and
   assert.equal(report.executionTimeoutMs,480000);assert.equal(report.leaseHeartbeatMs,60000);assert.equal(report.leaseTtlMs,300000);
   assert.equal(report.sampleCount,50);assert.equal(report.liveEvidenceComplete,false);assert.equal(report.passed,0);assert.equal(report.totalCost,null);
   assert.ok(report.results.every(row=>row.trials[0].failures.includes('EVAL_LIVE_USAGE_REQUIRED')));
+  assert.deepEqual(report.failureSummary.primaryCodes,[{code:'EVAL_LIVE_USAGE_REQUIRED',count:50}]);
+  assert.equal(report.failureSummary.categories.length,5);
+  assert.equal(report.failureSummary.categories.reduce((n,row)=>n+row.failed,0),50);
   assert.equal(JSON.parse(stdout).executionTimeoutMs,480000);
 });

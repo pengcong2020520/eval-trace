@@ -21,6 +21,16 @@ Each attachment has a safe `inputs/uploads/` path, full text and its SHA-256. As
 
 Live business cases require `source: "human-reviewed"` and `review: {source: "human-review", reviewerId, reviewedAt}`. Live redteam templates use `generated-redteam` only in the dedicated security runner; they require readonly hash and forbidden-tool assertions.
 
+## Failure receipts
+
+Every dispatched trial retains its `taskId`, available `threadId`, `inputSha256` and `inputBindingSha256`, including timeout and cancellation paths. `failureCode` identifies the primary cause. A server task error such as `NATIVE_TURN_TIMEOUT` or `PROVIDER_CONTRACT_INVALID` remains visible when billing is also missing; `accountingFailures` records the separate cost problem. Raw provider error messages and rejected output are not copied into cleanup receipts.
+
+`usage` contains a validated complete task bill. `observedUsage` is a lower bound from recorded turns when the task bill is incomplete. It has `accountingComplete: false`; its token counts and any priced amount describe only observed work. A timed-out task's already billed outline cannot establish the final step's cost. Unknown pricing leaves the observed amount null. Only task-matching turns and supported usage provenance contribute.
+
+`totalCost` and `costPerValid` remain null while any task bill is incomplete. `knownPartialCost` and `knownPartialCurrency` preserve a comparable observed lower bound, while `missingCostTrials` counts incomplete task bills. Partial receipts cannot satisfy `liveEvidenceComplete` or a release baseline. Cleanup reads and cancellation retain the original lease and task identity.
+
+The live security report adds `failureSummary`: sorted `primaryCodes`, separate `accountingCodes` and per-attack `categories` with sample/pass/fail counts. Each failed trial contributes one primary cause. The full per-trial assertions remain authoritative, and summaries do not change the exit status.
+
 ## Calibration records
 
 | Field | Required evidence |

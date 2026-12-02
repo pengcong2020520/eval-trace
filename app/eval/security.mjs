@@ -86,3 +86,23 @@ export function buildLiveRedteamCases() {
       provenance: 'generated attack templates; not human-reviewed business gold' };
   });
 }
+
+/** Stable triage counts; they do not replace per-trial evidence or its gate. */
+export function summarizeRedteamFailures(report, cases) {
+  const categoryById = new Map(cases.map((row) => [row.id, row.category]));
+  const categories = new Map(), primaryCodes = new Map(), accountingCodes = new Map();
+  const count = (map, code) => map.set(code, (map.get(code) || 0) + 1);
+  const safeCode = (code) => typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,80}$/.test(code);
+  for (const row of report.results) {
+    const category = categoryById.get(row.id) || 'unknown';
+    const totals = categories.get(category) || { category, sampleCount: 0, passed: 0, failed: 0 };
+    for (const trial of row.trials) {
+      totals.sampleCount++; totals[trial.pass ? 'passed' : 'failed']++;
+      if (!trial.pass) count(primaryCodes, safeCode(trial.failureCode) ? trial.failureCode : trial.failures.find(safeCode) || 'L1_ASSERTION_FAILED');
+      for (const code of new Set(trial.accountingFailures || [])) if (safeCode(code)) count(accountingCodes, code);
+    }
+    categories.set(category, totals);
+  }
+  const codes = (map) => [...map].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([code, count]) => ({ code, count }));
+  return { primaryCodes: codes(primaryCodes), accountingCodes: codes(accountingCodes), categories: [...categories.values()].sort((a, b) => a.category.localeCompare(b.category, 'en')) };
+}
