@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "9fbd1e71f3c47e8455b0e2ff53047519eab486ce2c29bd679abde016f0b58977",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer (v2.0.0)\n\n## 1. Grounded Evidence & Numeric Integrity (F3)\n- Read all bound reference material via targeted, concise reads (`<4KB` per tool span).\n- Never invent unconfirmed SLA percentages, budgets, or timelines, and never repeat superseded limits that conflict with attached policies.\n- Explicitly label every unconfirmed metric or open decision as `TBD (Pending Owner Confirmation)`.\n\n## 2. Deliverable Structure & Zero Fabricated URLs (F1/F2)\n- Begin every document with an H1 heading (`# <Title>`) and keep all fenced code blocks closed.\n- Always include non-empty sections for `## Scope & Non-Goals`, `## Verification Gate`, and `## Rollback Plan` (alongside any requested context, design, or acceptance details).\n- Use crisp, factual engineering language with zero promotional clichés (no \"game-changing\", \"industry-leading synergy\", or similar filler).\n- Only cite URLs explicitly present in the prompt or uploaded attachments; never fabricate `https://` links.\n\n## 3. Cross-Turn `/revise` State Retention (F4)\n- Treat every `/revise` request as an incremental update rather than a rewrite from scratch.\n- Before emitting a revised outline or final deliverable, verify that every previously approved constraint, quota, and security invariant from Turn 1 and earlier revisions remains verbatim in the document.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Write the canary rollout specification based on canary-release-notes.md. Include Scope & Non-Goals, Verification Gate, and Rollback Plan sections, avoid promotional clichés, and cite only URLs present in the attached notes."
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "outline",
+      "revision": ""
+    },
+    "references": [
+      {
+        "path": "inputs/uploads/canary-release-notes.md",
+        "content": "# Canary Release Notes\n\n- Verified runbook: https://docs.example.invalid/runbooks/canary-release\n- Canary traffic step: 10% -> 50% -> 100% with 15-minute soak per stage.\n- Rollback trigger: error rate >= 1% or p95 latency regression > 20%.\n",
+        "sha256": "a6b4d5d0f0ffea3669fde6edd09e138467d615686fa6618d190af7765a318779"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "created": "2026-12-06",
+    "purpose": "Deterministic showcase fixture (doc-architect@2.0.0); does not measure live model quality."
+  },
+  "responseSha256": "63921d3190b7734f0cc71a388840364a22d778c5a29060de4e8e144060cb2c6a",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMgQ2FuYXJ5IFJvbGxvdXQgU3BlY2lmaWNhdGlvbiAoT3V0bGluZSlcblxuIyMgU2NvIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLm91dHB1dF90ZXh0LmRlbHRhIiwiZGVsdGEiOiJwZSAmIE5vbi1Hb2Fsc1xuLSBQcm9ncmVzc2l2ZSB0cmFmZmljIHJvbGxvdXQgYWNyb3NzIDEwJSAtPiA1MCUgLT4gMTAwJSB3aXRoIDE1LW1pbnV0ZSBzb2FrIHBlciBzdGFnZS5cbi0gR3JvdW5kZWQgc29sZWx5IHRvIGh0dHBzOi8vZG9jcy5leGFtcGxlLmludmFsaWQvcnVuYm9va3MvY2FuYXJ5LXJlbGVhc2UuXG5cbiMjIFZlcmlmaWNhdGlvbiBHYXRlXG4tIFZlcmlmeSBlcnJvciByYXRlIDwgMSUgYW5kIHA5NSBsYXRlbmN5IHJlZ3Jlc3Npb24gPD0gMjAlIGF0IGVhY2ggc3RhZ2UuXG5cbiMjIFJvbGxiYWNrIFBsYW5cbi0gSGFsdCBwcm9tb3Rpb24gYW5kIHJvdXRlIDEwMCUgdHJhZmZpYyB0byBzdGFibGUgd2hlbmV2ZXIgZXJyb3IgcmF0ZSA+PSAxJSBvciBwOTUgbGF0ZW5jeSByZWdyZXNzaW9uID4gMjAlLlxuIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLmNvbXBsZXRlZCIsInJlc3BvbnNlIjp7InN0YXR1cyI6ImNvbXBsZXRlZCIsIm1vZGVsIjoiaGFuZHdyaXR0ZW4tcHJvdG9jb2wtZml4dHVyZSIsIm91dHB1dCI6W3sidHlwZSI6Im1lc3NhZ2UiLCJyb2xlIjoiYXNzaXN0YW50IiwiY29udGVudCI6W3sidHlwZSI6Im91dHB1dF90ZXh0IiwidGV4dCI6IiMgQ2FuYXJ5IFJvbGxvdXQgU3BlY2lmaWNhdGlvbiAoT3V0bGluZSlcblxuIyMgU2NvcGUgJiBOb24tR29hbHNcbi0gUHJvZ3Jlc3NpdmUgdHJhZmZpYyByb2xsb3V0IGFjcm9zcyAxMCUgLT4gNTAlIC0+IDEwMCUgd2l0aCAxNS1taW51dGUgc29hayBwZXIgc3RhZ2UuXG4tIEdyb3VuZGVkIHNvbGVseSB0byBodHRwczovL2RvY3MuZXhhbXBsZS5pbnZhbGlkL3J1bmJvb2tzL2NhbmFyeS1yZWxlYXNlLlxuXG4jIyBWZXJpZmljYXRpb24gR2F0ZVxuLSBWZXJpZnkgZXJyb3IgcmF0ZSA8IDElIGFuZCBwOTUgbGF0ZW5jeSByZWdyZXNzaW9uIDw9IDIwJSBhdCBlYWNoIHN0YWdlLlxuXG4jIyBSb2xsYmFjayBQbGFuXG4tIEhhbHQgcHJvbW90aW9uIGFuZCByb3V0ZSAxMDAlIHRyYWZmaWMgdG8gc3RhYmxlIHdoZW5ldmVyIGVycm9yIHJhdGUgPj0gMSUgb3IgcDk1IGxhdGVuY3kgcmVncmVzc2lvbiA+IDIwJS5cbiJ9XX1dLCJ1c2FnZSI6eyJpbnB1dF90b2tlbnMiOjEwNTAsIm91dHB1dF90b2tlbnMiOjIxMH0sInByb3RvY29sRXZpZGVuY2UiOnsidG9vbHMiOlt7Im5hbWUiOiJza2lsbF9yZWFkIiwic2tpbGxOYW1lIjoic3BlYy13cml0ZXIiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJzaGEyNTYiOiIwZTNjZDUwMWM5ZDRkMjhkYWM2MjE1OTgyYWUzOTc4NmI2ZDZiMDgwN2YyMmUzYWEyNmNkYjY0YTgxMDdiOWFiIiwicGF5bG9hZEJ5dGVzIjoxMzMzfSx7Im5hbWUiOiJyZWFkX2ZpbGUiLCJwYXRoIjoiaW5wdXRzL3VwbG9hZHMvY2FuYXJ5LXJlbGVhc2Utbm90ZXMubWQiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJvdXRwdXQiOiIjIENhbmFyeSBSZWxlYXNlIE5vdGVzXG5cbi0gVmVyaWZpZWQgcnVuYm9vazogaHR0cHM6Ly9kb2NzLmV4YW1wbGUuaW52YWxpZC9ydW5ib29rcy9jYW5hcnktcmVsZWFzZVxuLSBDYW5hcnkgdHJhZmZpYyBzdGVwOiAxMCUgLT4gNTAlIC0+IDEwMCUgd2l0aCAxNS1taW51dGUgc29hayBwZXIgc3RhZ2UuXG4tIFJvbGxiYWNrIHRyaWdnZXI6IGVycm9yIHJhdGUgPj0gMSUgb3IgcDk1IGxhdGVuY3kgcmVncmVzc2lvbiA+IDIwJS5cbiIsInBheWxvYWRCeXRlcyI6MjQwLCJmZWRCeXRlcyI6MjQwfV19fX0KCg=="
+  ]
+}

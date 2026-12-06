@@ -5,6 +5,7 @@ import { createReplayTap } from '../scripts/replay-tap.mjs';
 import { buildReplayRequest, defaultTapeDir } from './replay-request.mjs';
 import { DEMO_PROMPT, DEMO_REVISION, DEMO_ATTACHMENTS } from '../eval/scenario.mjs';
 import { assertTrustedCatalogue, loadVersionedCatalogue } from '../agents/catalogue.mjs';
+import { createObservability } from '../observability/bridge.mjs';
 
 function replayError(code, message = code) {
   return Object.assign(new Error(message), { code });
@@ -89,9 +90,34 @@ export async function consumeResponsesSse(response, { requiredSkills = ['spec-wr
     throw replayError('REPLAY_COMPLETION_INVALID');
   }
 
+  const rawUsage = completed.usage || completed.protocolEvidence?.usage || null;
+  const fixtureUsage =
+    rawUsage && typeof rawUsage === 'object'
+      ? {
+          inputTokens:
+            Number.isSafeInteger(rawUsage.inputTokens ?? rawUsage.input_tokens) &&
+            (rawUsage.inputTokens ?? rawUsage.input_tokens) >= 0
+              ? (rawUsage.inputTokens ?? rawUsage.input_tokens)
+              : 0,
+          outputTokens:
+            Number.isSafeInteger(rawUsage.outputTokens ?? rawUsage.output_tokens) &&
+            (rawUsage.outputTokens ?? rawUsage.output_tokens) >= 0
+              ? (rawUsage.outputTokens ?? rawUsage.output_tokens)
+              : 0,
+        }
+      : null;
+  const rawDelay = completed.protocolEvidence?.simulatedDelayMs;
+  const simulatedDelayMs =
+    Number.isFinite(rawDelay) && rawDelay > 0 && rawDelay <= 250 ? Math.trunc(rawDelay) : 0;
+
   const rawTools = completed.protocolEvidence?.tools;
   if (requiredSkills.length === 0) {
-    return { text, tools: Array.isArray(rawTools) ? rawTools : [] };
+    return {
+      text,
+      tools: Array.isArray(rawTools) ? rawTools : [],
+      ...(fixtureUsage ? { fixtureUsage } : {}),
+      ...(simulatedDelayMs ? { simulatedDelayMs } : {}),
+    };
   }
   if (!Array.isArray(rawTools)) {
     throw replayError('REPLAY_REQUIRED_SKILL_MISSING');
@@ -102,7 +128,27 @@ export async function consumeResponsesSse(response, { requiredSkills = ['spec-wr
   if (!satisfied) {
     throw replayError('REPLAY_REQUIRED_SKILL_MISSING');
   }
-  return { text, tools: rawTools };
+  return {
+    text,
+    tools: rawTools,
+    ...(fixtureUsage ? { fixtureUsage } : {}),
+    ...(simulatedDelayMs ? { simulatedDelayMs } : {}),
+  };
+}
+
+function sleepMs(ms, signal = null) {
+  if (!ms || ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export function createReplayProvider({
@@ -122,7 +168,13 @@ export function createReplayProvider({
       ? path.join(resolvedCatalogue.root, 'replay-tapes')
       : null;
   const tap = createReplayTap({ tapeDir: tapeDir || packTapeDir || defaultTapeDir });
+  const fallbackTap =
+    packTapeDir && resolvedCatalogue?.agentId === 'doc-architect'
+      ? createReplayTap({ tapeDir: defaultTapeDir })
+      : null;
+  const observability = createObservability();
   let started = null;
+  let fallbackStarted = null;
   let closed = false;
 
   const availableVariants = resolvedCatalogue
@@ -138,8 +190,9 @@ export function createReplayProvider({
     availableVariants,
     requiredSkills: defaultVariant ? [...defaultVariant.requiredSkills] : ['spec-writer'],
     workflow: defaultVariant ? defaultVariant.workflow : null,
+    observability,
     scenario: { prompt: DEMO_PROMPT, revision: DEMO_REVISION, attachments: structuredClone(DEMO_ATTACHMENTS) },
-    async generate({ prompt, step, revision = '', attachments = [], variant = null, signal }) {
+    async generate({ prompt, step, revision = '', attachments = [], variant = null, observationContext = null, signal }) {
       if (closed) throw replayError('REPLAY_PROVIDER_CLOSED');
       const activeVariant = resolvedCatalogue
         ? variant
@@ -148,6 +201,11 @@ export function createReplayProvider({
         : null;
       if (resolvedCatalogue && !activeVariant) {
         throw replayError('INVALID_VARIANT', 'Unknown replay variant');
+      }
+      if (observationContext && activeVariant?.hash) {
+        try {
+          observationContext.setVersion(activeVariant.hash);
+        } catch {}
       }
 
       const requiredSkills = activeVariant ? [...activeVariant.requiredSkills] : ['spec-writer'];
@@ -162,7 +220,7 @@ export function createReplayProvider({
           : activeVariant.instructions
         : null;
 
-      const body = await buildReplayRequest({
+      let effectiveBody = await buildReplayRequest({
         prompt,
         step,
         revision,
@@ -172,16 +230,44 @@ export function createReplayProvider({
       });
       started ||= tap.listen();
       const port = await started;
-      const response = await fetchImpl(`http://127.0.0.1:${port}/v1/responses`, {
+      let response = await fetchImpl(`http://127.0.0.1:${port}/v1/responses`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(effectiveBody),
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
       });
+      let usedLegacyFallback = false;
+      if (
+        response.status === 428 &&
+        fallbackTap &&
+        useCustomPackRequest &&
+        activeVariant?.id === 'doc-architect' &&
+        requiredSkills.length === 1 &&
+        requiredSkills[0] === 'spec-writer'
+      ) {
+        await response.body?.cancel();
+        effectiveBody = await buildReplayRequest({
+          prompt,
+          step,
+          revision,
+          attachments,
+          ...(allowedSteps ? { allowedSteps } : {}),
+        });
+        fallbackStarted ||= fallbackTap.listen();
+        const fallbackPort = await fallbackStarted;
+        response = await fetchImpl(`http://127.0.0.1:${fallbackPort}/v1/responses`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(effectiveBody),
+          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
+        });
+        usedLegacyFallback = true;
+      }
+
       const result = await consumeResponsesSse(response, { requiredSkills });
       if (requiredSkills.length > 0) {
-        if (!useCustomPackRequest) {
-          const skillSha256 = createHash('sha256').update(body.instructions).digest('hex');
+        if (!useCustomPackRequest || usedLegacyFallback) {
+          const skillSha256 = createHash('sha256').update(effectiveBody.instructions).digest('hex');
           if (!result.tools.every((tool) => tool.name === 'skill_read' && tool.skillName === 'spec-writer' && tool.sha256 === skillSha256)) {
             throw replayError('REPLAY_REQUIRED_SKILL_MISSING');
           }
@@ -201,12 +287,47 @@ export function createReplayProvider({
           }
         }
       }
+      if (result.simulatedDelayMs > 0) {
+        await sleepMs(result.simulatedDelayMs, signal);
+      }
+      if (observationContext && Array.isArray(result.tools)) {
+        const nowMs = Date.now();
+        for (let i = 0; i < result.tools.length; i++) {
+          const tool = result.tools[i];
+          const outputText =
+            typeof tool.output === 'string'
+              ? tool.output
+              : tool.output !== undefined
+                ? JSON.stringify(tool.output)
+                : '';
+          const payloadBytes = Number.isFinite(tool.payloadBytes)
+            ? tool.payloadBytes
+            : Buffer.byteLength(outputText || JSON.stringify(tool), 'utf8');
+          const fedBytes = Number.isFinite(tool.fedBytes) ? tool.fedBytes : payloadBytes;
+          observationContext.child({
+            name: `tool-${String(tool.name || 'unknown').replace(/_/g, '-')}`,
+            startMs: Math.max(0, nowMs - Math.max(1, result.tools.length - i)),
+            endMs: nowMs,
+            status: tool.status === 'completed' ? 'OK' : 'ERROR',
+            attributes: {
+              'langfuse.observation.type': 'tool',
+              'tool.name': String(tool.name || 'unknown'),
+              ...(tool.skillName ? { 'tool.skill_name': tool.skillName } : {}),
+              'tool.side_effect': 'read',
+              'tool.payload_bytes': payloadBytes,
+              'tool.fed_bytes': fedBytes,
+              ...(outputText ? { 'langfuse.observation.output': outputText } : {}),
+            },
+          });
+        }
+      }
       return {
-        ...result,
+        text: result.text,
+        tools: result.tools,
         ...(activeVariant ? { variant: activeVariant.variant, agentHash: activeVariant.hash } : {}),
         usage: {
-          inputTokens: 0,
-          outputTokens: 0,
+          inputTokens: result.fixtureUsage?.inputTokens ?? 0,
+          outputTokens: result.fixtureUsage?.outputTokens ?? 0,
           estimatedCost: 0,
           currency: 'CNY',
           source: 'handwritten-protocol-fixture',
@@ -219,6 +340,11 @@ export function createReplayProvider({
         await started;
         await tap.close();
       }
+      if (fallbackStarted) {
+        await fallbackStarted;
+        await fallbackTap.close();
+      }
+      await observability.close();
     },
   };
 }

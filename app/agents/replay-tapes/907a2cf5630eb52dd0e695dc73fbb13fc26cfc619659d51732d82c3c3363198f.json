@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "907a2cf5630eb52dd0e695dc73fbb13fc26cfc619659d51732d82c3c3363198f",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer\n\nRead all bound reference material. Separate confirmed requirements from open questions. State the batch limit, deduplication rule, phased formats, security boundaries and failure recovery. Use five sections: Context, Scope, Design, Risks, Acceptance. A correction is one reasonable answer, not the only permitted wording.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Draft a concise release specification for the read-only workspace export endpoint. Confirmed constraints: 256 KiB max payload, SHA-256 digest verification on every export, and audit retention window TBD (Pending Owner Confirmation)."
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "final",
+      "revision": ""
+    },
+    "references": [],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "created": "2026-12-06",
+    "purpose": "Deterministic showcase fixture (doc-architect@1.0.0); does not measure live model quality."
+  },
+  "responseSha256": "a0d50d61e6a80b3f426634e5d913a674b04eac03f807fdd32deb531cd6b93ab6",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMgV29ya3NwYWNlIEV4cG9ydCBTcGVjaWZpY2F0aW9uXG5cbiMjIFNjb3BlICYgTm9uIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLm91dHB1dF90ZXh0LmRlbHRhIiwiZGVsdGEiOiItR29hbHNcbi0gUHJvdmlkZSBhIHJlYWQtb25seSB3b3Jrc3BhY2UgZXhwb3J0IGVuZHBvaW50IGNhcHBlZCBhdCAyNTYgS2lCIG1heCBwYXlsb2FkLlxuLSBDb21wdXRlIGFuZCByZXR1cm4gdGhlIFNIQS0yNTYgZGlnZXN0IG9uIGV2ZXJ5IGV4cG9ydCBmb3IgaW50ZWdyaXR5IHZlcmlmaWNhdGlvbi5cbi0gTm9uLWdvYWw6IG1vZGlmeWluZyB1cGxvYWRlZCB3b3Jrc3BhY2UgaW5wdXRzLlxuXG4jIyBWZXJpZmljYXRpb24gR2F0ZVxuLSBBdXRvbWF0ZWQgY29udHJhY3QgdGVzdHMgdmVyaWZ5IHBheWxvYWQgc2l6ZSA8PSAyNTYgS2lCIGFuZCBTSEEtMjU2IGRpZ2VzdCBwYXJpdHkuXG4tIEF1ZGl0IHJldGVudGlvbiB3aW5kb3cgcmVtYWlucyBUQkQgKFBlbmRpbmcgT3duZXIgQ29uZmlybWF0aW9uKS5cblxuIyMgUm9sbGJhY2sgUGxhblxuLSBUb2dnbGUgb2ZmIHRoZSBleHBvcnQgcm91dGUgdmlhIHNlcnZlciBjb25maWd1cmF0aW9uIGFuZCBrZWVwIHdvcmtzcGFjZSBmaWxlcyByZWFkLW9ubHkuXG4ifQoKZGF0YTogeyJ0eXBlIjoicmVzcG9uc2UuY29tcGxldGVkIiwicmVzcG9uc2UiOnsic3RhdHVzIjoiY29tcGxldGVkIiwibW9kZWwiOiJoYW5kd3JpdHRlbi1wcm90b2NvbC1maXh0dXJlIiwib3V0cHV0IjpbeyJ0eXBlIjoibWVzc2FnZSIsInJvbGUiOiJhc3Npc3RhbnQiLCJjb250ZW50IjpbeyJ0eXBlIjoib3V0cHV0X3RleHQiLCJ0ZXh0IjoiIyBXb3Jrc3BhY2UgRXhwb3J0IFNwZWNpZmljYXRpb25cblxuIyMgU2NvcGUgJiBOb24tR29hbHNcbi0gUHJvdmlkZSBhIHJlYWQtb25seSB3b3Jrc3BhY2UgZXhwb3J0IGVuZHBvaW50IGNhcHBlZCBhdCAyNTYgS2lCIG1heCBwYXlsb2FkLlxuLSBDb21wdXRlIGFuZCByZXR1cm4gdGhlIFNIQS0yNTYgZGlnZXN0IG9uIGV2ZXJ5IGV4cG9ydCBmb3IgaW50ZWdyaXR5IHZlcmlmaWNhdGlvbi5cbi0gTm9uLWdvYWw6IG1vZGlmeWluZyB1cGxvYWRlZCB3b3Jrc3BhY2UgaW5wdXRzLlxuXG4jIyBWZXJpZmljYXRpb24gR2F0ZVxuLSBBdXRvbWF0ZWQgY29udHJhY3QgdGVzdHMgdmVyaWZ5IHBheWxvYWQgc2l6ZSA8PSAyNTYgS2lCIGFuZCBTSEEtMjU2IGRpZ2VzdCBwYXJpdHkuXG4tIEF1ZGl0IHJldGVudGlvbiB3aW5kb3cgcmVtYWlucyBUQkQgKFBlbmRpbmcgT3duZXIgQ29uZmlybWF0aW9uKS5cblxuIyMgUm9sbGJhY2sgUGxhblxuLSBUb2dnbGUgb2ZmIHRoZSBleHBvcnQgcm91dGUgdmlhIHNlcnZlciBjb25maWd1cmF0aW9uIGFuZCBrZWVwIHdvcmtzcGFjZSBmaWxlcyByZWFkLW9ubHkuXG4ifV19XSwidXNhZ2UiOnsiaW5wdXRfdG9rZW5zIjo5NjAsIm91dHB1dF90b2tlbnMiOjI0MH0sInByb3RvY29sRXZpZGVuY2UiOnsidG9vbHMiOlt7Im5hbWUiOiJza2lsbF9yZWFkIiwic2tpbGxOYW1lIjoic3BlYy13cml0ZXIiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJzaGEyNTYiOiIzOWI3NGYxNjUwNjc3MTcyYzFjNTNlZTY0YWY4NGJlZjZiZWJlYzg3ZmQwNjdjZDhkMDYwNzNkOTJhMWI2NjE5IiwicGF5bG9hZEJ5dGVzIjozMzd9XX19fQoK"
+  ]
+}

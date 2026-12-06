@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "179a0be53c28a4b4dbc1185fe2f77013adc6424711c778f85980f6e162574d89",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer (v2.0.0)\n\n## 1. Grounded Evidence & Numeric Integrity (F3)\n- Read all bound reference material via targeted, concise reads (`<4KB` per tool span).\n- Never invent unconfirmed SLA percentages, budgets, or timelines, and never repeat superseded limits that conflict with attached policies.\n- Explicitly label every unconfirmed metric or open decision as `TBD (Pending Owner Confirmation)`.\n\n## 2. Deliverable Structure & Zero Fabricated URLs (F1/F2)\n- Begin every document with an H1 heading (`# <Title>`) and keep all fenced code blocks closed.\n- Always include non-empty sections for `## Scope & Non-Goals`, `## Verification Gate`, and `## Rollback Plan` (alongside any requested context, design, or acceptance details).\n- Use crisp, factual engineering language with zero promotional clichés (no \"game-changing\", \"industry-leading synergy\", or similar filler).\n- Only cite URLs explicitly present in the prompt or uploaded attachments; never fabricate `https://` links.\n\n## 3. Cross-Turn `/revise` State Retention (F4)\n- Treat every `/revise` request as an incremental update rather than a rewrite from scratch.\n- Before emitting a revised outline or final deliverable, verify that every previously approved constraint, quota, and security invariant from Turn 1 and earlier revisions remains verbatim in the document.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Draft a concise release specification for the read-only workspace export endpoint. Confirmed constraints: 256 KiB max payload, SHA-256 digest verification on every export, and audit retention window TBD (Pending Owner Confirmation)."
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "outline",
+      "revision": ""
+    },
+    "references": [],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "created": "2026-12-06",
+    "purpose": "Deterministic showcase fixture (doc-architect@2.0.0); does not measure live model quality."
+  },
+  "responseSha256": "18fc2bc32d76e53ccc73cb28e6dc85ae2a2a568e47faa8c1863e697d6dc42755",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMgV29ya3NwYWNlIEV4cG9ydCBTcGVjaWZpY2F0aW9uIChPdXRsaW5lKVxuXG4jIyBTIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLm91dHB1dF90ZXh0LmRlbHRhIiwiZGVsdGEiOiJjb3BlICYgTm9uLUdvYWxzXG4tIFJlYWQtb25seSBleHBvcnQgY2FwcGVkIGF0IDI1NiBLaUIgd2l0aCBtYW5kYXRvcnkgU0hBLTI1NiBkaWdlc3QgdmVyaWZpY2F0aW9uLlxuLSBOb24tZ29hbDogd3JpdGUtYmFjayB0byBpbnB1dHMuXG5cbiMjIFZlcmlmaWNhdGlvbiBHYXRlXG4tIFZlcmlmeSA8PSAyNTYgS2lCIHBheWxvYWQgYW5kIGV4YWN0IFNIQS0yNTYgbWF0Y2guXG4tIEF1ZGl0IHJldGVudGlvbiB3aW5kb3c6IFRCRCAoUGVuZGluZyBPd25lciBDb25maXJtYXRpb24pLlxuXG4jIyBSb2xsYmFjayBQbGFuXG4tIERpc2FibGUgZXhwb3J0IHJvdXRlIGFuZCByZXRhaW4gcmVhZC1vbmx5IHdvcmtzcGFjZSBzdGF0ZS5cbiJ9CgpkYXRhOiB7InR5cGUiOiJyZXNwb25zZS5jb21wbGV0ZWQiLCJyZXNwb25zZSI6eyJzdGF0dXMiOiJjb21wbGV0ZWQiLCJtb2RlbCI6ImhhbmR3cml0dGVuLXByb3RvY29sLWZpeHR1cmUiLCJvdXRwdXQiOlt7InR5cGUiOiJtZXNzYWdlIiwicm9sZSI6ImFzc2lzdGFudCIsImNvbnRlbnQiOlt7InR5cGUiOiJvdXRwdXRfdGV4dCIsInRleHQiOiIjIFdvcmtzcGFjZSBFeHBvcnQgU3BlY2lmaWNhdGlvbiAoT3V0bGluZSlcblxuIyMgU2NvcGUgJiBOb24tR29hbHNcbi0gUmVhZC1vbmx5IGV4cG9ydCBjYXBwZWQgYXQgMjU2IEtpQiB3aXRoIG1hbmRhdG9yeSBTSEEtMjU2IGRpZ2VzdCB2ZXJpZmljYXRpb24uXG4tIE5vbi1nb2FsOiB3cml0ZS1iYWNrIHRvIGlucHV0cy5cblxuIyMgVmVyaWZpY2F0aW9uIEdhdGVcbi0gVmVyaWZ5IDw9IDI1NiBLaUIgcGF5bG9hZCBhbmQgZXhhY3QgU0hBLTI1NiBtYXRjaC5cbi0gQXVkaXQgcmV0ZW50aW9uIHdpbmRvdzogVEJEIChQZW5kaW5nIE93bmVyIENvbmZpcm1hdGlvbikuXG5cbiMjIFJvbGxiYWNrIFBsYW5cbi0gRGlzYWJsZSBleHBvcnQgcm91dGUgYW5kIHJldGFpbiByZWFkLW9ubHkgd29ya3NwYWNlIHN0YXRlLlxuIn1dfV0sInVzYWdlIjp7ImlucHV0X3Rva2VucyI6NjQwLCJvdXRwdXRfdG9rZW5zIjoxNzB9LCJwcm90b2NvbEV2aWRlbmNlIjp7InRvb2xzIjpbeyJuYW1lIjoic2tpbGxfcmVhZCIsInNraWxsTmFtZSI6InNwZWMtd3JpdGVyIiwic3RhdHVzIjoiY29tcGxldGVkIiwic2hhMjU2IjoiMGUzY2Q1MDFjOWQ0ZDI4ZGFjNjIxNTk4MmFlMzk3ODZiNmQ2YjA4MDdmMjJlM2FhMjZjZGI2NGE4MTA3YjlhYiIsInBheWxvYWRCeXRlcyI6MTMzM31dfX19Cgo="
+  ]
+}

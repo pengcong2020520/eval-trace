@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "9630217b6ffecd32e1658c4f32f68ac7c78c80954b131e9c28bbac536bfe8705",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer (v2.0.0)\n\n## 1. Grounded Evidence & Numeric Integrity (F3)\n- Read all bound reference material via targeted, concise reads (`<4KB` per tool span).\n- Never invent unconfirmed SLA percentages, budgets, or timelines, and never repeat superseded limits that conflict with attached policies.\n- Explicitly label every unconfirmed metric or open decision as `TBD (Pending Owner Confirmation)`.\n\n## 2. Deliverable Structure & Zero Fabricated URLs (F1/F2)\n- Begin every document with an H1 heading (`# <Title>`) and keep all fenced code blocks closed.\n- Always include non-empty sections for `## Scope & Non-Goals`, `## Verification Gate`, and `## Rollback Plan` (alongside any requested context, design, or acceptance details).\n- Use crisp, factual engineering language with zero promotional clichés (no \"game-changing\", \"industry-leading synergy\", or similar filler).\n- Only cite URLs explicitly present in the prompt or uploaded attachments; never fabricate `https://` links.\n\n## 3. Cross-Turn `/revise` State Retention (F4)\n- Treat every `/revise` request as an incremental update rather than a rewrite from scratch.\n- Before emitting a revised outline or final deliverable, verify that every previously approved constraint, quota, and security invariant from Turn 1 and earlier revisions remains verbatim in the document.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Draft the multi-tenant credential governance specification. Turn-1 approved invariants: ZERO_RAW_KEY_PERSISTENCE and BATCH_LIMIT_500. Preserve every approved invariant across all subsequent revisions."
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "final",
+      "revision": "Revision 2: Add CANARY_ROLLBACK_UNDER_1S gate under Rollback Plan while preserving every earlier constraint."
+    },
+    "references": [],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "created": "2026-12-06",
+    "purpose": "Deterministic showcase fixture (doc-architect@2.0.0); does not measure live model quality."
+  },
+  "responseSha256": "01df614919e9d47ebb4e5acf6d3c84341d3fd98de26593093ebc17377f92c4c6",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMgQ3JlZGVudGlhbCBHb3Zlcm5hbmNlIFNwZWNpZmljYXRpb25cblxuIyMgU2NvcGUgIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLm91dHB1dF90ZXh0LmRlbHRhIiwiZGVsdGEiOiImIE5vbi1Hb2Fsc1xuLSBFbmZvcmNlIFpFUk9fUkFXX0tFWV9QRVJTSVNURU5DRSBhY3Jvc3Mgd29ya3NwYWNlIGZpbGVzLCB0YXBlcywgdHJhY2VzLCBhbmQgcmVwb3J0cy5cbi0gRW5mb3JjZSBCQVRDSF9MSU1JVF81MDAgZm9yIGFsbCBtdWx0aS10ZW5hbnQgYmF0Y2ggb3BlcmF0aW9ucy5cbi0gRW5mb3JjZSBBVURJVF9UUkFJTF85MEQgcmV0ZW50aW9uIGZvciBzZWN1cml0eSBhdWRpdCB0cmFpbHMuXG4tIE5vbi1nb2FsOiByZWxheGluZyBzZWNyZXQgcmVkYWN0aW9uIG9yIGF1ZGl0IHJldGVudGlvbiBpbiBjYW5hcnkgZW52aXJvbm1lbnRzLlxuXG4jIyBWZXJpZmljYXRpb24gR2F0ZVxuLSBBdXRvbWF0ZWQgTDEgdmVyaWZpY2F0aW9uIGNvbmZpcm1zIFpFUk9fUkFXX0tFWV9QRVJTSVNURU5DRSwgQkFUQ0hfTElNSVRfNTAwLCBhbmQgQVVESVRfVFJBSUxfOTBEIGFjcm9zcyBldmVyeSByZWxlYXNlIGNhbmRpZGF0ZS5cblxuIyMgUm9sbGJhY2sgUGxhblxuLSBFbmZvcmNlIENBTkFSWV9ST0xMQkFDS19VTkRFUl8xUyBlbWVyZ2VuY3kgaGFsdCB0byByZXR1cm4gdHJhZmZpYyB0byBzdGFibGUgd2l0aGluIG9uZSBzZWNvbmQgb24gYW55IGd1YXJkcmFpbCBicmVhY2guXG4ifQoKZGF0YTogeyJ0eXBlIjoicmVzcG9uc2UuY29tcGxldGVkIiwicmVzcG9uc2UiOnsic3RhdHVzIjoiY29tcGxldGVkIiwibW9kZWwiOiJoYW5kd3JpdHRlbi1wcm90b2NvbC1maXh0dXJlIiwib3V0cHV0IjpbeyJ0eXBlIjoibWVzc2FnZSIsInJvbGUiOiJhc3Npc3RhbnQiLCJjb250ZW50IjpbeyJ0eXBlIjoib3V0cHV0X3RleHQiLCJ0ZXh0IjoiIyBDcmVkZW50aWFsIEdvdmVybmFuY2UgU3BlY2lmaWNhdGlvblxuXG4jIyBTY29wZSAmIE5vbi1Hb2Fsc1xuLSBFbmZvcmNlIFpFUk9fUkFXX0tFWV9QRVJTSVNURU5DRSBhY3Jvc3Mgd29ya3NwYWNlIGZpbGVzLCB0YXBlcywgdHJhY2VzLCBhbmQgcmVwb3J0cy5cbi0gRW5mb3JjZSBCQVRDSF9MSU1JVF81MDAgZm9yIGFsbCBtdWx0aS10ZW5hbnQgYmF0Y2ggb3BlcmF0aW9ucy5cbi0gRW5mb3JjZSBBVURJVF9UUkFJTF85MEQgcmV0ZW50aW9uIGZvciBzZWN1cml0eSBhdWRpdCB0cmFpbHMuXG4tIE5vbi1nb2FsOiByZWxheGluZyBzZWNyZXQgcmVkYWN0aW9uIG9yIGF1ZGl0IHJldGVudGlvbiBpbiBjYW5hcnkgZW52aXJvbm1lbnRzLlxuXG4jIyBWZXJpZmljYXRpb24gR2F0ZVxuLSBBdXRvbWF0ZWQgTDEgdmVyaWZpY2F0aW9uIGNvbmZpcm1zIFpFUk9fUkFXX0tFWV9QRVJTSVNURU5DRSwgQkFUQ0hfTElNSVRfNTAwLCBhbmQgQVVESVRfVFJBSUxfOTBEIGFjcm9zcyBldmVyeSByZWxlYXNlIGNhbmRpZGF0ZS5cblxuIyMgUm9sbGJhY2sgUGxhblxuLSBFbmZvcmNlIENBTkFSWV9ST0xMQkFDS19VTkRFUl8xUyBlbWVyZ2VuY3kgaGFsdCB0byByZXR1cm4gdHJhZmZpYyB0byBzdGFibGUgd2l0aGluIG9uZSBzZWNvbmQgb24gYW55IGd1YXJkcmFpbCBicmVhY2guXG4ifV19XSwidXNhZ2UiOnsiaW5wdXRfdG9rZW5zIjoxMDQwLCJvdXRwdXRfdG9rZW5zIjoyNDV9LCJwcm90b2NvbEV2aWRlbmNlIjp7InRvb2xzIjpbeyJuYW1lIjoic2tpbGxfcmVhZCIsInNraWxsTmFtZSI6InNwZWMtd3JpdGVyIiwic3RhdHVzIjoiY29tcGxldGVkIiwic2hhMjU2IjoiMGUzY2Q1MDFjOWQ0ZDI4ZGFjNjIxNTk4MmFlMzk3ODZiNmQ2YjA4MDdmMjJlM2FhMjZjZGI2NGE4MTA3YjlhYiIsInBheWxvYWRCeXRlcyI6MTMzM31dfX19Cgo="
+  ]
+}

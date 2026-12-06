@@ -2,9 +2,9 @@
   "schemaVersion": "1.0",
   "agentId": "doc-architect",
   "stable": "doc-architect@1.0.0",
-  "candidate": "doc-architect@2.1.0",
+  "candidate": "doc-architect@2.0.0",
   "variants": {
     "doc-architect@1.0.0": "doc-architect@1.0.0/agent.json",
-    "doc-architect@2.1.0": "doc-architect@2.1.0/agent.json"
+    "doc-architect@2.0.0": "doc-architect@2.0.0/agent.json"
   }
 }
