@@ -42,8 +42,7 @@ export function spanTimeline(spans) {
 }
 
 export function createConsoleViews({ $, app, api, element, notice }) {
-  let traces = [], selectedTrace = null, evaluationBusy = false, proposalSeq = 0;
-  const pendingApprovals = new Set();
+  let traces = [], selectedTrace = null, evaluationBusy = false;
   const scalar = (value) => value === null || value === undefined ? 'Unavailable' : typeof value === 'number' ? Number.isFinite(value) ? String(value) : 'Unavailable' : typeof value === 'boolean' ? value ? 'Yes' : 'No' : String(value);
   const money = (value, currency) => typeof value === 'number' && Number.isFinite(value) && currency ? `${currency} ${value}` : 'Unavailable';
   const reasons = (value) => Array.isArray(value) && value.length ? value.join(' · ') : 'No result has been supplied.';
@@ -62,8 +61,7 @@ export function createConsoleViews({ $, app, api, element, notice }) {
   }
   function reset() {
     traces = []; selectedTrace = null;
-    for (const id of ['runtime-facts', 'usage-facts', 'model-routing', 'trace-list', 'eval-runs', 'eval-stage-controls', 'rollout-facts', 'rollout-versions', 'rollout-stage-controls', 'ab-arms', 'ab-evidence', 'flywheel-facts', 'audit-list', 'guardrail-evidence', 'pareto-evidence', 'knowledge-proposals']) $(id).replaceChildren();
-    proposalSeq++; pendingApprovals.clear(); $('knowledge-proposal-panel').hidden = true; $('knowledge-proposal-result').textContent = '';
+    for (const id of ['runtime-facts', 'usage-facts', 'model-routing', 'trace-list', 'eval-runs', 'eval-stage-controls', 'rollout-facts', 'rollout-versions', 'rollout-stage-controls', 'ab-arms', 'ab-evidence', 'flywheel-facts', 'guardrail-evidence', 'pareto-evidence']) $(id).replaceChildren();
     $('promote-candidate').disabled = true; $('rollback-candidate').disabled = true;
     $('signed-preview-panel').hidden = true; $('preview-frame').src = 'about:blank';
   }
@@ -77,8 +75,7 @@ export function createConsoleViews({ $, app, api, element, notice }) {
     $('demo-hint').textContent = replay ? 'Fixed replay scenario. Editing the prompt requires a matching tape.' : 'The configured native SDK executes this task. Server permissions and budgets apply.';
     $('evidence-note').textContent = replay ? 'Persisted protocol fixtures. Token metadata is not a live bill or a production quality score.' : 'Cash cost, list cost and provider allowance are separate. Subscription allocation can remain unknown.';
     $('demo-reference').hidden = !replay;
-    const capabilities = workbench.capabilities || {};
-    $('upload').accept = capabilities.images === true ? '.md,.txt,.png,.jpg,.jpeg,.webp,.gif' : '.md,.txt';
+    $('upload').accept = '.md,.txt';
     facts('runtime-facts', [['Mode', workbench.mode], ['Storage', workbench.storageMode], ['Active owners', runtime.activeOwners], ['Runtime limit', runtime.limit], ['Runtime uid', runtime.uid], ['OS isolation verified', runtime.isolationVerified]]);
     facts('usage-facts', [['Input tokens', budget.inputTokens ?? total.inputTokens], ['Output tokens', budget.outputTokens ?? total.outputTokens], ['Token limit', budget.limitTokens], ['Budget percent', budget.percent === null || budget.percent === undefined ? null : `${budget.percent}%`], ['Cash cost', money(budget.cashCost ?? total.estimatedCost, budget.currency || total.currency)], ['List cost', money(budget.listCost, budget.currency)], ['Allowance (provider units)', budget.reportedAllowance], ['Subscription allocation', money(budget.subscriptionAllocation, budget.currency)], ['Cost source', budget.cashCostSource || budget.source || total.source]]);
     $('model-routing').replaceChildren(element('span', `Model: ${scalar(workbench.selectedModel)}`), element('span', `Route: ${scalar(workbench.modelSource)}`), element('span', `Agent: ${scalar(workbench.agent?.version)}`));
@@ -231,69 +228,24 @@ export function createConsoleViews({ $, app, api, element, notice }) {
     function collect(value, prefix = '', depth = 0) { if (!value || typeof value !== 'object' || depth > 2) return; for (const [key, child] of Object.entries(value)) { if (key === 'source') continue; const label = `${prefix}${key.replace(/([A-Z])/g, ' $1')}`; if (typeof child === 'number' || child === null || typeof child === 'boolean') rows.push([label, child]); else if (child && typeof child === 'object' && !Array.isArray(child)) collect(child, `${label} / `, depth + 1); } }
     collect(data); if (rows.length) facts('flywheel-facts', rows); else empty('flywheel-facts', 'No flywheel counters have been supplied.');
   }
-  function renderAudit(data) {
-    const items = data.items || data.events || []; $('audit-list').replaceChildren();
-    for (const event of items) { const row = element('article', undefined, 'audit-item'); row.append(element('strong', event.action || event.type || event.reason || 'Recorded action'), element('p', `Actor: ${scalar(event.actorId || event.actor_id)} · ${scalar(event.createdAt || event.created_at)}`)); $('audit-list').append(row); }
-    if (!items.length) empty('audit-list', 'No administrative changes have been recorded.');
-  }
-  async function digest(text) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), byte => byte.toString(16).padStart(2, '0')).join(''); }
-  function approvalFailure(error) {
-    const message = String(error.message || 'The request did not complete.').replace(/:\s*\[object Object\]/g, ''), code = message.match(/^[A-Z][A-Z0-9_]+/)?.[0];
-    const reasons = { KB_REVISION_CONFLICT: 'The knowledgebase changed after this proposal. Ask the author for a fresh revision.', PROPOSAL_HASH_MISMATCH: 'The proposal hash changed. Refresh the queue before reviewing again.', INTERNAL_ERROR: 'The server did not confirm completion. Refresh the queue before retrying.', ADMIN_REQUIRED: 'An administrator must confirm this revision.' };
-    return reasons[code] ? `${reasons[code]} (${code})` : message;
-  }
-  function renderSharedProposals(data) {
-    const panel = $('knowledge-proposal-panel'); panel.hidden = app.user?.role !== 'admin';
-    if (panel.hidden) return;
-    const list = $('knowledge-proposals'); list.replaceChildren();
-    const proposals = Array.isArray(data.proposals) ? data.proposals : [];
-    if (!proposals.length) { empty('knowledge-proposals', 'No knowledgebase revisions are waiting for approval.'); return; }
-    for (const proposal of proposals) {
-      const params = proposal.params || {}, token = app.token;
-      const card = element('article', undefined, 'shared-proposal'); card.dataset.taskId = proposal.taskId || '';
-      card.append(element('h3', `Review ${scalar(params.documentId)}`), element('p', proposal.reason || 'No reason was supplied.', 'proposal-reason'));
-      const meta = element('dl', undefined, 'fact-list');
-      for (const [label, value] of [['Source owner', proposal.ownerId], ['Source task', proposal.sourceTaskId], ['Proposal task', proposal.taskId], ['Base revision', params.expectedRevision], ['Base SHA-256', params.expectedSha256], ['Proposed content SHA-256', params.contentSha256], ['Proposal SHA-256', params.proposalHash]]) { const row = element('div', undefined, 'fact-row'); row.append(element('dt', label), element('dd', scalar(value))); meta.append(row); }
-      card.append(meta, element('h4', 'Proposed complete content'));
-      const content = element('pre', typeof params.content === 'string' ? params.content : 'No content supplied.', 'proposal-content'); content.setAttribute('aria-label', 'Proposed knowledgebase content');
-      const verification = element('p', 'Verifying the displayed content hash…', 'small muted'), button = element('button', 'Approve exact revision', 'button primary'); button.type = 'button'; button.disabled = true;
-      card.append(content, verification, button); list.append(card);
-      const valid = proposal.workflow === 'kb-submit-revision' && typeof proposal.ownerId === 'string' && typeof proposal.taskId === 'string' && typeof params.documentId === 'string' && typeof params.content === 'string' && Number.isSafeInteger(params.expectedRevision) && params.expectedRevision >= 1 && [params.expectedSha256, params.contentSha256, params.proposalHash].every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value));
-      if (!valid) verification.textContent = 'Incomplete proposal metadata. Refresh before approving.';
-      else Promise.all([digest(params.content), digest(JSON.stringify(['kb-revision/v1', params.documentId, params.expectedSha256, params.expectedRevision, params.contentSha256]))]).then(([contentHash, bindingHash]) => {
-        if (token !== app.token || !card.isConnected || app.user?.role !== 'admin') return;
-        const verified = contentHash === params.contentSha256 && bindingHash === params.proposalHash;
-        verification.textContent = verified ? 'Displayed content and proposal hashes verified. Approval applies this exact revision.' : 'The displayed content does not match its proposal hash. Refresh before approving.';
-        button.disabled = !verified || pendingApprovals.has(proposal.taskId);
-      }).catch(() => { if (card.isConnected) verification.textContent = 'Content hash verification is unavailable. Approval remains disabled.'; });
-      button.addEventListener('click', async () => {
-        if (button.disabled || pendingApprovals.has(proposal.taskId) || app.user?.role !== 'admin') return;
-        const activeToken = app.token, result = $('knowledge-proposal-result'); pendingApprovals.add(proposal.taskId); button.disabled = true; result.textContent = ''; result.className = 'small';
-        try {
-          const approved = await api('/admin/proposals/confirm', { method: 'POST', body: { ownerId: proposal.ownerId, taskId: proposal.taskId, proposalHash: params.proposalHash } });
-          if (activeToken !== app.token) return;
-          if (approved.approved !== true || approved.document?.id !== params.documentId || approved.document.sha256 !== params.contentSha256 || approved.document.revision !== params.expectedRevision + 1) throw new Error('The server did not confirm the displayed revision hash.');
-          result.textContent = `Revision approved: ${params.documentId} · SHA-256 ${params.contentSha256}`;
-        } catch (error) { if (activeToken === app.token) { result.textContent = `Approval was not confirmed: ${approvalFailure(error)}`; result.className = 'small error-text'; } }
-        finally { pendingApprovals.delete(proposal.taskId); if (activeToken === app.token && app.user?.role === 'admin') { await refreshSharedProposals(); refreshEvaluation(); } }
-      });
-    }
-  }
-  async function refreshSharedProposals() {
-    if (app.user?.role !== 'admin') return;
-    const token = app.token, sequence = ++proposalSeq;
-    try { const data = await api('/admin/proposals'); if (token === app.token && sequence === proposalSeq) renderSharedProposals(data); }
-    catch (error) { if (token === app.token && sequence === proposalSeq) { $('knowledge-proposal-panel').hidden = false; empty('knowledge-proposals', `Review queue unavailable: ${error.message}`); } }
-  }
   async function refreshEvaluation() {
     if (app.user?.role !== 'admin' || evaluationBusy) return;
-    const token = app.token, sequence = ++proposalSeq; evaluationBusy = true;
+    const token = app.token; evaluationBusy = true;
     try {
-      const routes = ['/admin/evals', '/admin/rollout', '/admin/ab-metrics', '/admin/flywheel', '/admin/audit', '/admin/proposals'];
+      const routes = ['/admin/evals', '/admin/rollout', '/admin/ab-metrics', '/admin/flywheel'];
       const results = await Promise.allSettled(routes.map((route) => api(route)));
       if (token !== app.token) return;
-      const renderers = [renderEvaluation, renderRollout, renderAB, renderFlywheel, renderAudit, renderSharedProposals], targets = ['eval-runs', 'rollout-facts', 'ab-evidence', 'flywheel-facts', 'audit-list', 'knowledge-proposals'];
-      results.forEach((result, index) => { if (index === 5 && sequence !== proposalSeq) return; if (result.status === 'fulfilled') renderers[index](result.value); else { empty(targets[index], `${routes[index]} unavailable: ${result.reason.message}`); if (index === 0) { $('eval-source').textContent = 'Unavailable'; for (const button of $('eval-stage-controls').querySelectorAll('button')) button.disabled = true; } if (index === 1) { $('rollout-mode').textContent = 'Refresh unavailable'; $('rollback-candidate').disabled = !app.rollout?.policy; } if (index === 2) { $('ab-status').textContent = 'Unavailable'; $('ab-arms').replaceChildren(); $('promote-candidate').disabled = true; } if (index === 5) $('knowledge-proposal-panel').hidden = false; } });
+      const renderers = [renderEvaluation, renderRollout, renderAB, renderFlywheel];
+      const targets = ['eval-runs', 'rollout-facts', 'ab-evidence', 'flywheel-facts'];
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') renderers[index](result.value);
+        else {
+          empty(targets[index], `${routes[index]} unavailable: ${result.reason.message}`);
+          if (index === 0) { $('eval-source').textContent = 'Unavailable'; for (const button of $('eval-stage-controls').querySelectorAll('button')) button.disabled = true; }
+          if (index === 1) { $('rollout-mode').textContent = 'Refresh unavailable'; $('rollback-candidate').disabled = !app.rollout?.policy; }
+          if (index === 2) { $('ab-status').textContent = 'Unavailable'; $('ab-arms').replaceChildren(); $('promote-candidate').disabled = true; }
+        }
+      });
     } finally { evaluationBusy = false; }
   }
   $('refresh-traces').addEventListener('click', refreshTraces);

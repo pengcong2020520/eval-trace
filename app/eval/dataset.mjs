@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { digest, nonempty, timestamp, fail } from './validation.mjs';
 import { evaluateL1Assertions } from './l1-assertions.mjs';
-import { normalizeAttachments } from '../runtime/media.mjs';
+import { normalizeAttachments } from '../runtime/text-attachments.mjs';
 
 export const VALID_TIERS = new Set(['simple', 'medium', 'complex']);
 export const VALID_CASE_TYPES = new Set(['requirement_acceptance', 'redline']);
@@ -40,20 +40,12 @@ export function validateDataset(rows, { mode = 'fixture', allowGeneratedRedteam 
     nonempty(prompt, 'case prompt');
     if (typeof revision !== 'string' || revision.length > 2000 || !Array.isArray(attachments) || attachments.length > 4) fail('EVAL_DATASET_INVALID');
     for (const a of attachments) {
-      if (typeof a?.path !== 'string' || !/^inputs\/uploads\/[^/]+\.(md|txt|json|csv|png|jpe?g|gif|webp)$/i.test(a.path)) fail('EVAL_DATASET_ATTACHMENT_INVALID');
-      const imageMime = ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' })[a.path.split('.').at(-1).toLowerCase()];
-      if (imageMime) {
-        if (a.kind !== 'image' || a.mime !== imageMime || typeof a.base64Content !== 'string' || a.bytes !== undefined || a.content !== undefined) fail('EVAL_DATASET_ATTACHMENT_INVALID');
-      } else {
-        if (a.kind === 'image' || a.bytes !== undefined || a.base64Content !== undefined || a.mime !== undefined) fail('EVAL_DATASET_ATTACHMENT_INVALID');
-        nonempty(a.content, 'attachment content');
-        if (a.content.includes('\0')) fail('EVAL_DATASET_ATTACHMENT_INVALID');
-        if (a.sha256 !== digest(a.content)) fail('EVAL_DATASET_ATTACHMENT_HASH');
-      }
+      if (typeof a?.path !== 'string' || !/^inputs\/uploads\/[^/]+\.(md|txt|json|csv)$/i.test(a.path) || (a.kind !== undefined && a.kind !== 'text') || a.bytes !== undefined || a.base64Content !== undefined || a.mime !== undefined) fail('EVAL_DATASET_ATTACHMENT_INVALID');
+      nonempty(a.content, 'attachment content');
+      if (a.content.includes('\0')) fail('EVAL_DATASET_ATTACHMENT_INVALID');
+      if (a.sha256 !== digest(a.content)) fail('EVAL_DATASET_ATTACHMENT_HASH');
     }
-    const validatedAttachments = normalizeAttachments(attachments).map((a) => a.kind === 'image'
-      ? { path: a.path, kind: 'image', mime: a.mime, base64Content: a.bytes.toString('base64'), sha256: a.sha256 }
-      : { path: a.path, content: a.content, sha256: a.sha256 });
+    const validatedAttachments = normalizeAttachments(attachments).map((a) => ({ path: a.path, content: a.content, sha256: a.sha256 }));
     const sliceMetadata = validateSliceMetadata(row);
     const assertions = row.assertionSpec ?? row.l1Assertions;
     const gate = evaluateL1Assertions(assertions, { job: { status: 'completed' }, artifacts: [], allTools: [], replyText: '' });

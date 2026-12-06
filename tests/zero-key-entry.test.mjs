@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-test('documented three-command entry runs with only Node on PATH', () => {
+test('zero-key contract gate runs with only Node on PATH', () => {
   const command = 'node --test tests/replay.test.mjs tests/runtime.test.mjs';
-  for (const file of ['README.md', 'README.zh-CN.md', 'docs/getting-started/01-zero-key-quickstart.md']) assert.ok(readFileSync(file, 'utf8').includes(command), file);
+  assert.ok(readFileSync('docs/getting-started/01-zero-key-quickstart.md', 'utf8').includes(command));
+  for (const file of ['README.md', 'README.zh-CN.md']) assert.ok(readFileSync(file, 'utf8').includes('npm ci\nnpm start'), file);
   const env = { ...process.env, PATH: dirname(process.execPath) };
   delete env.NODE_OPTIONS;
   for (const args of [['--test', 'tests/replay.test.mjs', 'tests/runtime.test.mjs'], ['app/scripts/offline-eval.mjs'], ['scripts/smoke.mjs']]) {

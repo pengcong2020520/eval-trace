@@ -59,6 +59,8 @@ export function createReplayProvider({ tapeDir = defaultTapeDir, fetchImpl = glo
   let started = null;
   let closed = false;
   return {
+    agentId: 'doc-architect',
+    requiredSkills: ['spec-writer'],
     scenario: { prompt: DEMO_PROMPT, revision: DEMO_REVISION, attachments: structuredClone(DEMO_ATTACHMENTS) },
     async generate({ prompt, step, revision = '', attachments = [], signal }) {
       if (closed) throw replayError('REPLAY_PROVIDER_CLOSED');

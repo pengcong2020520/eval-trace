@@ -35,4 +35,4 @@ The receipt states `catalog-attested`. It proves which catalog metadata surround
 
 Changing the policy invalidates the prior judge fingerprint and calibration artifact. Missing or drifting metadata stops the gate. Other gateways remain on the strict default; provider prefixes that differ from the response model are rejected until an explicit identity contract is configured.
 
-The policy does not create human labels. At least 50 reviewed examples, balanced classes and the existing calibration thresholds remain required. Connectivity and catalog acceptance are separate from judge quality and DSPy holdout acceptance.
+The policy does not create human labels. At least 50 reviewed examples, balanced classes and the existing calibration thresholds remain required. Connectivity and catalog acceptance are separate from judge quality.

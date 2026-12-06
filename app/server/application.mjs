@@ -1,9 +1,7 @@
 import http from 'node:http';
 import { claimApplicationLock } from './application-lock.mjs';
-import { createKnowledgebase } from './knowledgebase.mjs';
 import { createEvaluationJobs } from './evaluation-jobs.mjs';
 import { createControlPlane } from './control-plane.mjs';
-import { validateImage } from '../runtime/media.mjs';
 import { validateDocChecks } from '../eval/doc-checks.mjs';
 import { createArtifactCapabilities, boundedEditDistance } from './artifact-capabilities.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -45,7 +43,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const lock = claimApplicationLock(dataDir, applicationLock);
   dataDir = lock.dataDir;
-  let db, platform, knowledgebase, ownedEvaluationJobs;
+  let db, platform, ownedEvaluationJobs;
   try {
   db = new DatabaseSync(path.join(dataDir, 'eval-trace.sqlite'));
   chmodSync(path.join(dataDir, 'eval-trace.sqlite'), 0o600);
@@ -116,7 +114,6 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
   db.exec('CREATE TABLE IF NOT EXISTS task_streams(owner_id TEXT NOT NULL,task_id TEXT NOT NULL,turn_id TEXT NOT NULL,text TEXT NOT NULL,PRIMARY KEY(owner_id,task_id))');
   platform = createControlPlane({ dataDir, db, provider, services, tokenLimit });
   evaluationJobs ??= evaluationJobs===null ? null : (ownedEvaluationJobs = createEvaluationJobs({dataDir,liveRunner,listCases:()=>all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json))}));
-  knowledgebase=createKnowledgebase({dataDir});
   const previews = createArtifactCapabilities({ readFile: fileContents });
   const active = new Map();
   const resetting = new Set();
@@ -207,15 +204,12 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     }
     return target;
   }
-  const imageMime=relative=>({png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'})[relative.split('.').at(-1).toLowerCase()];
   async function fileContents(userId, relative) {
     const file = await safeFile(userId, relative);
     const stat = await lstat(file);
     if (!stat.isFile()) fail(400, 'NOT_A_FILE');
-    const mime=imageMime(relative);
-    if(stat.size > (mime?5*1024*1024:MAX_BODY))fail(413,'FILE_TOO_LARGE');
+    if(stat.size > MAX_BODY)fail(413,'FILE_TOO_LARGE');
     const bytes = await readFile(file);
-    if(mime){const validated=validateImage(bytes,{mime});return {...validated,base64Content:bytes.toString('base64')};}
     return { content: bytes.toString('utf8'), sha256: hash(bytes), size: bytes.length };
   }
   async function captureAttachments(userId, attachments = []) {
@@ -224,12 +218,11 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     const captured = [];
     for (const attachment of attachments) {
       const relative = workspacePath(typeof attachment === 'string' ? attachment : attachment?.path);
-      if (!relative.startsWith('inputs/uploads/') || seen.has(relative)) fail(400, 'INVALID_ATTACHMENTS');
+      if (!/^inputs\/uploads\/[^/]+\.(md|txt|json|csv)$/i.test(relative) || seen.has(relative)) fail(400, 'INVALID_ATTACHMENTS');
       seen.add(relative);
       const file = await fileContents(userId, relative);
       if (attachment?.sha256 && attachment.sha256 !== file.sha256) fail(409, 'ATTACHMENT_CHANGED');
-      if(file.kind==='image'){if(!provider.supportsImages)fail(415,'IMAGE_MODEL_UNSUPPORTED');captured.push({path:relative,kind:'image',mime:file.mime,sha256:file.sha256,base64Content:file.base64Content});}
-      else captured.push({ path: relative, content: file.content, sha256: file.sha256 });
+      captured.push({ path: relative, content: file.content, sha256: file.sha256 });
     }
     return captured;
   }
@@ -261,13 +254,15 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
           for(const res of streams.get(task.session_id) || [])if(!res.destroyed && (!streamAuthorized(res) || !res.write(`id: ${id}\nevent: delta\ndata: ${json(delta)}\n\n`)))res.destroy();},
         ...(task.agent_variant ? { variant: task.agent_variant } : {}), scene, ...(task.agent_hash ? { expectedDescriptorHash: task.agent_hash } : {}), signal: controller.signal });
       if (closing || controller.signal.aborted || q('SELECT status FROM tasks WHERE owner_id=? AND id=?', task.owner_id, task.id)?.status !== 'running') { endObservation({ status: 'ERROR', error: { code: 'TASK_CANCELLED' } }); return; }
+      const declaredSkills = provider.catalogue?.variants?.[task.agent_variant]?.skills?.map(({ id }) => id) || provider.requiredSkills || [];
+      const readDeclaredSkill = Array.isArray(generated?.tools) && generated.tools.some((tool) => tool.name === 'skill_read' && tool.status === 'completed' && typeof tool.skillName === 'string' && (!declaredSkills.length || declaredSkills.includes(tool.skillName)));
       if (typeof generated?.text !== 'string' || !generated.text.trim() || Buffer.byteLength(generated.text) > MAX_BODY ||
-          !Array.isArray(generated.tools) || !generated.tools.some((tool) => tool.name === 'skill_read' && tool.skillName === 'spec-writer' && tool.status === 'completed') ||
+          !readDeclaredSkill ||
           !generated.usage || !Number.isFinite(generated.usage.inputTokens) || generated.usage.inputTokens < 0 ||
           !Number.isFinite(generated.usage.outputTokens) || generated.usage.outputTokens < 0 ||
           !((Number.isFinite(generated.usage.estimatedCost) && generated.usage.estimatedCost >= 0 && ['CNY','USD'].includes(generated.usage.currency)) ||
             (providerMode === 'native' && generated.usage.estimatedCost === null && generated.usage.currency === null && generated.usage.priced === false)) || typeof generated.usage.source !== 'string') {
-        fail(502,'PROVIDER_CONTRACT_INVALID',!Array.isArray(generated?.tools) || !generated.tools.some(tool=>tool.name==='skill_read' && tool.skillName==='spec-writer' && tool.status==='completed')?'Required skill was not observed in this turn.':'Provider output or usage contract was invalid.');
+        fail(502,'PROVIDER_CONTRACT_INVALID',!readDeclaredSkill?'Required skill declared by the agent was not observed in this turn.':'Provider output or usage contract was invalid.');
       }
       if (!/^#\s+\S/m.test(generated.text)) fail(502, 'OUTPUT_FORMAT_INVALID');
       // A provider cannot replace its read-only source and still claim a valid completion.
@@ -352,18 +347,15 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
 
   async function proposeFor(user,source,input,{fromModel=false,signal=null}={}) {
       if(!(fromModel?['running','waiting','completed']:['waiting','completed']).includes(source.status))fail(409,'PROPOSAL_SOURCE_NOT_READY');
-      if(!['write-spec','doc-architect','kb-submit-revision'].includes(input.workflow))fail(403,'PROPOSAL_PERMISSION_DENIED');
+      if(!['write-spec',platform.agentId].includes(input.workflow))fail(403,'PROPOSAL_PERMISSION_DENIED');
       const reason=string(input.reason,'reason',1000),params=input.params;
-      let safeParams,text;if(input.workflow==='kb-submit-revision'){safeParams=knowledgebase.proposeRevision({actor:publicUser(user),id:params?.id || params?.documentId,expectedSha256:params?.expectedSha256,expectedRevision:params?.expectedRevision,content:params?.content});text=`Proposed revision of ${safeParams.documentId}`;}else{if(!params || typeof params.text!=='string')fail(400,'PROPOSAL_TEXT_REQUIRED');text=string(params.text,'text',2000);safeParams={text};}
+      if(!params || typeof params.text!=='string')fail(400,'PROPOSAL_TEXT_REQUIRED');const text=string(params.text,'text',2000),safeParams={text};
       if(q("SELECT COUNT(*) AS n FROM tasks WHERE session_id=? AND status='proposed'",source.session_id).n>=3)fail(429,'PROPOSAL_LIMIT');
       const id=randomUUID(),binding=await platform.binding(user.id),at=Date.now();
       if(closing || signal?.aborted || !['running','waiting','completed'].includes(q('SELECT status FROM tasks WHERE owner_id=? AND id=?',user.id,source.id)?.status))fail(409,'PROPOSAL_SOURCE_NOT_READY');
-      run('INSERT INTO tasks(owner_id,id,session_id,status,request_hash,prompt,attachments_json,storage_key,created_ms,updated_ms,proposal_json,agent_variant,agent_hash,experiment_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',user.id,id,source.session_id,'proposed',hash(json({sourceTaskId:source.id,text})),text,'[]',hash(`${user.id}:${id}`).slice(0,24),at,at,json({workflow:input.workflow,params:safeParams,reason,sourceTaskId:source.id}),binding.variant,binding.agentHash,input.workflow==='kb-submit-revision'?null:binding.experimentId);
+      run('INSERT INTO tasks(owner_id,id,session_id,status,request_hash,prompt,attachments_json,storage_key,created_ms,updated_ms,proposal_json,agent_variant,agent_hash,experiment_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',user.id,id,source.session_id,'proposed',hash(json({sourceTaskId:source.id,text})),text,'[]',hash(`${user.id}:${id}`).slice(0,24),at,at,json({workflow:input.workflow,params:safeParams,reason,sourceTaskId:source.id}),binding.variant,binding.agentHash,binding.experimentId);
       platform.audit(user.id,'proposal_created',{taskId:id,sourceTaskId:source.id});emitState(source.session_id);return {taskId:id,status:'proposed'};
   }
-
-  async function approveKnowledgeProposal(actor,task){requireAdmin(actor);return platform.services.controlWrite(()=>{const proposal=parse(task.proposal_json);if(task.status!=='proposed' || proposal.workflow!=='kb-submit-revision')fail(409,'KNOWLEDGE_PROPOSAL_REQUIRED');const params=proposal.params;const current=knowledgebase.read(params.documentId);const document=current.sha256===params.contentSha256 && current.revision===params.expectedRevision+1?current:knowledgebase.applyRevision({actor:publicUser(actor),id:params.documentId,expectedSha256:params.expectedSha256,expectedRevision:params.expectedRevision,content:params.content,proposalHash:params.proposalHash});
-    const result={reply:'# Knowledgebase revision approved',artifacts:[],checks:[{name:'approved-revision-hash',passed:true}],knowledgeRevision:{id:document.id,sha256:document.sha256,revision:document.revision}};run('UPDATE tasks SET status=?,result_json=?,updated_ms=? WHERE owner_id=? AND id=?','completed',json(result),Date.now(),task.owner_id,task.id);platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',task.owner_id,task.id));platform.audit(actor.id,'knowledge_revision_approved',{taskId:task.id,ownerId:task.owner_id,documentId:document.id,sha256:document.sha256,revision:document.revision});emitState(task.session_id);return {taskId:task.id,approved:true,document:result.knowledgeRevision};});}
 
   async function handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
@@ -448,7 +440,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     }
     if (route === 'POST /sessions') {
       const input = await body(req), id = randomUUID();
-      const name = input.name === undefined ? '知识库导入方案' : string(input.name, 'name', 100);
+      const name = input.name === undefined ? 'New evaluation session' : string(input.name, 'name', 100);
       run('INSERT INTO sessions VALUES(?,?,?,?,?)', id, user.id, name, Date.now(), Date.now());
       platform.sessionFact(q('SELECT * FROM sessions WHERE id=?',id));
       return send(res, 201, { id });
@@ -504,7 +496,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       } else {
         if(task.status==='proposed') {
           if(route!=='POST /tasks/confirm')fail(409,'PROPOSAL_REQUIRES_CONFIRMATION');
-          const proposal=parse(task.proposal_json);if(proposal.workflow==='kb-submit-revision')return send(res,200,await approveKnowledgeProposal(user,task));if(!['write-spec','doc-architect'].includes(proposal.workflow))fail(403,'PROPOSAL_PERMISSION_DENIED');
+          const proposal=parse(task.proposal_json);if(!['write-spec',platform.agentId].includes(proposal.workflow))fail(403,'PROPOSAL_PERMISSION_DENIED');
           if(platform.budget(user.id).exceeded)fail(429,'BUDGET_EXHAUSTED');
           run("UPDATE tasks SET status='queued',updated_ms=? WHERE owner_id=? AND id=?",Date.now(),user.id,task.id);
           platform.audit(user.id,'proposal_confirmed',{taskId:task.id});platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,task.id));emitState(task.session_id);queueMicrotask(pump);return send(res,202,{taskId:task.id,accepted:true});
@@ -525,16 +517,14 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     }
     if (route === 'PUT /workspace/files') {
       const relative = workspacePath(url.searchParams.get('path'));
-      if (!/^inputs\/uploads\/[^/]+\.(md|txt|json|csv|png|jpe?g|gif|webp)$/i.test(relative)) fail(400, 'UPLOAD_PATH_REJECTED');
-      const mime=imageMime(relative);if(mime && !provider.supportsImages)fail(415,'IMAGE_MODEL_UNSUPPORTED');
-      const bytes = await body(req, true,mime?5*1024*1024:MAX_BODY);
-      let validated=null;if(mime)validated=validateImage(bytes,{mime});else{
+      if (!/^inputs\/uploads\/[^/]+\.(md|txt|json|csv)$/i.test(relative)) fail(400, 'UPLOAD_PATH_REJECTED');
+      const bytes = await body(req, true);
       if (!bytes.length || bytes.includes(0)) fail(400, 'INVALID_TEXT_UPLOAD');
-      try { new TextDecoder('utf8', { fatal: true }).decode(bytes); } catch { fail(400, 'INVALID_TEXT_UPLOAD'); }}
+      try { new TextDecoder('utf8', { fatal: true }).decode(bytes); } catch { fail(400, 'INVALID_TEXT_UPLOAD'); }
       const destination = await safeFile(user.id, relative, { allowMissingLeaf: true });
       try { await writeFile(destination, bytes, { flag: 'wx', mode: 0o440 }); } catch (error) { if (error.code === 'EEXIST') fail(409, 'FILE_EXISTS'); throw error; }
       platform.queue(user.id,'recordWorkspaceFact',{path:relative,size:bytes.length,sha256:hash(bytes)});
-      return send(res, 201, { path: relative, size: bytes.length, sha256: hash(bytes),...(validated || {}) });
+      return send(res, 201, { path: relative, size: bytes.length, sha256: hash(bytes) });
     }
     if (route === 'GET /workspace/read') return send(res, 200, await fileContents(user.id, workspacePath(url.searchParams.get('path'))));
     if (route === 'GET /workspace') {
@@ -590,7 +580,9 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       if(input.mode==='convergent' && input.verdict===0 && !input.primaryFailure)fail(400,'PRIMARY_FAILURE_REQUIRED');
       if(input.secondaryTags!==undefined && (!Array.isArray(input.secondaryTags) || input.secondaryTags.length>10 || input.secondaryTags.some(tag=>typeof tag!=='string' || tag.length>80)))fail(400,'INVALID_SECONDARY_TAGS');
       if(input.targetDataset && !['regression','calibration'].includes(input.targetDataset))fail(400,'INVALID_DATASET_TARGET');
-      const assertionSpec = { layer: 'L1', expectedStatus: spec.expectedStatus, ...(spec.mustReadSkill ? { mustReadSkill: spec.mustReadSkill===true?'spec-writer':spec.mustReadSkill } : {}), mustInclude: spec.mustInclude || [], mustExclude: spec.mustExclude || [], ...(spec.checks ? { checks: spec.checks } : {}) };
+      const defaultSkill = provider.catalogue?.variants?.[provider.catalogue.stable]?.skills?.[0]?.id || provider.requiredSkills?.[0];
+      if (spec.mustReadSkill === true && !defaultSkill) fail(400, 'EXECUTABLE_ASSERTION_REQUIRED');
+      const assertionSpec = { layer: 'L1', expectedStatus: spec.expectedStatus, ...(spec.mustReadSkill ? { mustReadSkill: spec.mustReadSkill===true?defaultSkill:spec.mustReadSkill } : {}), mustInclude: spec.mustInclude || [], mustExclude: spec.mustExclude || [], ...(spec.checks ? { checks: spec.checks } : {}) };
       const review={mode:reviewMode,primaryFailure:input.primaryFailure || null,secondaryTags:input.secondaryTags || [],targetDataset:input.targetDataset || 'regression'};
       const contentHash = hash(json({ verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review }));
       const existing = q('SELECT * FROM cases WHERE queue_id=?', item.id);
@@ -604,10 +596,6 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       return send(res, 201, { case: regressionCase });
     }
 
-    if(route==='GET /knowledgebase')return send(res,200,{documents:knowledgebase.search(url.searchParams.get('q') || '')});
-    if(route.startsWith('GET /knowledgebase/'))return send(res,200,{document:knowledgebase.read(url.pathname.slice('/knowledgebase/'.length))});
-    if(route==='GET /admin/proposals'){requireAdmin(user);return send(res,200,{proposals:all("SELECT * FROM tasks WHERE status='proposed'").filter(task=>parse(task.proposal_json).workflow==='kb-submit-revision').map(task=>({taskId:task.id,ownerId:task.owner_id,threadId:task.session_id,...parse(task.proposal_json)}))});}
-    if(route==='POST /admin/proposals/confirm'){requireAdmin(user);const input=await body(req),task=q('SELECT * FROM tasks WHERE owner_id=? AND id=?',string(input.ownerId,'ownerId',128),string(input.taskId,'taskId',128));if(!task)fail(404,'TASK_NOT_FOUND');if(input.proposalHash!==parse(task.proposal_json).params?.proposalHash)fail(409,'PROPOSAL_HASH_MISMATCH');return send(res,200,await approveKnowledgeProposal(user,task));}
     if(route==='POST /tasks/propose'){const input=await body(req);return send(res,201,await proposeFor(user,ownedTask(user,{threadId:input.threadId,taskId:input.sourceTaskId}),input));}
     if(route==='POST /previews'){const input=await body(req);return send(res,201,await previews.issue(user.id,workspacePath(input.path)));}
     if(route==='POST /tasks/adopt'){
@@ -624,20 +612,19 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     }
     if(route.startsWith('GET /admin/queue/')){requireAdmin(user);const item=q('SELECT * FROM triage WHERE id=?',url.pathname.slice('/admin/queue/'.length));if(!item)fail(404,'QUEUE_ITEM_NOT_FOUND');
       const task=q('SELECT * FROM tasks WHERE owner_id=? AND id=?',item.owner_id,item.task_id),turn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id);
-      return send(res,200,{item:platform.redactor.object({id:item.id,queueId:item.id,taskId:item.task_id,threadId:item.session_id,status:item.status,text:item.text,input:{text:parse(turn?.result_json).input?.text || task?.prompt,revision:parse(turn?.result_json).input?.revision ?? task?.revision,attachments:(parse(turn?.result_json).input?.attachments || []).map(({path,sha256,kind,mime})=>({path,sha256,kind,mime}))},output:parse(turn?.result_json).reply || parse(turn?.result_json).rejectedOutput || '',snapshot:turn?platform.snapshot(turn):null,source:providerMode})});}
+      return send(res,200,{item:platform.redactor.object({id:item.id,queueId:item.id,taskId:item.task_id,threadId:item.session_id,status:item.status,text:item.text,input:{text:parse(turn?.result_json).input?.text || task?.prompt,revision:parse(turn?.result_json).input?.revision ?? task?.revision,attachments:(parse(turn?.result_json).input?.attachments || []).map(({path,sha256})=>({path,sha256}))},output:parse(turn?.result_json).reply || parse(turn?.result_json).rejectedOutput || '',snapshot:turn?platform.snapshot(turn):null,source:providerMode})});}
     if(route==='POST /admin/dataset/export'){requireAdmin(user);const cases=all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json));if(!cases.length)fail(409,'REVIEWED_DATASET_EMPTY');
       const dataset={schemaVersion:1,source:'reviewed-application-cases',cases};const bytes=json(dataset);platform.audit(user.id,'dataset_exported',{sampleCount:cases.length,sha256:hash(bytes)});return send(res,200,{...dataset,sha256:hash(bytes)});}
     if(route==='GET /admin/flywheel'){requireAdmin(user);return send(res,200,await platform.flywheel());}
-    if(route==='GET /admin/audit'){requireAdmin(user);return send(res,200,platform.auditView());}
     if(route==='GET /admin/rollout'){requireAdmin(user);return send(res,200,await platform.rolloutView());}
     if(route==='GET /admin/ab-metrics'){requireAdmin(user);return send(res,200,await platform.abView());}
-    if(route==='POST /admin/rollout/rollback'){requireAdmin(user);const input=await body(req),reason=string(input.reason,'reason',200);if(!await platform.services.store.loadPolicy('doc-architect'))fail(409,'ROLLOUT_POLICY_MISSING');
-      const result=platform.services.rollout.emergencyRollback({agentId:'doc-architect',actor:publicUser(user),reason:hash(reason).slice(0,32)});platform.audit(user.id,'emergency_rollback',{reason,epoch:result.epoch});
+    if(route==='POST /admin/rollout/rollback'){requireAdmin(user);const input=await body(req),reason=string(input.reason,'reason',200);if(!await platform.services.store.loadPolicy(platform.agentId))fail(409,'ROLLOUT_POLICY_MISSING');
+      const result=platform.services.rollout.emergencyRollback({agentId:platform.agentId,actor:publicUser(user),reason:hash(reason).slice(0,32)});platform.audit(user.id,'emergency_rollback',{reason,epoch:result.epoch});
       void result.persistence;return send(res,202,{localApplied:result.localApplied,rollbackEpoch:result.epoch,blockedHashes:result.hashes,persistence:{persisted:false,code:'PERSISTENCE_IN_PROGRESS'}});}
-    if(route==='POST /admin/rollout/value'){requireAdmin(user);const input=await body(req);if(!['CNY','USD'].includes(input.currency) || !Number.isFinite(input.unitValue) || input.unitValue<=0 || input.unitValue>1e6)fail(400,'INVALID_UNIT_VALUE');const note=string(input.note,'note',1000);const policy=await platform.services.store.changePolicyAtomic('doc-architect',current=>{if(current.mode!=='off')fail(409,'VALUATION_REQUIRES_INACTIVE_EXPERIMENT');if(input.expectedRevision!==current.revision)fail(409,'ROLLOUT_REVISION_CONFLICT');return {...current,currency:input.currency,unitValue:input.unitValue,unitValueKnown:true};});platform.services.rollout.cache.delete('doc-architect');platform.audit(user.id,'unit_value_declared',{currency:input.currency,unitValue:input.unitValue,note});return send(res,200,{policy});}
-    if(route==='POST /admin/rollout/advance'){requireAdmin(user);const input=await body(req),policy=await platform.services.rollout.policy('doc-architect');if(input.expectedRevision!==policy.revision)fail(409,'ROLLOUT_REVISION_CONFLICT');
-      if(!platform.services.shadow)fail(409,'SHADOW_EXECUTOR_NOT_CONFIGURED');const result=await platform.services.rollout.advance({agentId:'doc-architect',actor:publicUser(user)});platform.audit(user.id,'rollout_advanced',{revision:result.revision});return send(res,200,{policy:result});}
-    if(route==='POST /admin/rollout/promote'){requireAdmin(user);await body(req);const result=await platform.services.rollout.promote({agentId:'doc-architect',actor:publicUser(user)});platform.audit(user.id,'rollout_promoted',{reportDigest:result.report.digest});return send(res,200,result);}
+    if(route==='POST /admin/rollout/value'){requireAdmin(user);const input=await body(req);if(!['CNY','USD'].includes(input.currency) || !Number.isFinite(input.unitValue) || input.unitValue<=0 || input.unitValue>1e6)fail(400,'INVALID_UNIT_VALUE');const note=string(input.note,'note',1000);const policy=await platform.services.store.changePolicyAtomic(platform.agentId,current=>{if(current.mode!=='off')fail(409,'VALUATION_REQUIRES_INACTIVE_EXPERIMENT');if(input.expectedRevision!==current.revision)fail(409,'ROLLOUT_REVISION_CONFLICT');return {...current,currency:input.currency,unitValue:input.unitValue,unitValueKnown:true};});platform.services.rollout.cache.delete(platform.agentId);platform.audit(user.id,'unit_value_declared',{currency:input.currency,unitValue:input.unitValue,note});return send(res,200,{policy});}
+    if(route==='POST /admin/rollout/advance'){requireAdmin(user);const input=await body(req),policy=await platform.services.rollout.policy(platform.agentId);if(input.expectedRevision!==policy.revision)fail(409,'ROLLOUT_REVISION_CONFLICT');
+      if(!platform.services.shadow)fail(409,'SHADOW_EXECUTOR_NOT_CONFIGURED');const result=await platform.services.rollout.advance({agentId:platform.agentId,actor:publicUser(user)});platform.audit(user.id,'rollout_advanced',{revision:result.revision});return send(res,200,{policy:result});}
+    if(route==='POST /admin/rollout/promote'){requireAdmin(user);await body(req);const result=await platform.services.rollout.promote({agentId:platform.agentId,actor:publicUser(user)});platform.audit(user.id,'rollout_promoted',{reportDigest:result.report.digest});return send(res,200,result);}
     if(route==='GET /admin/evals'){requireAdmin(user);return send(res,200,evaluationJobs?.list() || {runs:[],capabilities:{L1:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},security:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},L2:{available:false,reasonCodes:['HUMAN_CALIBRATION_REQUIRED']},L3:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}},pareto:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}});}
     if(route==='POST /admin/evals'){requireAdmin(user);const input=await body(req);if(!evaluationJobs)fail(409,'EVALUATION_DRIVER_NOT_CONFIGURED');const result=await evaluationJobs.start(input.stage);platform.audit(user.id,'evaluation_started',{id:result.id,stage:input.stage});return send(res,202,{...result,run:result.run || result});}
     fail(404, 'ROUTE_NOT_FOUND');
@@ -658,9 +645,6 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     get baseUrl() { return appBaseUrl; },
     async handleTool(context,tool,args){if(closing || context.signal?.aborted)fail(409,'TASK_CANCELLED');const user=q('SELECT * FROM users WHERE id=?',context.ownerId);if(!user)fail(403,'PARENT_TOOL_UNAVAILABLE');const source=ownedTask(user,{threadId:context.threadId,taskId:context.taskId});if(source.status!=='running')fail(409,'TASK_NOT_RUNNING');
       if(tool==='propose_task')return proposeFor(user,source,args,{fromModel:true,signal:context.signal});
-      if(tool==='kb_search')return {documents:knowledgebase.search(args.query)};
-      if(tool==='kb_read')return {document:knowledgebase.read(args.id)};
-      if(tool==='kb_submit_revision')return proposeFor(user,source,{workflow:'kb-submit-revision',params:args,reason:args.reason},{fromModel:true,signal:context.signal});
       if(tool==='list_files'){const relative=workspacePath(args.path || '',true),directory=await safeFile(user.id,relative,{allowRoot:true});if(!(await lstat(directory)).isDirectory())fail(400,'NOT_A_DIRECTORY');return {entries:(await readdir(directory,{withFileTypes:true})).filter(item=>!item.isSymbolicLink() && (relative || ROOTS.has(item.name))).slice(0,200).map(item=>({name:item.name,type:item.isDirectory()?'directory':'file'}))};}
       fail(403,'PARENT_TOOL_UNAVAILABLE');},
     async proposeTask(context,input){if(closing || context.signal?.aborted)fail(409,'TASK_CANCELLED');const user=q('SELECT * FROM users WHERE id=?',context.ownerId);if(!user)fail(403,'PROPOSAL_PERMISSION_DENIED');const source=ownedTask(user,{threadId:context.threadId,taskId:context.taskId});return proposeFor(user,source,input,{fromModel:true,signal:context.signal});},
@@ -689,7 +673,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
         // A failed journal update must still stop all service timers and drains.
         try {
           previews.clear();
-          const cleanup = await Promise.allSettled([() => evaluationJobs?.close?.(), () => knowledgebase.close(), () => platform.close()].map(close => Promise.resolve().then(close)));
+          const cleanup = await Promise.allSettled([() => evaluationJobs?.close?.(), () => platform.close()].map(close => Promise.resolve().then(close)));
           failure ||= cleanup.find(result => result.status === 'rejected')?.reason;
           try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch (error) { failure ||= error; }
         } finally {
@@ -705,7 +689,6 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
   } catch (error) {
     // Keep the lock until any constructed service has stopped draining facts.
     const cleanup = [platform && (() => platform.close()), ownedEvaluationJobs && (() => ownedEvaluationJobs.close())].filter(Boolean);
-    try { knowledgebase?.close(); } catch {}
     if (cleanup.length) {
       void Promise.allSettled(cleanup.map(close => Promise.resolve().then(close))).finally(() => { try { db?.close(); } catch {} finally { lock.release(); } });
     } else { try { db?.close(); } catch {} finally { lock.release(); } }

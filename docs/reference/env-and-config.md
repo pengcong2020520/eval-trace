@@ -42,8 +42,6 @@
 | `EVAL_JUDGE_MODEL_REVISION` | String / unset | Expected gateway response fingerprint | Public configuration |
 | `EVAL_JUDGE_REVISION_POLICY` | Policy / response-revision | Strict response or explicit Go catalog attestation | Operator configuration |
 | `EVAL_JUDGE_CATALOG_BASE_URL` | URL / unset | Catalog sidecar base matching trusted gateway | Operator configuration |
-| `EVAL_MODEL_URL` | URL / unset | Offline DSPy model gateway | Operator configuration |
-| `EVAL_MODEL_API_KEY` | String / unset | Offline DSPy model credential | Secret |
 
 The MVP is a local replay application. Its demo accounts are demonstration data. No external model key is required or consumed.
 
@@ -56,7 +54,7 @@ The data service accepts its PostgreSQL pool, node role, shared instance ID and 
 Native details and unknown-price behavior are listed in [runtime-observability.md](runtime-observability.md). The native child receives an explicit runtime environment, not the parent's full environment. Gateway and account credentials remain in the parent.
 Go inference defaults to `https://opencode.ai/inference/go/openai/v1`. The gateway validates that exact HTTPS endpoint and model. Its public model catalog maps to the separate official `/inference/go/v1/models` endpoint. Credentials are never included in health, model metadata or receipts. See [Go setup](../guides/opencode-go.md).
 
-Live evaluation and DSPy compilation require explicit configuration. The shipped fixtures do not need these keys. Missing live variables cause failure, rather than a successful skipped stage. Credentials remain in the process environment and are excluded from report fields.
+Live evaluation requires explicit configuration. The shipped fixtures do not need these keys. Missing live variables cause failure, rather than a successful skipped stage. Credentials remain in the process environment and are excluded from report fields.
 
 Catalog attestation accepts the exact official Go HTTPS base, or an explicitly configured Go sidecar with the same judge/catalog bases as `AGENT_GATEWAY_URL` and `MODEL_BILLING_PROVIDER=opencode-go`. It never takes an endpoint from task input. With this policy, `EVAL_JUDGE_MODEL_REVISION` is the catalog canonical ID. With the default policy, it remains the response fingerprint. See [ADR-0006](../adr/0006-go-catalog-attested-judge-identity.md).
 ## Integrated deployment variables
@@ -84,6 +82,6 @@ Compose additionally uses `REDIS_PASSWORD`, `CLICKHOUSE_PASSWORD`, `MINIO_ROOT_P
 
 `APP_CALIBRATION_FILE`, `APP_RUBRIC_FILE`, `APP_LIVE_DATASET_FILE` and `APP_BASELINE_FILE` are operator-controlled paths inside the app container. They provide live calibration, rubric, human-reviewed cases and a bound baseline receipt. `EVAL_BASELINE_VARIANT` and `EVAL_CANDIDATE_VARIANT` select registered versions; their defaults are the version catalogue's stable and candidate. File locations and credentials are never accepted in an evaluation POST body.
 
-Native Go jobs use the configured parent gateway and an explicit catalogue-attested revision policy. Before/after proofs must match the admitted calibration identity. The general CLI retains response-revision as its default. Images can be exercised by native repeated L1 trials; an image-semantic text-only judge fails with IMAGE_JUDGE_CAPABILITY_REQUIRED. Missing human gold keeps L2/L3 unavailable before spending model quota.
+Native Go jobs use the configured parent gateway and an explicit catalogue-attested revision policy. Before/after proofs must match the admitted calibration identity. The general CLI retains response-revision as its default. Missing human gold keeps L2/L3 unavailable before spending model quota.
 
 `APP_EVAL_TRIAL_TIMEOUT_MS` sets the total native evaluation trial budget (default 480000 ms for both workflow steps). Fixed-slot leases renew every 60 seconds; a lost lease aborts the trial. Each native step keeps its own finite timeout.

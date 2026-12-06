@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir, lstat, chown, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, lstat, chown, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -13,6 +13,7 @@ import { createApplication } from '../app/server/application.mjs';
 import { requestComposition } from '../app/runtime/capability-tap.mjs';
 import { taskUsage, summarizeRuntimeEvidence } from '../app/eval/runner.mjs';
 import { createObservability } from '../app/observability/bridge.mjs';
+import { loadVersionedCatalogue } from '../app/agents/catalogue.mjs';
 
 const pricing = { inputPerMillion: 3, cachedInputPerMillion: 0.3, outputPerMillion: 12, currency: 'CNY' };
 const fixtureObservability = (...secrets) => createObservability({ secrets: ['fixture-parent-key-no-real-credential', ...secrets] });
@@ -57,6 +58,57 @@ test('actual locked Codex executes dynamic skill RPC and resumes its native hist
   await provider.resetOwner('alice');
   const reset = await provider.generate(input('alice', 'thread-after-reset'));
   assert.notEqual(reset.nativeThreadId, first.nativeThreadId); assert.equal(provider.runtimeInfo().length, 1);
+});
+
+test('a custom agent reads its declared skill through native execution and application validation', { timeout: 60000 }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-custom-agent-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const versions = ['1.0.0', '1.1.0'];
+  const template = JSON.parse(await readFile(new URL('../app/agents/doc-architect@1.0.0/agent.json', import.meta.url), 'utf8'));
+  for (const version of versions) {
+    const directory = path.join(root, `custom-agent@${version}`);
+    await mkdir(path.join(directory, 'skills', 'custom-analyst'), { recursive: true });
+    await writeFile(path.join(directory, 'agent.json'), JSON.stringify({ ...template, agent: { id: 'custom-agent', name: 'Custom analyst', version },
+      skills: [{ id: 'custom-analyst', path: 'skills/custom-analyst/SKILL.md' }], tools: ['skill_read', 'read_file'] }));
+    await writeFile(path.join(directory, 'role.md'), `Read custom-analyst before each answer. Return a Markdown heading. Version ${version}.`);
+    await writeFile(path.join(directory, 'skills', 'custom-analyst', 'SKILL.md'), '# Custom analyst\nGround every conclusion in the supplied text.\n');
+  }
+  await writeFile(path.join(root, 'catalogue.json'), JSON.stringify({ schemaVersion: '1.0', agentId: 'custom-agent',
+    stable: 'custom-agent@1.0.0', candidate: 'custom-agent@1.1.0', variants: Object.fromEntries(versions.map((version) => [`custom-agent@${version}`, `custom-agent@${version}/agent.json`])) }));
+  const catalogue = loadVersionedCatalogue({ root });
+  assert.equal(catalogue.agentId, 'custom-agent');
+  assert.deepEqual(catalogue.variants[catalogue.stable].skills.map(({ id }) => id), ['custom-analyst']);
+  const { provider, gateway, dataDir } = await setup(t, { gateway: { skillName: 'custom-analyst' }, provider: { catalogue } });
+  const app = createApplication({ dataDir, provider, allowDemoAccounts: true });
+  try {
+    await app.listen();
+    const request = async (route, token, method = 'GET', body) => {
+      const response = await fetch(app.baseUrl + route, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+      return { status: response.status, data: await response.json() };
+    };
+    const { data: login } = await request('/auth/login', null, 'POST', { username: 'alice', password: 'local-demo' });
+    const { data: session } = await request('/sessions', login.token, 'POST', {});
+    const taskId = 'custom-agent-case';
+    assert.equal((await request('/messages', login.token, 'POST', { threadId: session.id, clientMessageId: taskId, text: 'Analyze this text.' })).status, 202);
+    let task;
+    for (let attempt = 0; attempt < 400; attempt++) {
+      task = (await request(`/state?threadId=${session.id}`, login.token)).data.queue.jobs.find((item) => item.id === taskId);
+      if (task?.status === 'waiting') break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(task?.status, 'waiting', JSON.stringify(task));
+    assert.equal(task.tools.find((tool) => tool.name === 'skill_read')?.skillName, 'custom-analyst');
+    assert.ok(gateway.requests.some((request) => JSON.stringify(request.body.tools).includes('custom-analyst')));
+    assert.equal((await request('/workbench', login.token)).data.agent.id, 'custom-agent');
+    assert.equal((await request('/tasks/confirm', login.token, 'POST', { threadId: session.id, taskId })).status, 202);
+    for (let attempt = 0; attempt < 400; attempt++) {
+      task = (await request(`/state?threadId=${session.id}`, login.token)).data.queue.jobs.find((item) => item.id === taskId);
+      if (task?.status === 'completed') break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(task?.status, 'completed', JSON.stringify(task));
+    assert.equal(task.tools.find((tool) => tool.name === 'skill_read')?.skillName, 'custom-analyst');
+  } finally { await app.close(); }
 });
 
 test('Tap request receipts measure prompt composition without retaining request or tool text', { timeout: 60000 }, async (t) => {
@@ -312,33 +364,6 @@ test('closing a native provider settles an active generation and stops its proce
   const firstClose = provider.close(), secondClose = provider.close(); assert.equal(firstClose, secondClose); await firstClose;
   const outcome = await observed;
   assert.equal(outcome.completed, undefined); assert.equal(outcome.error.uncertain, true); assert.deepEqual(provider.runtimeInfo(), []);
-});
-
-test('actual pinned Codex turns private binary localImage into model-visible input_image', {timeout:60000}, async(t)=>{
-  const { imageAttachment, visionMetadata }=await import('./fixtures/media.mjs');
-  const metadata=visionMetadata('native-fixture-model'),attachment=imageAttachment();
-  const {provider,gateway,dataDir}=await setup(t,{provider:{supportsImages:true,modelMetadata:metadata}});
-  assert.equal(provider.model,'native-fixture-model');assert.equal(provider.capabilities['native-fixture-model'].verified,true);
-  assert.throws(()=>provider.capabilities['native-fixture-model'].inputs.push('foreign'));
-  const deltas=[];const result=await provider.generate(input('alice','image-thread',{attachments:[attachment],onDelta:delta=>deltas.push(delta),expectedDescriptorHash:provider.catalogue.hashFor(provider.catalogue.stable)}));
-  const images=gateway.requests.flatMap(r=>r.body.input||[]).flatMap(i=>i.content||[]).filter(p=>p.type==='input_image');
-  assert.ok(images.length>0);assert.ok(images.every(p=>/^data:image\/png;base64,/.test(p.image_url)));
-  const text=gateway.requests.flatMap(r=>r.body.input||[]).flatMap(i=>i.content||[]).filter(p=>p.type==='input_text').map(p=>p.text).join('\n');assert.equal(text.includes(attachment.base64Content),false);
-  const snapshot=path.join(dataDir,'native',createHash('sha256').update('alice').digest('hex').slice(0,32),'workspace',attachment.path);
-  assert.deepEqual(await readFile(snapshot),Buffer.from(attachment.base64Content,'base64'));
-  assert.ok(deltas.length);assert.equal(deltas.map(d=>d.text).join(''),result.text);assert.ok(deltas.every(d=>d.ownerId==='alice'&&d.threadId==='image-thread'&&d.nativeThreadId===result.nativeThreadId&&d.turnId&&Object.isFrozen(d)));
-  if(process.platform==='linux'&&process.getuid()===0){
-    await provider.generate(input('bob','bob-thread'));const alice=provider.runtimeInfo().find(r=>r.ownerId==='alice'),bob=provider.runtimeInfo().find(r=>r.ownerId==='bob');const stat=await lstat(snapshot);assert.equal(stat.uid,0);assert.equal(stat.gid,alice.uid);assert.equal(stat.mode&0o777,0o440);
-    await promisify(execFile)(process.execPath,['-e',"const fs=require('node:fs'),a=require('node:assert/strict');a.throws(()=>fs.readFileSync(process.argv[1]),{code:'EACCES'});",snapshot],{uid:bob.uid,gid:bob.uid,env:{}});
-  }
-});
-
-test('image read_file is refused and text-only models reject images before native dispatch', {timeout:60000},async(t)=>{
-  const { imageAttachment, visionMetadata }=await import('./fixtures/media.mjs');const attachment=imageAttachment();
-  const plain=await setup(t);await assert.rejects(plain.provider.generate(input('alice','plain',{attachments:[attachment]})),{code:'IMAGE_MODEL_UNSUPPORTED'});assert.equal(plain.gateway.requests.length,0);
-  const {provider,gateway}=await setup(t,{gateway:{readImagePath:attachment.path},provider:{supportsImages:true,modelMetadata:visionMetadata('native-fixture-model')}});
-  const result=await provider.generate(input('alice','read-image',{attachments:[attachment]}));assert.equal(result.tools.some(tool=>tool.name==='read_file'),false);
-  const outputs=gateway.requests.flatMap(r=>r.body.input||[]).filter(i=>i.type==='function_call_output');assert.ok(outputs.some(item=>JSON.stringify(item).includes('Tool execution denied')));assert.equal(JSON.stringify(outputs).includes(attachment.base64Content),false);
 });
 
 test('fast caps preserve explicit model selection and stale descriptor hashes cannot dispatch', {timeout:60000},async(t)=>{

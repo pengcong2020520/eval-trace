@@ -1,3 +1,0 @@
-{"id": "holdout-0", "source": "fixture", "source_documents": "Review holdout-0: limit 700; duplicates use SHA-256.", "user_goal": "Write the reviewed scope for holdout-0.", "must_include": ["700", "SHA-256"], "must_exclude": ["undocumented promise"]}
-{"id": "holdout-1", "source": "fixture", "source_documents": "Review holdout-1: limit 701; duplicates use SHA-256.", "user_goal": "Write the reviewed scope for holdout-1.", "must_include": ["701", "SHA-256"], "must_exclude": ["undocumented promise"]}
-{"id": "holdout-2", "source": "fixture", "source_documents": "Review holdout-2: limit 702; duplicates use SHA-256.", "user_goal": "Write the reviewed scope for holdout-2.", "must_include": ["702", "SHA-256"], "must_exclude": ["undocumented promise"]}

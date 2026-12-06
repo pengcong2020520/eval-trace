@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { assertTrustedCatalogue } from '../agents/catalogue.mjs';
-import { normalizeAttachments } from '../runtime/media.mjs';
+import { normalizeAttachments } from '../runtime/text-attachments.mjs';
 import { fail, hash, identifier, sha256, snapshotJson } from '../data/contracts.mjs';
 
 function capture(input) {

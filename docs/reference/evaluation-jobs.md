@@ -75,7 +75,7 @@ Judge billing is read from the same real HTTP responses. Verified Go cash cost, 
 
 Running and failed jobs retain the metrics available from completed arms. Counts never use trial count as a proxy. The console's run detail shows the native API count and cache hit rate, or their unavailable state.
 
-Existing annotations do not replace real calibration or a live baseline. Image cases can run through the native L1/repetition harness, with exact binary upload and immutable input checks. The current text-only judge cannot inspect images, so L2/L3 image semantic admission returns `IMAGE_JUDGE_CAPABILITY_REQUIRED`. An attachment hash is integrity evidence, not visual understanding. Real image gold and multimodal judge calibration remain outstanding.
+Existing annotations do not replace real calibration or a live baseline. L2/L3 admission requires reviewed text cases, a calibrated judge and bound live baseline evidence.
 
 Adapter input artifacts are capped at 32 MiB each and 100 business cases. All live progress and terminal failures are persisted. A failed judge request leaves its actual partial native reports and observed judge-call count visible instead of copying a prior green result.
 

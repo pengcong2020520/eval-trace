@@ -253,7 +253,7 @@ test('feedback waits for the pending action refresh and sends one acknowledged r
   } finally { releaseState(); await page.unrouteAll({ behavior: 'wait' }); }
 });
 
-test('session search and waiting feedback use server state; replay image capability stays disabled', async ({ page, context }) => {
+test('session search and waiting feedback use server state', async ({ page, context }) => {
   await login(page, 'bob');
   await runTask(page);
   await expect(page.locator('#feedback-controls')).toBeVisible();
@@ -302,49 +302,6 @@ test('stream protocol fixture restores saved fragments, rejects foreign and dupl
   await expect(page.locator('#current-reply')).toContainText('Saved stream');
   await expect(page.locator('#current-reply')).toContainText('Execution stopped');
   await expect(page.getByTestId('task-status')).toHaveText('Cancelled');
-});
-
-test('admin reviews cross-owner knowledge proposals with exact hashes; stale approval errors remain failures', async ({ page, context, baseURL }, testInfo) => {
-  await login(page, 'alice'); const sourceTaskId = await runTask(page), aliceToken = await token(page);
-  const threadId = await page.evaluate(() => localStorage.getItem('eval-trace-thread-alice'));
-  const headers = { authorization: `Bearer ${aliceToken}` }, id = 'demo-import-review';
-  const base = (await (await context.request.get(`/knowledgebase/${id}`, { headers })).json()).document;
-  const injected = '<img src=x onerror="window.proposalInjected=true">';
-  const content = base.content + `\n${injected}\nSynthetic browser-reviewed clarification.\n`;
-  const contentHash = createHash('sha256').update(content).digest('hex');
-  async function propose(text) {
-    const response = await context.request.post('/tasks/propose', { headers, data: { threadId, sourceTaskId, workflow: 'kb-submit-revision', reason: `Synthetic browser approval ${injected}`, params: { id, expectedSha256: base.sha256, expectedRevision: base.revision, content: text } } });
-    expect(response.status()).toBe(201); return (await response.json()).taskId;
-  }
-  const taskId = await propose(content), staleTaskId = await propose(base.content + '\nA competing browser-reviewed clarification.\n');
-  expect((await (await context.request.get(`/knowledgebase/${id}`, { headers })).json()).document.sha256).toBe(base.sha256);
-  await expect(page.locator('#knowledge-proposal-panel')).toBeHidden();
-  const adminContext = await context.browser().newContext({ baseURL, viewport: page.viewportSize() }), admin = await adminContext.newPage();
-  try {
-    await login(admin, 'admin'); await admin.getByRole('button', { name: 'Evaluation & rollout', exact: true }).click();
-    const card = admin.locator('.shared-proposal').filter({ hasText: taskId }), stale = admin.locator('.shared-proposal').filter({ hasText: staleTaskId });
-    await expect(card).toHaveCount(1); await expect(stale).toHaveCount(1); await expect(card).toContainText(sourceTaskId); await expect(card).toContainText(base.sha256); await expect(card).toContainText(contentHash);
-    await expect(card.getByLabel('Proposed knowledgebase content', { exact: true })).toHaveText(content);
-    await expect(card.locator('img')).toHaveCount(0); expect(await admin.evaluate(() => window.proposalInjected)).toBeUndefined();
-    await expect(card.getByRole('button', { name: 'Approve exact revision', exact: true })).toBeEnabled();
-    await card.screenshot({ path: testInfo.outputPath('knowledge-proposal-review.png') });
-    const approve = admin.waitForResponse(response => new URL(response.url()).pathname === '/admin/proposals/confirm' && response.request().method() === 'POST' && JSON.parse(response.request().postData()).taskId === taskId);
-    await card.getByRole('button', { name: 'Approve exact revision', exact: true }).click(); expect((await approve).status()).toBe(200);
-    await expect(admin.locator('#knowledge-proposal-result')).toContainText('Revision approved'); await expect(admin.locator('#knowledge-proposal-result')).toContainText(contentHash);
-    await expect(card).toHaveCount(0);
-    const actual = (await (await context.request.get(`/knowledgebase/${id}`, { headers })).json()).document;
-    expect(actual.sha256).toBe(contentHash); expect(actual.content).toBe(content); expect(actual.revision).toBe(base.revision + 1);
-    await expect(stale.getByRole('button', { name: 'Approve exact revision', exact: true })).toBeEnabled();
-    const conflict = admin.waitForResponse(response => new URL(response.url()).pathname === '/admin/proposals/confirm' && response.request().method() === 'POST' && JSON.parse(response.request().postData()).taskId === staleTaskId);
-    await stale.getByRole('button', { name: 'Approve exact revision', exact: true }).click(); expect((await conflict).status()).toBe(409);
-    await expect(admin.locator('#knowledge-proposal-result')).toContainText('Approval was not confirmed'); await expect(admin.locator('#knowledge-proposal-result')).toContainText('KB_REVISION_CONFLICT');
-    await expect(stale).toHaveCount(1);
-    expect((await (await context.request.get(`/knowledgebase/${id}`, { headers })).json()).document.sha256).toBe(contentHash);
-    expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
-    for (const value of await stale.locator('.fact-row dd').all()) { const box = await value.boundingBox(); expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(admin.viewportSize().width + 1); }
-    expect((await context.request.post('/tasks/cancel', { headers, data: { threadId, taskId: staleTaskId } })).status()).toBe(202);
-    await admin.getByRole('button', { name: 'Refresh evidence', exact: true }).click(); await expect(stale).toHaveCount(0);
-  } finally { await adminContext.close(); }
 });
 
 test('native preprovisioned login accepts an actual runtime-user username without demo credentials', async ({ page, context }, testInfo) => {

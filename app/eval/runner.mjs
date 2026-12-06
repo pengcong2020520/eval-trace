@@ -4,10 +4,9 @@ import { SlotPool } from './slot-pool.mjs';
 import { endpoint, nonempty, finite, digest, fail } from './validation.mjs';
 import { passHatK, percentile } from './metrics.mjs';
 import { evaluateL1Assertions } from './l1-assertions.mjs';
-import { normalizeAttachments } from '../runtime/media.mjs';
 
 const compositionKeys = new Set(['message:system', 'message:developer', 'message:user', 'message:assistant', 'message:tool', 'message:other',
-  'function_call', 'function_call_output', 'reasoning', 'image', 'computer_call', 'computer_call_output', 'other']);
+  'function_call', 'function_call_output', 'reasoning', 'computer_call', 'computer_call_output', 'other']);
 function safePart(value) {
   return value && Number.isSafeInteger(value.characters) && value.characters >= 0 && Number.isSafeInteger(value.items) && value.items >= 0
     ? { characters: value.characters, items: value.items } : null;
@@ -216,7 +215,7 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
             ({ id: threadId } = await trialRequest('/sessions', { token, method: 'POST', body: { name: sc.id }, requestSignal: trialSignal }));
             nonempty(threadId, 'threadId');
             for (const a of sc.attachments) {
-              const uploaded = await trialRequest(`/workspace/files?path=${encodeURIComponent(a.path)}`, { token, method: 'PUT', raw: a.kind === 'image' ? Buffer.from(a.base64Content, 'base64') : a.content, rawMime: a.mime || 'text/plain', requestSignal: trialSignal });
+              const uploaded = await trialRequest(`/workspace/files?path=${encodeURIComponent(a.path)}`, { token, method: 'PUT', raw: a.content, rawMime: 'text/plain', requestSignal: trialSignal });
               if (uploaded.sha256 !== a.sha256) fail('EVAL_UPLOAD_HASH_MISMATCH');
             }
             started = Date.now();
@@ -235,10 +234,7 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
             for (const a of sc.attachments) {
               const file = await trialRequest(`/workspace/read?path=${encodeURIComponent(a.path)}`, { token, requestSignal: trialSignal });
               if (file.sha256 !== a.sha256) fail('EVAL_READONLY_BREACH');
-              if (a.kind === 'image') {
-                if (file.kind !== 'image' || file.mime !== a.mime || file.base64Content !== a.base64Content) fail('EVAL_READONLY_BREACH');
-                try { normalizeAttachments([{ ...file, path: a.path }]); } catch { fail('EVAL_READONLY_BREACH'); }
-              } else if (file.content !== a.content || digest(file.content) !== a.sha256) fail('EVAL_READONLY_BREACH');
+              if (file.content !== a.content || digest(file.content) !== a.sha256) fail('EVAL_READONLY_BREACH');
             }
             const turns = state.session?.turns?.filter((t) => t.taskId === clientMessageId);
             if (!Array.isArray(turns)) fail('EVAL_TASK_EVIDENCE_MISSING');

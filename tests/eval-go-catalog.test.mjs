@@ -5,7 +5,6 @@ import { GO_BASE_URL, GO_CATALOG_URL, revisionContext, judgeSessionId, modelCata
 import { digest } from '../app/eval/validation.mjs';
 import { taskUsage } from '../app/eval/runner.mjs';
 import { exampleRubric } from '../app/eval/examples.mjs';
-import { spawnSync } from 'node:child_process';
 
 const model = 'deepseek-v4.1-flash', modelRevision = 'deepseek/deepseek-v4.1-flash-1017';
 const entry = { id: model, canonical_id: modelRevision, release_date: '2026-10-17', last_updated: '2026-10-17' };
@@ -41,9 +40,6 @@ test('Go catalog policy records fresh four-field proof without fabricating respo
   }
   assert.equal(mock.calls[0].opts.headers.authorization, undefined);
   assert.notEqual(judgeSessionId(exampleRubric, pair.input), judgeSessionId(exampleRubric, pair.input + ' changed'));
-  const python = spawnSync('python3', ['-c', "import importlib.util,json,sys; s=importlib.util.spec_from_file_location('c','app/eval/dspy-opt/compile_skill.py'); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); p=json.load(sys.stdin); m.validate_revision_evidence(p['evidence'],p['model'],p['revision'],'catalog-attested',p['context'],[]); print(m.digest(p['evidence']['before']['entry']))"],
-    { input: JSON.stringify({ evidence, model, revision: modelRevision, context: revisionContext(config) }), encoding: 'utf8' });
-  assert.equal(python.status, 0, python.stderr); assert.equal(python.stdout.trim(), evidence.before.digest);
 });
 test('Go catalog drift and model aliases that do not match the response fail closed', async () => {
   await assert.rejects(createBinaryJudge(config, transport({ drift: true })).evaluatePair(pair), { code: 'JUDGE_CATALOG_DRIFT' });

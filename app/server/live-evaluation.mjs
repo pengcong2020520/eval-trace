@@ -24,7 +24,7 @@ function readArtifact(filename, missingCode) {
 }
 const inputBinding = (sc) => digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments });
 const judgeInput = (sc) => JSON.stringify({ prompt: sc.prompt, revision: sc.revision,
-  attachments: sc.attachments.map((a) => ({ path: a.path, sha256: a.sha256, kind: a.kind || 'text', ...(a.mime ? { mime: a.mime } : { content: a.content }) })) });
+  attachments: sc.attachments.map((a) => ({ path: a.path, sha256: a.sha256, content: a.content })) });
 const codeOf = (error) => /^[A-Z][A-Z0-9_]{1,80}$/.test(error?.code || '') ? error.code : 'LIVE_EVALUATION_INVALID';
 
 /** Verify an actual runner receipt, rather than trusting an accuracy/cost summary. */
@@ -83,7 +83,6 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
     if (baseline?.variant !== baselineVariant || baseline.datasetSha256 !== digest(cases)) fail('LIVE_BASELINE_BINDING_INVALID');
     validateLiveReport(baseline.report, cases, baselineVariant);
     if (cases.some((sc) => sc.rubricIds.length && !sc.rubricIds.includes(rubric.id))) fail('LIVE_DATASET_RUBRIC_MISMATCH');
-    if (cases.some((sc) => sc.attachments.some((a) => a.kind === 'image'))) fail('IMAGE_JUDGE_CAPABILITY_REQUIRED');
     const timeoutMs = finite(config.timeoutMs ?? 180000, 'trial timeout', { min: 1000, max: 600000, integer: true });
     const jobTimeoutMs = finite(config.jobTimeoutMs ?? 3600000, 'job timeout', { min: timeoutMs, max: 21600000, integer: true });
     const thresholds = { minAccuracy: config.minAccuracy ?? 0.9, maxAccuracyDrop: config.maxAccuracyDrop ?? 0.01, maxCostIncrease: config.maxCostIncrease ?? 0.1, minPassHatK: config.minPassHatK ?? 0.9 };

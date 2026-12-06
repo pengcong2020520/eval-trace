@@ -13,7 +13,7 @@ In replay mode, keep the provided scenario. A request without a matching tape fa
 
 Review the outline at the waiting boundary. Confirm it, revise it or cancel it. A restarted execution displays an unconfirmed state and requires review before retrying. An unchanged delivery retry keeps its original message ID.
 
-Use the workspace selector to inspect read-only references, drafts or outputs. Reference uploads preserve original byte hashes. Images are offered only when the server advertises the capability; each image stays within 5 MiB and text within 256 KiB.
+Use the workspace selector to inspect read-only references, drafts or outputs. Reference uploads preserve original byte hashes. Text and Markdown references stay within 256 KiB.
 
 ## Bind adoption to the file you reviewed
 

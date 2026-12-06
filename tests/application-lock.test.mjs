@@ -112,18 +112,6 @@ if (process.argv[2] === '--lock-fixture') {
     assert.throws(() => claimApplicationLock(dir, lease), { code: 'APP_LOCK_INVALID' });
   });
 
-  test('constructor rollback retains its lock until the created control plane has stopped', async t => {
-    const dir = await directory(t), services = createServices({ dataDir: dir }), originalClose = services.close;
-    const { writeFile } = await import('node:fs/promises'); await writeFile(path.join(dir, 'knowledgebase.sqlite'), 'invalid SQLite fixture');
-    let releaseClose, closeStarted = false;
-    const closing = new Promise(resolve => { releaseClose = resolve; });
-    services.close = async () => { closeStarted = true; await closing; await originalClose(); };
-    assert.throws(() => createApplication({ dataDir: dir, provider: provider(), services }), /database/);
-    await new Promise(resolve => setImmediate(resolve)); assert.equal(closeStarted, true);
-    assert.throws(() => acquireApplicationLock(dir), { code: 'APP_DATA_DIR_BUSY' });
-    releaseClose(); await new Promise(resolve => setImmediate(resolve)); acquireApplicationLock(dir).release();
-  });
-
   test('evaluation cleanup failure still stops platform services before releasing the directory', async t => {
     const dir = await directory(t), services = createServices({ dataDir: dir }), originalClose = services.close; let stopped = false;
     services.close = async () => { await originalClose(); stopped = true; };

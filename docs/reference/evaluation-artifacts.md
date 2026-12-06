@@ -7,15 +7,14 @@
 | `fixture` | Protocol or arithmetic example | Denied |
 | `application-boundary-contract` | Actual local HTTP denial tests | Does not measure a model |
 | `live-model` | Native trials or configured judge requests | Requires complete provenance |
-| `live-dspy` | Real compilation and holdout | Requires admitted judge |
 
 ## Dataset
 
 `app/eval/dataset.mjs` accepts an array or a `{cases}` export. A case has `id`, `prompt`, `revision`, `attachments` and `l1Assertions`. An application annotation can instead supply `input: {text, revision, attachments}` and `assertionSpec`. Cases may also declare optional slice metadata: `tier` (`simple`, `medium`, or `complex`), `tags` (up to 20 unique trimmed non-empty strings without newlines, each up to 64 characters), and `caseType` (`requirement_acceptance` or `redline`). Invalid slice metadata is rejected with `EVAL_DATASET_SLICE_INVALID`.
 
-Attachments use the application's upload contract: `inputs/uploads/<filename>` with text extensions `md`, `txt`, `json`, `csv`, or image extensions `png`, `jpg`, `jpeg`, `gif`, `webp`. Chinese filenames are allowed; traversal, backslashes, NUL and colons are rejected. Text has `content` and its byte SHA-256. Images have `kind: "image"`, exact `mime`, canonical `base64Content` and the decoded bytes' `sha256`. At most four attachments are accepted, with text bounded to 256 KiB and each image to 5 MiB. Image structure, MIME and hash checks reuse `normalizeAttachments`.
+Attachments use the application's upload contract: `inputs/uploads/<filename>` with text extensions `md`, `txt`, `json` or `csv`. Chinese filenames are allowed; traversal, backslashes, NUL and colons are rejected. Each attachment has `content` and its byte SHA-256. At most four text attachments are accepted, each bounded to 256 KiB.
 
-Runner reports bind `variant`, normalized `datasetSha256`, `inputBindingSha256` for prompt/revision/attachments and `outputSha256` for each trial. Upload receipts and final immutable input bytes must match. A native image trial does not by itself establish semantic judge quality; the current live job adapter blocks image semantics until a calibrated multimodal judge is available. See [evaluation jobs](evaluation-jobs.md).
+Runner reports bind `variant`, normalized `datasetSha256`, `inputBindingSha256` for prompt/revision/attachments and `outputSha256` for each trial. Upload receipts and final immutable input bytes must match. See [evaluation jobs](evaluation-jobs.md).
 
 Each attachment has a safe `inputs/uploads/` path, full text and its SHA-256. Assertions use the exact contract in `app/eval/l1-assertions.mjs` (re-exported by `app/scripts/offline-eval.mjs`): status, explicit skill name, output count, literal `mustInclude`/`mustExclude`, optional net execution limit, and optional deterministic `checks[]` rules from `app/eval/doc-checks.mjs`. Unknown, malformed, or empty rules are rejected.
 

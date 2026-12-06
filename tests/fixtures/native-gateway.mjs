@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 
 function specs(body) { return (body.tools || []).flatMap((tool) => tool.type === 'namespace' ? tool.tools.map((item) => ({ ...item, namespace: tool.name })) : [tool]); }
-export async function nativeGateway({ delayMs = 0, broken = false, brokenAfter = null, brokenRequests = [], answerText = null, deltaFragments = null, readImagePath = null } = {}) {
+export async function nativeGateway({ delayMs = 0, broken = false, brokenAfter = null, brokenRequests = [], answerText = null, deltaFragments = null, readImagePath = null, skillName = 'spec-writer' } = {}) {
   const requests = [], errors = [];
   const server = createServer(async (req, res) => {
     try {
@@ -20,7 +20,7 @@ export async function nativeGateway({ delayMs = 0, broken = false, brokenAfter =
       if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
       const selectedTool = readImagePath ? specs(body).find((tool)=>tool.name==='read_file') : skill;
       const item = alreadyRead ? { type: 'message', id: randomUUID(), role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: answerText ?? `# Native protocol fixture\n500 files, SHA-256 deduplication and rollback.\n${userText.slice(0, 240)}\n`, annotations: [] }] }
-        : { type: 'function_call', id: randomUUID(), call_id: randomUUID(), name: selectedTool.name, ...(selectedTool.namespace ? { namespace: selectedTool.namespace } : {}), arguments: JSON.stringify(readImagePath ? {path:readImagePath} : { skillName: 'spec-writer' }), status: 'completed' };
+        : { type: 'function_call', id: randomUUID(), call_id: randomUUID(), name: selectedTool.name, ...(selectedTool.namespace ? { namespace: selectedTool.namespace } : {}), arguments: JSON.stringify(readImagePath ? {path:readImagePath} : { skillName }), status: 'completed' };
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const event = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
       const id = randomUUID();
