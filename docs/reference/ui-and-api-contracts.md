@@ -19,9 +19,12 @@ All data routes require a Bearer token. The server derives the owner from that t
 | `GET /workspace` | Authorized file entries and SHA-256 |
 | `GET /workspace/read?path=` | Authorized text and SHA-256 |
 | `POST /tasks/feedback` | Update rating, deduplicate failure cluster |
-| `GET /admin/queue` | Reviewer queue |
-| `POST /admin/annotations` | Save note and executable assertion |
-| `GET /admin/dataset` | Reviewed regression cases |
+| `GET /admin/queue` | Reviewer queue (`?sort=priority` ranks unlabelled items first) |
+| `GET /admin/triage/summary` | Tier 1 `knownL1Errors`, queue breakdown, and live theoretical saturation progress; administrator only |
+| `POST /admin/triage/sample-green` | Deterministically sample clean green completions (`weekly_green_audit`); administrator only |
+| `POST /admin/annotations` | Save note, saturation audit flags, and executable assertion |
+| `POST /admin/cases/verify-tdd` | Verify Red→Green L1 regression assertion and persist `tdd_status`; administrator only |
+| `GET /admin/dataset` | Reviewed regression and calibration cases |
 | `POST /admin/eval-trials` | Provision a fresh trial account and workspace; administrator only |
 | `DELETE /admin/eval-trials/:username` | Remove an idle trial account and workspace; administrator only |
 

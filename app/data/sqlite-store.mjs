@@ -49,7 +49,8 @@ export class SqliteStore {
         CREATE TABLE IF NOT EXISTS platform_usage(owner TEXT NOT NULL,id TEXT NOT NULL,task TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(owner,id),FOREIGN KEY(owner,task) REFERENCES platform_tasks(owner,id));
         CREATE TABLE IF NOT EXISTS platform_events(owner TEXT NOT NULL,task TEXT NOT NULL,key TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(owner,task,key),FOREIGN KEY(owner,task) REFERENCES platform_tasks(owner,id));
         CREATE TABLE IF NOT EXISTS workspace_facts(owner TEXT NOT NULL,path TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(owner,path));
-        CREATE TABLE IF NOT EXISTS outbox(owner TEXT NOT NULL,id TEXT NOT NULL,thread TEXT NOT NULL,step INTEGER NOT NULL,queue TEXT NOT NULL,task TEXT NOT NULL,trace TEXT NOT NULL,status TEXT NOT NULL,next INTEGER NOT NULL,lease INTEGER,data TEXT NOT NULL,PRIMARY KEY(owner,id),UNIQUE(owner,thread,task,step,queue),FOREIGN KEY(owner,thread) REFERENCES platform_sessions(owner,id),FOREIGN KEY(owner,task) REFERENCES platform_tasks(owner,id),FOREIGN KEY(owner,trace) REFERENCES platform_turns(owner,trace));`);
+        CREATE TABLE IF NOT EXISTS outbox(owner TEXT NOT NULL,id TEXT NOT NULL,thread TEXT NOT NULL,step INTEGER NOT NULL,queue TEXT NOT NULL,task TEXT NOT NULL,trace TEXT NOT NULL,status TEXT NOT NULL,next INTEGER NOT NULL,lease INTEGER,data TEXT NOT NULL,PRIMARY KEY(owner,id),UNIQUE(owner,thread,task,step,queue),FOREIGN KEY(owner,thread) REFERENCES platform_sessions(owner,id),FOREIGN KEY(owner,task) REFERENCES platform_tasks(owner,id),FOREIGN KEY(owner,trace) REFERENCES platform_turns(owner,trace));
+        CREATE TABLE IF NOT EXISTS known_l1_errors(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,task_id TEXT NOT NULL,session_id TEXT NOT NULL,step_index INTEGER NOT NULL,error_code TEXT NOT NULL,trace_id TEXT,created_ms INTEGER NOT NULL);`);
       migrateLegacyTables(this.db, dataDir, 'platform.sqlite', [
         ['sessions', 'platform_sessions', 'owner,id,data'],
         ['tasks', 'platform_tasks', 'owner,id,thread,data'],
@@ -100,6 +101,17 @@ export class SqliteStore {
     this.run('INSERT INTO workspace_facts VALUES(?,?,?) ON CONFLICT DO NOTHING', owner, fact.path, JSON.stringify(fact));
   }
   async recordWorkspaceFact(owner, fact) { return this.recordWorkspaceFactSync(owner, fact); }
+  recordKnownL1ErrorSync(owner, { taskId, sessionId, stepIndex, errorCode, traceId = null, now = Date.now() }) {
+    identifier(owner); identifier(taskId); identifier(sessionId); number(stepIndex, { integer: true });
+    if (typeof errorCode !== 'string' || !/^[A-Z][A-Z0-9_]{1,80}$/.test(errorCode)) fail('INVALID_ERROR_CODE', 400);
+    this.run('INSERT INTO known_l1_errors(id,owner_id,task_id,session_id,step_index,error_code,trace_id,created_ms) VALUES(?,?,?,?,?,?,?,?)', randomUUID(), owner, taskId, sessionId, stepIndex, errorCode, traceId, now);
+  }
+  knownL1ErrorsSummary() {
+    const rows = this.db.prepare('SELECT error_code, COUNT(*) AS count FROM known_l1_errors GROUP BY error_code ORDER BY error_code').all();
+    const byCode = {}; let total = 0;
+    for (const row of rows) { byCode[row.error_code] = row.count; total += row.count; }
+    return { total, byCode };
+  }
   enqueueSync(owner, item) {
     snapshotJson(item.snapshot); number(item.stepIndex, { integer: true });
     return this.transaction(() => {

@@ -6,6 +6,22 @@ import { validateDocChecks } from '../eval/doc-checks.mjs';
 import { createArtifactCapabilities, boundedEditDistance } from './artifact-capabilities.mjs';
 import { openDatabase } from '../data/sqlite-store.mjs';
 import { DEFAULT_WORKFLOW_STEPS } from '../agents/catalogue.mjs';
+import {
+  MAX_GREEN_AUDIT_SAMPLE_COUNT,
+  ensureTriageSchema,
+  isKnownL1Error,
+  extractFinishReason,
+  detectImplicitSignals,
+  recordKnownL1Error,
+  enqueueOrMergeTriage,
+  refreshTriageTrace,
+  recordSaturationAudit,
+  formatTriageItem,
+  rankUnlabelledQueue,
+  sampleGreenBaseline,
+  summarizeTriage,
+} from './triage.mjs';
+import { verifyCaseRedGreen } from '../eval/tdd-verify.mjs';
 import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile, lstat, readdir, realpath, rm } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
@@ -97,6 +113,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       INSERT INTO triage SELECT * FROM triage_copy; INSERT INTO cases SELECT * FROM cases_copy;
       DROP TABLE triage_copy; DROP TABLE cases_copy; COMMIT; PRAGMA foreign_keys=ON;`);
   }
+  ensureTriageSchema(db);
   const providerMode = provider.mode || 'replay';
   function transaction(fn) { db.exec('BEGIN IMMEDIATE'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } }
 
@@ -345,7 +362,8 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const finishedObservation = endObservation({ output: actual.content }); if (finishedObservation) generated.observation = finishedObservation;
       if (generated.observation) { traceId = generated.observation.traceId; spanId = generated.observation.spanId; }
       const passedChecks = [{ name: 'file-exists', passed: true }, ...(stepChecks.includes('format') ? [{ name: 'format', passed: true }] : [])];
-      result = { reply: actual.content, text: actual.content, tools: generated.tools, usage: generated.usage, ...(generated.telemetry ? { telemetry: generated.telemetry } : {}), traceId, stepId,
+      const finishReason = extractFinishReason(generated);
+      result = { reply: actual.content, text: actual.content, tools: generated.tools, usage: generated.usage, ...(generated.telemetry ? { telemetry: generated.telemetry } : {}), ...(finishReason ? { finishReason } : {}), traceId, stepId,
         artifacts: [{ path: relative, sha256: actual.sha256, size: actual.size }], checks: passedChecks, mode: providerMode,
         ...(generated.observation ? { observation: generated.observation } : {}), ...(generated.variant ? { variant: generated.variant, agentHash: generated.agentHash, nativeThreadId: generated.nativeThreadId, nativeTurnId: generated.nativeTurnId, selectedModel: generated.selectedModel, modelSource: generated.modelSource } : {}) };
     } catch (error) {
@@ -368,6 +386,18 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',task.owner_id,task.id));
       platform.turnFact(q('SELECT * FROM turns WHERE id=?',turnId));
       for(const artifact of result.artifacts || []) platform.queue(task.owner_id,'recordWorkspaceFact',artifact);
+      if (result.error) {
+        if (isKnownL1Error(result.error.code)) {
+          recordKnownL1Error(db, { ownerId: task.owner_id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, errorCode: result.error.code, traceId });
+        }
+      } else {
+        const implicitReasons = detectImplicitSignals(observedGeneration);
+        if (implicitReasons.length) {
+          enqueueOrMergeTriage(db, { ownerId: task.owner_id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId, text: '', reasons: implicitReasons, sourceBucket: 'anomaly_funnel' });
+        } else {
+          refreshTriageTrace(db, { ownerId: task.owner_id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId });
+        }
+      }
     });
     emitState(task.session_id);
   }
@@ -471,7 +501,9 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       await rm(path.join(dataDir, 'workspaces', trial.id), { recursive: true, force: true });
       transaction(() => {
         for (const table of ['outbox','platform_events','platform_usage','platform_turns','platform_tasks','platform_sessions','workspace_facts']) run(`DELETE FROM ${table} WHERE owner=?`, trial.id);
-        for (const table of ['artifact_adoptions','task_streams','feedback','triage','turns','tasks']) run(`DELETE FROM ${table} WHERE owner_id=?`, trial.id);
+        run('DELETE FROM saturation_log WHERE queue_id IN (SELECT id FROM triage WHERE owner_id=?)', trial.id);
+        run('DELETE FROM cases WHERE queue_id IN (SELECT id FROM triage WHERE owner_id=?)', trial.id);
+        for (const table of ['artifact_adoptions','task_streams','feedback','known_l1_errors','triage','turns','tasks']) run(`DELETE FROM ${table} WHERE owner_id=?`, trial.id);
         run('DELETE FROM events WHERE session_id IN (SELECT id FROM sessions WHERE owner_id=?)', trial.id);
         run('DELETE FROM sessions WHERE owner_id=?', trial.id);
         run('DELETE FROM tokens WHERE user_id=?', trial.id);
@@ -544,7 +576,16 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const input = await body(req), task = ownedTask(user, input);
       if (route === 'POST /tasks/cancel') {
         if (['completed', 'cancelled'].includes(task.status)) fail(409, 'TASK_NOT_CANCELLABLE');
-        transaction(() => { run("UPDATE tasks SET status='cancelled',updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id); platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,task.id)); platform.event(user.id,task.id,'cancel',`${route}:${task.step_index}:${task.revise_count}`); });
+        const wasActiveOrWaiting = ['queued', 'running', 'waiting'].includes(task.status);
+        const lastTurn = q('SELECT trace_id FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', user.id, task.id, task.step_index);
+        transaction(() => {
+          run("UPDATE tasks SET status='cancelled',updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+          platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,task.id));
+          platform.event(user.id,task.id,'cancel',`${route}:${task.step_index}:${task.revise_count}`);
+          if (wasActiveOrWaiting) {
+            enqueueOrMergeTriage(db, { ownerId: user.id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId: lastTurn?.trace_id || null, text: '', reasons: ['user_cancelled'], sourceBucket: 'anomaly_funnel' });
+          }
+        });
         const entry = active.get(user.id); if (entry?.taskId === task.id) entry.controller.abort();
       } else {
         if(task.status==='proposed') {
@@ -558,7 +599,12 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         transaction(() => {
           if (route === 'POST /tasks/revise') {
             if (task.revise_count >= 10) fail(409, 'REVISE_LIMIT');
+            const nextReviseCount = task.revise_count + 1;
             run("UPDATE tasks SET status='queued',revision=?,revise_count=revise_count+1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", string(input.text, 'text'), Date.now(), user.id, task.id);
+            if (nextReviseCount >= 2) {
+              const lastTurn = q('SELECT trace_id FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', user.id, task.id, task.step_index);
+              enqueueOrMergeTriage(db, { ownerId: user.id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId: lastTurn?.trace_id || null, text: '', reasons: ['revise_gte_2'], sourceBucket: 'anomaly_funnel' });
+            }
           } else if (route === 'POST /tasks/confirm') {
             const steps = workflowStepsFor(task);
             if (task.step_index + 1 < steps.length) {
@@ -609,7 +655,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const lastTurn = q('SELECT trace_id FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', user.id, task.id, task.step_index);
       transaction(() => {
         run('INSERT INTO feedback VALUES(?,?,?,?,?,?) ON CONFLICT(owner_id,task_id,step_index) DO UPDATE SET rating=excluded.rating,text=excluded.text,updated_ms=excluded.updated_ms', user.id, task.id, task.step_index, input.rating, text, Date.now());
-        if (input.rating === 'down') run("INSERT INTO triage(id,owner_id,task_id,session_id,step_index,trace_id,text,reasons_json,created_ms) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,session_id,task_id,step_index) DO UPDATE SET text=excluded.text,reasons_json=excluded.reasons_json", randomUUID(), user.id, task.id, task.session_id, task.step_index, lastTurn?.trace_id || null, text, json(['explicit_negative_feedback']), Date.now());
+        if (input.rating === 'down') enqueueOrMergeTriage(db, { ownerId: user.id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId: lastTurn?.trace_id || null, text, reasons: ['explicit_negative_feedback'], sourceBucket: 'anomaly_funnel' });
         platform.event(user.id,task.id,input.rating==='down'?'rating_down':'rating_up',`rating:${task.step_index}`);
         if(input.rating==='down' && lastTurn?.trace_id && platform.services.worker){
           const turn=q('SELECT * FROM turns WHERE trace_id=?',lastTurn.trace_id);
@@ -620,7 +666,13 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /admin/queue') {
       requireAdmin(user);
-      return send(res, 200, { items: all('SELECT * FROM triage ORDER BY created_ms,rowid').map((item) => ({ id: item.id, queueId: item.id, taskId: item.task_id, threadId: item.session_id, stepIndex: item.step_index, traceId: item.trace_id, text: item.text, reasons: parse(item.reasons_json, []), status: item.status, createdAt: item.created_ms })) });
+      const items = all('SELECT * FROM triage ORDER BY created_ms,rowid').map(formatTriageItem);
+      if (url.searchParams.get('sort') === 'priority') {
+        const rankedPending = rankUnlabelledQueue(items);
+        const annotatedItems = items.filter((item) => ['annotated', 'reviewed'].includes(item.status));
+        return send(res, 200, { items: [...rankedPending, ...annotatedItems] });
+      }
+      return send(res, 200, { items });
     }
     if (route === 'GET /admin/dataset') { requireAdmin(user); return send(res, 200, { cases: all('SELECT case_json FROM cases ORDER BY rowid').map((item) => parse(item.case_json)) }); }
     if (route === 'POST /admin/annotations') {
@@ -635,17 +687,32 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       if(!['blind','convergent'].includes(reviewMode) || (reviewMode==='blind' && input.primaryFailure) || (input.primaryFailure!==undefined && !/^F[1-5]$/.test(input.primaryFailure)))fail(400,'INVALID_REVIEW_MODE');
       if(input.mode==='convergent' && input.verdict===0 && !input.primaryFailure)fail(400,'PRIMARY_FAILURE_REQUIRED');
       if(input.secondaryTags!==undefined && (!Array.isArray(input.secondaryTags) || input.secondaryTags.length>10 || input.secondaryTags.some(tag=>typeof tag!=='string' || tag.length>80)))fail(400,'INVALID_SECONDARY_TAGS');
+      if(input.addedNewCategory!==undefined && typeof input.addedNewCategory!=='boolean')fail(400,'INVALID_REQUEST','addedNewCategory must be boolean.');
+      if(input.modifiedCategoryBoundary!==undefined && typeof input.modifiedCategoryBoundary!=='boolean')fail(400,'INVALID_REQUEST','modifiedCategoryBoundary must be boolean.');
+      const addedNewCategory = input.addedNewCategory === true;
+      const modifiedCategoryBoundary = input.modifiedCategoryBoundary === true;
       const defaultSkill = provider.catalogue?.variants?.[provider.catalogue.stable]?.skills?.[0]?.id || provider.requiredSkills?.[0];
       const assertionSpec = annotationSpec(input.assertionSpec, targetDataset, defaultSkill);
       const review={mode:reviewMode,primaryFailure:input.primaryFailure || null,secondaryTags:input.secondaryTags || [],targetDataset};
-      const contentHash = hash(json({ verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review }));
+      const contentHash = hash(json({ verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review, addedNewCategory, modifiedCategoryBoundary }));
       const existing = q('SELECT * FROM cases WHERE queue_id=?', item.id);
       if (existing) { if (existing.content_hash !== contentHash) fail(409, 'ALREADY_ANNOTATED'); return send(res, 200, { case: parse(existing.case_json), duplicate: true }); }
       const task = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', item.owner_id, item.task_id);
-      const sourceTurn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id);const capturedInput=parse(sourceTurn?.result_json).input || {text:task.prompt,revision:task.revision,attachments:parse(task.attachments_json,[])};
+      const sourceTurn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
+      const capturedInput=parse(sourceTurn?.result_json).input || {text:task.prompt,revision:task.revision,attachments:parse(task.attachments_json,[])};
+      const createdAt = Date.now();
       const reviewedCase = { id: `${targetDataset}-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
-        candidateOutput:parse(sourceTurn?.result_json).reply || parse(sourceTurn?.result_json).rejectedOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date().toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review,annotatorId:user.id, input: capturedInput, createdAt: Date.now(), evidence: providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':providerMode==='external'?'authenticated-annotation-on-external-agent':'authenticated-annotation-on-live-model' };
-      transaction(() => { run('INSERT INTO cases VALUES(?,?,?,?)', reviewedCase.id, item.id, contentHash, json(reviewedCase)); run("UPDATE triage SET status='annotated' WHERE id=?", item.id); platform.audit(user.id,'annotation_saved',{caseId:reviewedCase.id,...review}); });
+        candidateOutput:parse(sourceTurn?.result_json).reply || parse(sourceTurn?.result_json).rejectedOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date(createdAt).toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review,
+        ...(reviewMode === 'convergent' ? { addedNewCategory, modifiedCategoryBoundary } : {}),
+        tddStatus: 'unverified', annotatorId:user.id, input: capturedInput, createdAt, evidence: providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':providerMode==='external'?'authenticated-annotation-on-external-agent':'authenticated-annotation-on-live-model' };
+      transaction(() => {
+        run('INSERT INTO cases(id,queue_id,content_hash,case_json,tdd_status) VALUES(?,?,?,?,?)', reviewedCase.id, item.id, contentHash, json(reviewedCase), 'unverified');
+        run("UPDATE triage SET status='annotated',updated_ms=? WHERE id=?", createdAt, item.id);
+        if (reviewMode === 'convergent') {
+          recordSaturationAudit(db, { caseId: reviewedCase.id, queueId: item.id, reviewerId: user.id, reviewMode, verdict: input.verdict, primaryFailure: input.primaryFailure || null, addedNewCategory, modifiedCategoryBoundary, now: createdAt });
+        }
+        platform.audit(user.id,'annotation_saved',{caseId:reviewedCase.id,...review,addedNewCategory,modifiedCategoryBoundary});
+      });
       return send(res, 201, { case: reviewedCase });
     }
 
@@ -659,12 +726,112 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const existing=q('SELECT * FROM artifact_adoptions WHERE owner_id=? AND task_id=? AND path=?',user.id,task.id,input.path);
       if(existing)return send(res,200,{adopted:true,duplicate:true,sha256:existing.sha256,editDistance:existing.distance,editDistanceMethod:existing.method});
       const distance=boundedEditDistance(file.content,input.editedText ?? file.content);
-      transaction(() => { run('INSERT INTO artifact_adoptions VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',user.id,task.id,input.path,file.sha256,distance.value,distance.method,Date.now()); platform.event(user.id,task.id,'artifact_adopted',`adopt:${input.path}`,distance.value===null?{}:{editDistance:distance.value});platform.audit(user.id,'artifact_adopted',{taskId:task.id,path:input.path,sha256:file.sha256,editDistance:distance.value}); });
+      const lastTurn = q('SELECT trace_id FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', user.id, task.id, task.step_index);
+      transaction(() => {
+        run('INSERT INTO artifact_adoptions VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',user.id,task.id,input.path,file.sha256,distance.value,distance.method,Date.now());
+        platform.event(user.id,task.id,'artifact_adopted',`adopt:${input.path}`,distance.value===null?{}:{editDistance:distance.value});
+        platform.audit(user.id,'artifact_adopted',{taskId:task.id,path:input.path,sha256:file.sha256,editDistance:distance.value});
+        const adoptionReasons = detectImplicitSignals(null, { editDistance: distance.value });
+        if (adoptionReasons.length) {
+          enqueueOrMergeTriage(db, { ownerId: user.id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId: lastTurn?.trace_id || null, text: '', reasons: adoptionReasons, sourceBucket: 'anomaly_funnel' });
+        }
+      });
       return send(res,200,{adopted:true,sha256:file.sha256,editDistance:distance.value,editDistanceMethod:distance.method});
     }
     if(route.startsWith('GET /admin/queue/')){requireAdmin(user);const item=q('SELECT * FROM triage WHERE id=?',url.pathname.slice('/admin/queue/'.length));if(!item)fail(404,'QUEUE_ITEM_NOT_FOUND');
-      const task=q('SELECT * FROM tasks WHERE owner_id=? AND id=?',item.owner_id,item.task_id),turn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id);
-      return send(res,200,{item:platform.redactor.object({id:item.id,queueId:item.id,taskId:item.task_id,threadId:item.session_id,status:item.status,text:item.text,input:{text:parse(turn?.result_json).input?.text || task?.prompt,revision:parse(turn?.result_json).input?.revision ?? task?.revision,attachments:(parse(turn?.result_json).input?.attachments || []).map(({path,sha256})=>({path,sha256}))},output:parse(turn?.result_json).reply || parse(turn?.result_json).rejectedOutput || '',snapshot:turn?platform.snapshot(turn):null,source:providerMode})});}
+      const task=q('SELECT * FROM tasks WHERE owner_id=? AND id=?',item.owner_id,item.task_id);
+      const turn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
+      return send(res,200,{item:platform.redactor.object({id:item.id,queueId:item.id,taskId:item.task_id,threadId:item.session_id,stepIndex:item.step_index,status:item.status,text:item.text,reasons:parse(item.reasons_json,[]),sourceBucket:item.source_bucket || 'anomaly_funnel',input:{text:parse(turn?.result_json).input?.text || task?.prompt,revision:parse(turn?.result_json).input?.revision ?? task?.revision,attachments:(parse(turn?.result_json).input?.attachments || []).map(({path,sha256})=>({path,sha256}))},output:parse(turn?.result_json).reply || parse(turn?.result_json).rejectedOutput || '',snapshot:turn?platform.snapshot(turn):null,source:providerMode})});}
+    if (route === 'GET /admin/triage/summary') {
+      requireAdmin(user);
+      const rawMinBase = url.searchParams.get('minBase');
+      const rawWindowSize = url.searchParams.get('windowSize');
+      const opts = {};
+      if (rawMinBase !== null) {
+        const parsed = Number(rawMinBase);
+        if (!Number.isSafeInteger(parsed) || parsed < 1) fail(400, 'INVALID_REQUEST', 'minBase must be a positive integer.');
+        opts.minBase = parsed;
+      }
+      if (rawWindowSize !== null) {
+        const parsed = Number(rawWindowSize);
+        if (!Number.isSafeInteger(parsed) || parsed < 1) fail(400, 'INVALID_REQUEST', 'windowSize must be a positive integer.');
+        opts.windowSize = parsed;
+      }
+      return send(res, 200, summarizeTriage(db, opts));
+    }
+    if (route === 'POST /admin/triage/sample-green') {
+      requireAdmin(user);
+      const raw = await body(req, true);
+      let input = {};
+      if (raw.length) {
+        try {
+          const parsed = JSON.parse(raw.toString('utf8'));
+          if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') fail(400, 'INVALID_JSON');
+          input = parsed;
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          fail(400, 'INVALID_JSON');
+        }
+      }
+      const count = input.count === undefined ? 5 : input.count;
+      if (!Number.isSafeInteger(count) || count < 1 || count > MAX_GREEN_AUDIT_SAMPLE_COUNT) {
+        fail(400, 'INVALID_REQUEST', `count must be an integer between 1 and ${MAX_GREEN_AUDIT_SAMPLE_COUNT}.`);
+      }
+      const seed = input.seed === undefined ? 0 : input.seed;
+      const validSeed = (typeof seed === 'number' && Number.isSafeInteger(seed))
+        || (typeof seed === 'string' && seed.trim().length > 0 && seed.length <= 128);
+      if (!validSeed) fail(400, 'INVALID_REQUEST', 'seed must be a safe integer or nonempty string up to 128 characters.');
+      const sampled = transaction(() => {
+        const result = sampleGreenBaseline(db, { count, seed });
+        platform.audit(user.id, 'green_baseline_sampled', { count, seed: String(seed), sampledCount: result.sampledCount, alreadyQueuedCount: result.alreadyQueuedCount });
+        return result;
+      });
+      return send(res, 200, sampled);
+    }
+    if (route === 'POST /admin/cases/verify-tdd') {
+      requireAdmin(user);
+      const input = await body(req);
+      const caseId = string(input.caseId, 'caseId', 160);
+      if (input.candidateOutput !== undefined && (typeof input.candidateOutput !== 'string' || Buffer.byteLength(input.candidateOutput) > MAX_BODY)) {
+        fail(400, 'INVALID_REQUEST', 'candidateOutput must be a string within 256KiB.');
+      }
+      const row = q('SELECT * FROM cases WHERE id=?', caseId);
+      if (!row) fail(404, 'CASE_NOT_FOUND');
+      const caseRecord = parse(row.case_json);
+      if (caseRecord.targetDataset === 'calibration' || caseRecord.assertionSpec?.layer !== 'L1') {
+        fail(409, 'TDD_REQUIRES_REGRESSION_CASE');
+      }
+      const triageItem = q('SELECT * FROM triage WHERE id=?', row.queue_id);
+      const sourceTurn = (triageItem?.trace_id && q('SELECT * FROM turns WHERE trace_id=?', triageItem.trace_id))
+        || (triageItem && q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', triageItem.owner_id, triageItem.task_id, triageItem.step_index))
+        || null;
+      const turnResult = parse(sourceTurn?.result_json, {});
+      const failedOutput = turnResult.reply || turnResult.rejectedOutput || caseRecord.candidateOutput || '';
+      const failedTools = Array.isArray(turnResult.tools) && turnResult.tools.length
+        ? turnResult.tools
+        : (Array.isArray(turnResult.observedTools) ? turnResult.observedTools : []);
+      const rawStatus = sourceTurn?.status || 'completed';
+      const expectedStatus = caseRecord.assertionSpec?.expectedStatus || 'completed';
+      const failedStatus = rawStatus === 'waiting' && expectedStatus === 'completed' ? 'completed' : rawStatus;
+      const correctedOutput = input.candidateOutput !== undefined ? input.candidateOutput : caseRecord.correctedOutput;
+      const receipt = verifyCaseRedGreen(caseRecord, {
+        failedOutput,
+        failedTools,
+        failedStatus,
+        correctedOutput,
+        correctedTools: null,
+        correctedStatus: expectedStatus,
+        attachments: caseRecord.input?.attachments || [],
+        prompt: caseRecord.input?.text || '',
+      });
+      const tddStatus = receipt.passed ? 'verified_red_green' : 'failed_tdd';
+      const updatedCase = { ...caseRecord, tddStatus, tddVerifiedAt: new Date().toISOString() };
+      transaction(() => {
+        run('UPDATE cases SET tdd_status=?,case_json=? WHERE id=?', tddStatus, json(updatedCase), caseId);
+        platform.audit(user.id, 'case_tdd_verified', { caseId, tddStatus, passed: receipt.passed, reasonCode: receipt.reasonCode });
+      });
+      return send(res, 200, { caseId, tddStatus, ...receipt });
+    }
     if(route==='POST /admin/dataset/export'){requireAdmin(user);const cases=all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json));if(!cases.length)fail(409,'REVIEWED_DATASET_EMPTY');
       const dataset={schemaVersion:1,source:'reviewed-application-cases',cases};const bytes=json(dataset);platform.audit(user.id,'dataset_exported',{sampleCount:cases.length,sha256:hash(bytes)});return send(res,200,{...dataset,sha256:hash(bytes)});}
     if(route==='GET /admin/flywheel'){requireAdmin(user);return send(res,200,await platform.flywheel());}
