@@ -10,7 +10,7 @@ The reusable functions in `app/eval/ab-statistics.mjs` calculate a planning samp
 
 One person submitting many tasks still counts as one user cluster. The permutation function gives each user one vote by averaging that user's adopted-task proportion, then shuffles complete clusters. The evidence function rejects overlapping owners, duplicate tasks, open windows, unknown prices and mixed variants. Fixture analysis is explicitly labeled and cannot set `canPromote` true.
 
-These are pure analysis helpers. This repository has no traffic router, shadow execution, canary advance, emergency halt or promotion endpoint. A decision to deploy a candidate requires an external process with independently validated live evidence.
+The analysis helpers feed the single-SQLite rollout engine in `app/server/rollout.mjs`, which implements sticky canary/A-B assignment, idle shadow execution, cached emergency halt and guardrail rollback. Fixture simulation can never promote. A real deployment decision still requires an operator process with independently validated live evidence; see [the rollout playbook](../playbook/06-lightweight-rollout-and-ab.md).
 
 ## Deliver a badcase once
 

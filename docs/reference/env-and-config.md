@@ -1,51 +1,100 @@
 # Environment and configuration
 
-The default `npm start` run needs no environment file, model key or external service. It stores application state and flywheel facts in `node:sqlite` under `.data/`.
+Eval Trace starts with no environment file and progresses through four opt-in tiers. All durable application state uses built-in `node:sqlite` under `.data/`; no external database, Python runtime, or container service is configured. Keep credentials in the parent shell or a protected, ignored `.env`, never in Agent Packs or reports.
 
-| Variable | Default | Required when | Purpose |
-| --- | --- | --- | --- |
-| `APP_PROVIDER` | Auto: `native` with the three gateway variables, otherwise `replay` | Optional | Select `replay`, `native` or `external` |
-| `APP_STORAGE` | `sqlite` | Only when explicitly set | Accepts `sqlite` only; any other value fails startup |
-| `APP_DATA_DIR` | `.data` | Always | Local SQLite and owner workspace directory |
-| `APP_AGENT_DIR` | `app/agents/` | Custom agent pack | External declarative Agent Pack or catalogue root |
-| `APP_HOST` | `127.0.0.1` | Always | HTTP bind address |
-| `APP_PORT` | `4317` | Always | HTTP port |
-| `APP_TOKEN_LIMIT` | `1000000` | Always | Daily UTC dispatch token limit |
-| `APP_ADMIN_PASSWORD` | `local-demo` on loopback | Non-loopback native/external bind | Admin password, 16–512 characters when explicitly set |
-| `AGENT_GATEWAY_URL` | None | Native mode | Compatible authenticated model gateway base URL |
-| `AGENT_GATEWAY_KEY` | None | Native mode | Parent-held gateway credential |
-| `CODEX_MODEL` | None | Native mode | Configured quality model ID |
-| `CODEX_FAST_MODEL` | None | Fast scene | Optional fast model ID |
-| `EXTERNAL_AGENT_URL` | None | External webhook transport | HTTPS or loopback JSON POST endpoint |
-| `EXTERNAL_AGENT_CMD` | None | External CLI transport | Shell command reading and writing one JSON line |
-| `MODEL_INPUT_COST_PER_MILLION` | None | Local price calculation | Uncached input rate |
-| `MODEL_CACHED_INPUT_COST_PER_MILLION` | None | Local price calculation | Cached input rate |
-| `MODEL_OUTPUT_COST_PER_MILLION` | None | Local price calculation | Output rate |
-| `MODEL_PRICING_CURRENCY` | `CNY` | Local price calculation | Currency for all three rates |
-| `OTEL_TRACES_URL` | None | Remote observation delivery | OTLP HTTP receiver URL |
-| `OTEL_INGEST_TOKEN` | None | Protected OTLP receiver | Parent-held bearer token |
-| `LANGFUSE_BASE_URL` | `http://127.0.0.1:3000` | Langfuse outbox delivery | Langfuse API base URL |
-| `LANGFUSE_OTEL_BASIC_AUTH` | None | Langfuse outbox delivery | Base64 Basic credential held by parent |
-| `LANGFUSE_ANNOTATION_QUEUE_ID` | None | Langfuse outbox delivery | Verified review queue ID |
+## Tier 0 — zero-config local Replay
 
-Set all three model rates together; incomplete pricing leaves cost unknown. The native child receives a short-lived loopback capability, not `AGENT_GATEWAY_KEY` or `OTEL_INGEST_TOKEN`. `PATH` is passed through for executable lookup. `NODE_OPTIONS` is not forwarded. External mode requires exactly one of `EXTERNAL_AGENT_URL` and `EXTERNAL_AGENT_CMD`; the CLI child does not receive gateway or administrator credentials.
+Run `npm ci && npm start` with **zero environment variables**. The server listens on `127.0.0.1:4317`, mounts `app/agents/`, uses deterministic replay, and creates `.data/eval-trace.sqlite`. Demo users are `alice`, `bob`, and `admin` with `local-demo`.
 
-## Live evaluation and judge
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `APP_PROVIDER` | `native` when all three gateway variables exist, otherwise `replay` | Explicitly select `replay`, `native`, or `external` |
+| `APP_STORAGE` | `sqlite` | Optional storage assertion; any other value fails startup |
+| `APP_DATA_DIR` | `.data` | Local SQLite and owner workspaces; one serving process per directory |
+| `APP_HOST` | `127.0.0.1` | HTTP bind address |
+| `APP_PORT` | `4317` | HTTP port |
+| `APP_AGENT_DIR` | `app/agents/` | Standalone declarative pack or versioned catalogue root |
+| `APP_TOKEN_LIMIT` | `1000000` | Daily UTC dispatch token limit |
+| `APP_ADMIN_PASSWORD` | `local-demo` on loopback | Required at 16–512 characters for non-loopback native/external binds; disables demo provisioning |
 
-| Variable | Default | Required when | Purpose |
-| --- | --- | --- | --- |
-| `EVAL_APP_URL` | None | Remote native evaluation | Application under test |
-| `EVAL_AGENT_VARIANT` | None | Explicit variant trial | Trusted catalogue version |
-| `EVAL_JUDGE_URL` | None | L2 judge | Chat Completions gateway |
-| `EVAL_JUDGE_API_KEY` | None | L2 judge | Judge credential |
-| `EVAL_JUDGE_MODEL` | None | L2 judge | Exact model ID |
-| `EVAL_JUDGE_MODEL_REVISION` | Judge model ID | L2 judge | Expected response revision or declared model ID |
-| `EVAL_JUDGE_REVISION_POLICY` | `declared-model` without an explicit revision | L2 judge | `response-revision` or `declared-model` |
+Local test harnesses additionally read `BROWSER_TEST_PORT` (default `4327`), optional `BROWSER_TEST_CHANNEL=chrome`, and `CI`. They are not application runtime requirements. A second process on one data directory fails with `APP_DATA_DIR_BUSY`.
 
-The native application also reads `APP_CALIBRATION_FILE`, `APP_RUBRIC_FILE`, `APP_LIVE_DATASET_FILE`, `APP_BASELINE_FILE`, `EVAL_BASELINE_VARIANT`, `EVAL_CANDIDATE_VARIANT` and `APP_EVAL_TRIAL_TIMEOUT_MS`. These select operator-owned evidence and trusted versions; no file path or credential is accepted in an evaluation POST body. Trial timeout defaults to 480000 ms. See [evaluation jobs](evaluation-jobs.md) and [evaluation artifacts](evaluation-artifacts.md).
+## Tier 1 — live Codex Harness
 
-## External Langfuse setup and test
+Set these three variables together to auto-select native mode on macOS or Linux:
 
-`npm run observability:prepare` reads a protected `.env` and verifies or creates the score configuration and queue. It accepts `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` as an alternative to `LANGFUSE_OTEL_BASIC_AUTH`. `LANGFUSE_SETUP_BASE_URL` selects its API endpoint; otherwise `LANGFUSE_PORT` defaults to 3030 for localhost setup. The resulting `LANGFUSE_SCORE_CONFIG_ID` and `LANGFUSE_ANNOTATION_QUEUE_ID` are written to that protected file.
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AGENT_GATEWAY_URL` | None | Compatible authenticated OpenAI Responses gateway base URL |
+| `AGENT_GATEWAY_KEY` | None | Parent-held gateway credential; never forwarded into workspaces |
+| `CODEX_MODEL` | None | Quality-scene model ID accepted by the gateway |
+| `CODEX_FAST_MODEL` | None | Optional fast-scene model ID |
 
-`BROWSER_TEST_PORT` defaults to 4327 for an isolated browser test server. `BROWSER_TEST_CHANNEL=chrome` selects CI's installed Chrome; local tests use the configured Playwright browser. `CI` is read by the test runner. The application accepts only local filesystem data directories; concurrent processes on one directory fail with `APP_DATA_DIR_BUSY`.
+Native execution uses the pinned Codex harness, current OS user, read-only sandbox, and short-lived loopback capability. The parent offers controlled reads and records Gateway Tap composition, TTFT, and token receipts. The child receives `PATH` for executable lookup; `NODE_OPTIONS` is not forwarded.
+
+For priced evidence, set all three rates together:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `MODEL_INPUT_COST_PER_MILLION` | None | Uncached input token rate |
+| `MODEL_CACHED_INPUT_COST_PER_MILLION` | None | Cached input token rate |
+| `MODEL_OUTPUT_COST_PER_MILLION` | None | Output token rate |
+| `MODEL_PRICING_CURRENCY` | `CNY` | Currency shared by all rates; native pricing supports `CNY` or `USD` |
+
+Incomplete rates leave cost unknown and fail priced comparisons. Cost is `(uncached input × input rate + cached input × cached rate + output × output rate) / 1,000,000`. See [runtime observations](runtime-observability.md).
+
+## Tier 2 — calibrated L2 Judge and optional Langfuse OTEL
+
+### Binary judge and live evaluation
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `EVAL_JUDGE_URL` | None | Chat Completions judge gateway |
+| `EVAL_JUDGE_API_KEY` | None | Judge credential |
+| `EVAL_JUDGE_MODEL` | None | Exact judge model ID |
+| `EVAL_JUDGE_MODEL_REVISION` | Judge model ID | Expected response revision or declared model ID |
+| `EVAL_JUDGE_REVISION_POLICY` | `response-revision` with explicit revision, otherwise `declared-model` | Revision evidence policy |
+| `EVAL_APP_URL` | `http://127.0.0.1:4317` for live-job config | Remote application under evaluation |
+| `EVAL_AGENT_VARIANT` | None | Trusted variant for standalone runner trials |
+| `EVAL_BASELINE_VARIANT` | Catalogue stable | Trusted live baseline variant |
+| `EVAL_CANDIDATE_VARIANT` | Catalogue candidate | Trusted live candidate variant |
+| `APP_CALIBRATION_FILE` | None | Operator-owned live calibration artifact |
+| `APP_RUBRIC_FILE` | None | Binary rubric JSON with ID, version, instruction |
+| `APP_LIVE_DATASET_FILE` | None | Human-reviewed release dataset, separate from calibration |
+| `APP_BASELINE_FILE` | None | Bound prior baseline receipt used for admission |
+| `APP_EVAL_TRIAL_TIMEOUT_MS` | `480000` | Whole live trial timeout |
+
+`JUDGE_BASE_URL`, `JUDGE_API_KEY`, `JUDGE_MODEL`, `JUDGE_MODEL_REVISION`, and `JUDGE_REVISION_POLICY` are accepted aliases in the calibration/comparison clients. Prefer the `EVAL_JUDGE_*` names for a single consistent deployment contract.
+
+Run `npm run eval:calibrate` for the `N>=50`, class, two-order, TPR/TNR calibration gate. Run `npm run eval:preflight` to validate local L2/L3 admission without network calls. Evidence file paths and credentials are trusted bootstrap configuration, never evaluation POST fields. See [evaluation jobs](evaluation-jobs.md).
+
+### Optional OTEL/Langfuse delivery
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OTEL_TRACES_URL` | None | OTLP HTTP receiver URL |
+| `OTEL_INGEST_TOKEN` | None | Parent-held bearer token for a protected receiver |
+| `LANGFUSE_BASE_URL` | `http://127.0.0.1:3000` | Langfuse API base URL |
+| `LANGFUSE_OTEL_BASIC_AUTH` | None | Base64 Basic credential held by parent |
+| `LANGFUSE_ANNOTATION_QUEUE_ID` | None | Verified review queue ID; enables the outbox transport |
+| `LANGFUSE_PUBLIC_KEY` | None | Setup alternative to Basic auth |
+| `LANGFUSE_SECRET_KEY` | None | Setup alternative to Basic auth |
+| `LANGFUSE_SETUP_BASE_URL` | Langfuse base URL | Setup API endpoint override |
+| `LANGFUSE_PORT` | `3030` for localhost setup | Setup URL port fallback |
+| `LANGFUSE_SCORE_CONFIG_ID` | None | Score configuration written/read by setup |
+
+`npm run observability:prepare` uses a protected `.env` to verify optional score and queue configuration. Replay and all local evaluation gates need none of these services. Delivery semantics are in [the badcase guide](../guides/deliver-badcases-reliably.md).
+
+## Tier 3 — BYO External Agent and Custom Pack
+
+Set `APP_AGENT_DIR` to a pack/catalogue and `APP_PROVIDER=external`, then choose exactly one transport:
+
+| Variable | Default | Contract |
+| --- | --- | --- |
+| `EXTERNAL_AGENT_URL` | None | HTTPS or loopback HTTP JSON POST endpoint |
+| `EXTERNAL_AGENT_CMD` | None | Shell command reading one JSON line on stdin and writing one JSON line on stdout |
+| `APP_AGENT_DIR` | `app/agents/` | Trusted role, skills, workflow, versions, and hashes sent to the external agent |
+
+Requests contain `{prompt,step,stepConfig,revision,attachments,agent,ownerId,threadId,taskId}` and responses contain nonempty `text` with optional `tools`, `usage`, and `telemetry`. External usage is marked `external-agent`; missing usage leaves cost unavailable. CLI children run in a temporary directory without gateway or administrator credentials.
+
+Use `npm run eval:pack-upgrade -- --baseline-dir ./v1 --candidate-dir ./v2 --dataset ./cases.json --provider external` for the isolated comparison. Follow the [30-minute BYO guide](../guides/byo-agent-and-pack-upgrade.md) and [command reference](cli-commands.md) for all flags.
