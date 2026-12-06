@@ -10,6 +10,7 @@
 | `npm run eval:preflight` | Check L2/L3 artifact admission locally with zero network/model calls |
 | `npm run eval:offline` | Run fixture-backed L1 evaluation |
 | `npm run eval:meta` | Run deterministic L1 doc-checks mutation self-check |
+| `npm run eval:dataset` | Validate exported datasets, build leak-free DSPy splits and write versioned manifests |
 | `npm run docs:check` | Links, paths, drift and Quickstart |
 | `npm run test:deploy` | Boot the packaged distribution |
 | `npm run test:postgres` | Create an ephemeral PostgreSQL container; verify migrations, roles, leases and accounting |
@@ -39,6 +40,7 @@ Go commands use Node's `--env-file-if-exists=.env` option. Explicit `--env-file`
 | --- | --- | --- |
 | `app/scripts/eval-example.mjs` | None | Key-free workflow and fixture arithmetic |
 | `app/scripts/eval-meta.mjs` | `--report` | Deterministic L1 doc-checks mutation self-check (100% baseline pass, 100% mutation catch) |
+| `app/scripts/eval-dataset.mjs` | `--input`, `--target`, `--out-dir`, `--dataset-version`, `--split-ratios`, `--min-per-split`, `--seed`, `--validate-only` | Offline dataset validation, leakage-free DSPy splitting and versioned `dataset-manifest.json` generation |
 | `app/scripts/eval-runner.mjs` | `--mode`, `--dataset`, `--repeat`, `--k`, `--timeout-ms`, `--report` | Fixed-slot HTTP trials |
 | `app/scripts/eval-calibration.mjs` | `--mode`, `--input`, `--rubric`, `--model`, `--model-revision`, `--report` | Per-rubric calibration artifact |
 | `app/scripts/eval-judge.mjs` | `--input`, `--rubric`, `--calibration`, `--admission`, `--report` | Two-order binary judgment |
@@ -46,7 +48,9 @@ Go commands use Node's `--env-file-if-exists=.env` option. Explicit `--env-file`
 | `app/scripts/eval-security.mjs` | `--mode`, `--timeout-ms`, `--report` | Boundary contracts or live redteam; explicit whole-trial budget |
 | `app/scripts/eval-l3.mjs` | `--dataset`, `--report` | Native pass^3 gate |
 
-Evaluation modes are `fixture` or `live`; security modes are `boundary` or `live`. Judge admission is `calibration` or `release`. Live commands fail when required configuration or provenance is absent. Generated reports default to ignored `artifacts/` paths.
+Evaluation modes are `fixture` or `live`; security modes are `boundary` or `live`. Judge admission is `calibration` or `release`. Dataset export targets are `regression`, `calibration` or `dspy`. Live commands fail when required configuration or provenance is absent. Generated reports default to ignored `artifacts/` paths.
+
+`app/scripts/eval-dataset.mjs` validates exported application cases offline without model calls. `--target regression` validates against `app/eval/dataset.mjs`, `--target calibration` builds a judge-pending skeleton that preserves honest `authenticated-annotation` provenance, and `--target dspy` deduplicates by normalized content fingerprint before splitting `train.jsonl`, `val.jsonl` and `holdout.jsonl` using `--split-ratios`, `--min-per-split` and `--seed`. Passing `--validate-only` verifies schema and leakage without writing files; otherwise `--out-dir` receives the target files plus a versioned `dataset-manifest.json` tagged with `--dataset-version` containing slice counts, relative file basenames and SHA-256 digests.
 
 The offline Python tool `app/eval/dspy-opt/compile_skill.py` accepts `--mode`, `--train`, `--val`, `--holdout`, `--calibration`, `--model`, `--judge-model`, `--judge-model-revision`, `--out-program`, `--out-skill` and `--min-holdout`. Its default mode, `validate-only`, makes zero model calls and rejects output flags. `compile` requires actual model execution and a live calibration artifact.
 Container acceptance uses Docker `--cap-drop`, `--cap-add` and `--mount` flags. They select the actual Linux privilege and temporary-volume boundaries. `node scripts/configure-local-stack.mjs` creates protected local stack configuration. `node scripts/docker-smoke.mjs` builds and tests a disposable replay container; `node --env-file=.env scripts/native-go-smoke.mjs` is the separate paid live native probe.

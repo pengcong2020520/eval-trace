@@ -44,6 +44,9 @@
 | `EVAL_JUDGE_CATALOG_BASE_URL` | URL / unset | Catalog sidecar base matching trusted gateway | Operator configuration |
 | `EVAL_MODEL_URL` | URL / unset | Offline DSPy model gateway | Operator configuration |
 | `EVAL_MODEL_API_KEY` | String / unset | Offline DSPy model credential | Secret |
+| `EVAL_TRIAGE_REVISION_THRESHOLD` | Positive integer / 3 | Auto-enqueue task into triage when revision count meets threshold | Flywheel triage policy |
+| `EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD` | Number in (0, 1] / 0.35 | Auto-enqueue task into triage when adoption edit distance exceeds threshold | Flywheel triage policy |
+| `EVAL_POSITIVE_SAMPLE_RATE` | Number in [0, 1] / 0 | Deterministic stratified sampling rate for completed tasks without negative signals (disabled by default) | Flywheel triage policy |
 
 The MVP is a local replay application. Its demo accounts are demonstration data. No external model key is required or consumed.
 

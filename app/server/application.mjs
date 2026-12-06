@@ -5,6 +5,9 @@ import { createEvaluationJobs } from './evaluation-jobs.mjs';
 import { createControlPlane } from './control-plane.mjs';
 import { validateImage } from '../runtime/media.mjs';
 import { validateDocChecks } from '../eval/doc-checks.mjs';
+import { validateSliceMetadata } from '../eval/dataset.mjs';
+import { validateRubric } from '../eval/calibration.mjs';
+import { exportDatasetTarget } from '../eval/dataset-export.mjs';
 import { createArtifactCapabilities, boundedEditDistance } from './artifact-capabilities.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
@@ -38,9 +41,24 @@ function workspacePath(value = '', allowRoot = false) {
   return parts.join('/');
 }
 
+function parseTriageConfig(options = null) {
+  const rawRev = options?.revisionThreshold ?? process.env.EVAL_TRIAGE_REVISION_THRESHOLD;
+  const rawEdit = options?.editDistanceThreshold ?? process.env.EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD;
+  const rawRate = options?.positiveSampleRate ?? process.env.EVAL_POSITIVE_SAMPLE_RATE;
+  const revisionThreshold = rawRev === undefined || rawRev === null || rawRev === '' ? 3 : Number(rawRev);
+  if (!Number.isSafeInteger(revisionThreshold) || revisionThreshold < 1) throw new TypeError('EVAL_TRIAGE_REVISION_THRESHOLD must be a positive integer');
+  const editDistanceThreshold = rawEdit === undefined || rawEdit === null || rawEdit === '' ? 0.35 : Number(rawEdit);
+  if (!Number.isFinite(editDistanceThreshold) || editDistanceThreshold <= 0 || editDistanceThreshold > 1) throw new TypeError('EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD must be a number in (0, 1]');
+  const positiveSampleRate = rawRate === undefined || rawRate === null || rawRate === '' ? 0 : Number(rawRate);
+  if (!Number.isFinite(positiveSampleRate) || positiveSampleRate < 0 || positiveSampleRate > 1) throw new TypeError('EVAL_POSITIVE_SAMPLE_RATE must be a number in [0, 1]');
+  const positiveSampleSalt = typeof options?.positiveSampleSalt === 'string' && options.positiveSampleSalt.trim() ? options.positiveSampleSalt.trim() : 'eval-trace-positive-v1';
+  return { revisionThreshold, editDistanceThreshold, positiveSampleRate, positiveSampleSalt };
+}
+
 /** A durable, loopback-first demonstrator. It provides no Linux uid sandbox. */
-export function createApplication({ dataDir, provider, evalResetSecret = null, accounts = null, allowDemoAccounts = provider?.mode !== 'native', services = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null }) {
+export function createApplication({ dataDir, provider, evalResetSecret = null, accounts = null, allowDemoAccounts = provider?.mode !== 'native', services = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null,triage=null }) {
   if (!dataDir || typeof provider?.generate !== 'function') throw new TypeError('dataDir and provider.generate are required');
+  const triageConfig = parseTriageConfig(triage);
   dataDir = path.resolve(dataDir);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const lock = claimApplicationLock(dataDir, applicationLock);
@@ -234,6 +252,43 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     return captured;
   }
 
+  function enqueueTriage({ ownerId, sessionId, taskId, stepIndex, traceId = null, reasons = [], text = '', overwriteText = false }) {
+    const normalizedReasons = [...new Set(reasons.filter((reason) => typeof reason === 'string' && reason.trim()))];
+    if (!normalizedReasons.length) return null;
+    const safeText = platform.redactor.text(String(text || '')).slice(0, 4000);
+    const existing = q('SELECT * FROM triage WHERE owner_id=? AND session_id=? AND task_id=? AND step_index=?', ownerId, sessionId, taskId, stepIndex);
+    if (existing) {
+      const mergedReasons = [...new Set([...parse(existing.reasons_json, []), ...normalizedReasons])];
+      const nextText = overwriteText ? safeText : (existing.text || safeText);
+      const nextTraceId = traceId || existing.trace_id || null;
+      run('UPDATE triage SET trace_id=?,text=?,reasons_json=? WHERE id=?', nextTraceId, nextText, json(mergedReasons), existing.id);
+      return { id: existing.id, created: false, reasons: mergedReasons };
+    }
+    const id = randomUUID();
+    run('INSERT INTO triage(id,owner_id,task_id,session_id,step_index,trace_id,text,reasons_json,created_ms) VALUES(?,?,?,?,?,?,?,?,?)',
+      id, ownerId, taskId, sessionId, stepIndex, traceId, safeText, json(normalizedReasons), Date.now());
+    return { id, created: true, reasons: normalizedReasons };
+  }
+  function positiveSampleStratum(task) {
+    const variant = task.agent_variant || 'default';
+    const attachmentBucket = parse(task.attachments_json, []).length > 0 ? 'with-attachments' : 'text-only';
+    const revisionBucket = task.revise_count > 0 ? 'revised' : 'direct';
+    return `${variant}:${attachmentBucket}:${revisionBucket}`;
+  }
+  function shouldSamplePositive(task, stratum) {
+    if (triageConfig.positiveSampleRate <= 0) return false;
+    if (triageConfig.positiveSampleRate >= 1) return true;
+    const digestBytes = createHash('sha256').update(json({
+      salt: triageConfig.positiveSampleSalt,
+      stratum,
+      ownerId: task.owner_id,
+      sessionId: task.session_id,
+      taskId: task.id,
+      stepIndex: task.step_index,
+    })).digest();
+    return digestBytes.readUInt32BE(0) / 0x100000000 < triageConfig.positiveSampleRate;
+  }
+
   async function execute(task, controller) {
     const started = Date.now();
     run('DELETE FROM task_streams WHERE owner_id=? AND task_id=?',task.owner_id,task.id);
@@ -304,6 +359,28 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
         status, json(result), traceId, spanId, previous?.trace_id || null, previous?.span_id || null, started, elapsed);
       run('UPDATE tasks SET status=?,result_json=?,error_json=?,updated_ms=? WHERE owner_id=? AND id=?', status, json(result), result.error ? json(result.error) : null, Date.now(), task.owner_id, task.id);
       run('UPDATE sessions SET updated_ms=? WHERE id=?', Date.now(), task.session_id);
+      const autoReasons = [];
+      let autoText = '';
+      if (status === 'failed') {
+        autoReasons.push('task_failed');
+        autoText = `Task failed: ${result.error?.code || 'PROVIDER_FAILED'}`;
+      }
+      if ((status === 'waiting' || status === 'completed') && task.revise_count >= triageConfig.revisionThreshold) {
+        autoReasons.push('high_revision_count');
+        autoText = autoText || `High revision count (${task.revise_count} >= ${triageConfig.revisionThreshold})`;
+      }
+      if (autoReasons.length) {
+        enqueueTriage({ ownerId: task.owner_id, sessionId: task.session_id, taskId: task.id, stepIndex: task.step_index, traceId, reasons: autoReasons, text: autoText });
+      } else if (status === 'completed' && triageConfig.positiveSampleRate > 0) {
+        const hasNegativeSignal = !!q('SELECT id FROM triage WHERE owner_id=? AND session_id=? AND task_id=?', task.owner_id, task.session_id, task.id)
+          || !!q("SELECT 1 FROM feedback WHERE owner_id=? AND task_id=? AND rating='down'", task.owner_id, task.id);
+        if (!hasNegativeSignal) {
+          const stratum = positiveSampleStratum(task);
+          if (shouldSamplePositive(task, stratum)) {
+            enqueueTriage({ ownerId: task.owner_id, sessionId: task.session_id, taskId: task.id, stepIndex: task.step_index, traceId, reasons: ['stratified_positive_sample'], text: `Stratified positive sample (${stratum})` });
+          }
+        }
+      }
     });
     platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',task.owner_id,task.id));
     platform.turnFact(q('SELECT * FROM turns WHERE id=?',turnId));
@@ -329,7 +406,10 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
         emitState(task.session_id);
         entry.promise = execute(task, controller).catch(() => {
           if (!closing) {
-            run("UPDATE tasks SET status='failed',error_json=?,updated_ms=? WHERE owner_id=? AND id=?", json({ code: 'RUNTIME_FAILED', message: 'The local runtime failed.' }), Date.now(), task.owner_id, task.id);
+            transaction(() => {
+              run("UPDATE tasks SET status='failed',error_json=?,updated_ms=? WHERE owner_id=? AND id=?", json({ code: 'RUNTIME_FAILED', message: 'The local runtime failed.' }), Date.now(), task.owner_id, task.id);
+              enqueueTriage({ ownerId: task.owner_id, sessionId: task.session_id, taskId: task.id, stepIndex: task.step_index, reasons: ['task_failed'], text: 'Task failed: RUNTIME_FAILED' });
+            });
             emitState(task.session_id);
           }
         }).finally(() => { release();active.delete(task.owner_id); if (!closing) queueMicrotask(pump); });
@@ -343,6 +423,12 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     for await (const chunk of req) { size += chunk.length; if (size > maxBytes) fail(413, 'BODY_TOO_LARGE'); chunks.push(chunk); }
     const bytes = Buffer.concat(chunks);
     if (raw) return bytes;
+    try { const value = JSON.parse(bytes.toString('utf8')); if (!value || Array.isArray(value) || typeof value !== 'object') fail(400, 'INVALID_JSON'); return value; }
+    catch (error) { if (error instanceof HttpError) throw error; fail(400, 'INVALID_JSON'); }
+  }
+  async function optionalBody(req, maxBytes = MAX_BODY) {
+    const bytes = await body(req, true, maxBytes);
+    if (!bytes.length) return {};
     try { const value = JSON.parse(bytes.toString('utf8')); if (!value || Array.isArray(value) || typeof value !== 'object') fail(400, 'INVALID_JSON'); return value; }
     catch (error) { if (error instanceof HttpError) throw error; fail(400, 'INVALID_JSON'); }
   }
@@ -560,7 +646,9 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       const lastTurn = q('SELECT trace_id FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', user.id, task.id, task.step_index);
       transaction(() => {
         run('INSERT INTO feedback VALUES(?,?,?,?,?,?) ON CONFLICT(owner_id,task_id,step_index) DO UPDATE SET rating=excluded.rating,text=excluded.text,updated_ms=excluded.updated_ms', user.id, task.id, task.step_index, input.rating, text, Date.now());
-        if (input.rating === 'down') run("INSERT INTO triage(id,owner_id,task_id,session_id,step_index,trace_id,text,reasons_json,created_ms) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,session_id,task_id,step_index) DO UPDATE SET text=excluded.text,reasons_json=excluded.reasons_json", randomUUID(), user.id, task.id, task.session_id, task.step_index, lastTurn?.trace_id || null, text, json(['explicit_negative_feedback']), Date.now());
+        if (input.rating === 'down') {
+          enqueueTriage({ ownerId: user.id, sessionId: task.session_id, taskId: task.id, stepIndex: task.step_index, traceId: lastTurn?.trace_id || null, reasons: ['explicit_negative_feedback'], text, overwriteText: text.length > 0 });
+        }
       });
       platform.event(user.id,task.id,input.rating==='down'?'rating_down':'rating_up',`rating:${task.step_index}`);
       if(input.rating==='down' && lastTurn?.trace_id && platform.services.worker){
@@ -580,24 +668,36 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       if (!item) fail(404, 'QUEUE_ITEM_NOT_FOUND');
       if (input.verdict !== 0 && input.verdict !== 1) fail(400, 'BINARY_VERDICT_REQUIRED');
       const openNote = string(input.openNote, 'openNote', 4000), correctedOutput = string(input.correctedOutput, 'correctedOutput', 10000);
+      if(input.targetDataset && !['regression','calibration'].includes(input.targetDataset))fail(400,'INVALID_DATASET_TARGET');
+      const targetDataset = input.targetDataset || 'regression';
       const spec = input.assertionSpec;
-      if (!spec || spec.layer !== 'L1' || !['completed', 'waiting', 'failed'].includes(spec.expectedStatus) ||
-          (spec.mustReadSkill !== undefined && typeof spec.mustReadSkill !== 'boolean' && typeof spec.mustReadSkill !== 'string') ||
-          ['mustInclude', 'mustExclude'].some((key) => spec[key] !== undefined && (!Array.isArray(spec[key]) || spec[key].length > 20 || spec[key].some((value) => typeof value !== 'string' || !value || value.length > 2000))) ||
-          (spec.checks !== undefined && validateDocChecks(spec.checks).length > 0)) fail(400, 'EXECUTABLE_ASSERTION_REQUIRED');
+      const isCalibrationL2 = targetDataset === 'calibration' && spec?.layer === 'L2';
+      let assertionSpec;
+      if (isCalibrationL2) {
+        if (!['completed', 'waiting', 'failed'].includes(spec.expectedStatus)) fail(400, 'EXECUTABLE_ASSERTION_REQUIRED');
+        let rubric;
+        try { rubric = validateRubric(spec.rubric); } catch { fail(400, 'EXECUTABLE_ASSERTION_REQUIRED'); }
+        assertionSpec = { layer: 'L2', expectedStatus: spec.expectedStatus, rubric };
+      } else {
+        if (!spec || spec.layer !== 'L1' || !['completed', 'waiting', 'failed'].includes(spec.expectedStatus) ||
+            (spec.mustReadSkill !== undefined && typeof spec.mustReadSkill !== 'boolean' && typeof spec.mustReadSkill !== 'string') ||
+            ['mustInclude', 'mustExclude'].some((key) => spec[key] !== undefined && (!Array.isArray(spec[key]) || spec[key].length > 20 || spec[key].some((value) => typeof value !== 'string' || !value || value.length > 2000))) ||
+            (spec.checks !== undefined && validateDocChecks(spec.checks).length > 0)) fail(400, 'EXECUTABLE_ASSERTION_REQUIRED');
+        assertionSpec = { layer: 'L1', expectedStatus: spec.expectedStatus, ...(spec.mustReadSkill ? { mustReadSkill: spec.mustReadSkill===true?'spec-writer':spec.mustReadSkill } : {}), mustInclude: spec.mustInclude || [], mustExclude: spec.mustExclude || [], ...(spec.checks ? { checks: spec.checks } : {}) };
+      }
+      let sliceMetadata = {};
+      try { sliceMetadata = validateSliceMetadata(input); } catch { fail(400, 'INVALID_SLICE_METADATA'); }
       const reviewMode=input.mode || 'convergent';
       if(!['blind','convergent'].includes(reviewMode) || (reviewMode==='blind' && input.primaryFailure) || (input.primaryFailure!==undefined && !/^F[1-5]$/.test(input.primaryFailure)))fail(400,'INVALID_REVIEW_MODE');
       if(input.mode==='convergent' && input.verdict===0 && !input.primaryFailure)fail(400,'PRIMARY_FAILURE_REQUIRED');
       if(input.secondaryTags!==undefined && (!Array.isArray(input.secondaryTags) || input.secondaryTags.length>10 || input.secondaryTags.some(tag=>typeof tag!=='string' || tag.length>80)))fail(400,'INVALID_SECONDARY_TAGS');
-      if(input.targetDataset && !['regression','calibration'].includes(input.targetDataset))fail(400,'INVALID_DATASET_TARGET');
-      const assertionSpec = { layer: 'L1', expectedStatus: spec.expectedStatus, ...(spec.mustReadSkill ? { mustReadSkill: spec.mustReadSkill===true?'spec-writer':spec.mustReadSkill } : {}), mustInclude: spec.mustInclude || [], mustExclude: spec.mustExclude || [], ...(spec.checks ? { checks: spec.checks } : {}) };
-      const review={mode:reviewMode,primaryFailure:input.primaryFailure || null,secondaryTags:input.secondaryTags || [],targetDataset:input.targetDataset || 'regression'};
+      const review={mode:reviewMode,primaryFailure:input.primaryFailure || null,secondaryTags:input.secondaryTags || [],targetDataset,...sliceMetadata};
       const contentHash = hash(json({ verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review }));
       const existing = q('SELECT * FROM cases WHERE queue_id=?', item.id);
       if (existing) { if (existing.content_hash !== contentHash) fail(409, 'ALREADY_ANNOTATED'); return send(res, 200, { case: parse(existing.case_json), duplicate: true }); }
       const task = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', item.owner_id, item.task_id);
       const sourceTurn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id);const capturedInput=parse(sourceTurn?.result_json).input || {text:task.prompt,revision:task.revision,attachments:parse(task.attachments_json,[])};
-      const regressionCase = { id: `regression-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
+      const regressionCase = { id: `regression-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index, triageReasons: parse(item.reasons_json, []),
         candidateOutput:parse(sourceTurn?.result_json).reply || parse(sourceTurn?.result_json).rejectedOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date().toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review,annotatorId:user.id, input: capturedInput, createdAt: Date.now(), evidence: providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':'authenticated-annotation-on-live-model' };
       transaction(() => { run('INSERT INTO cases VALUES(?,?,?,?)', regressionCase.id, item.id, contentHash, json(regressionCase)); run("UPDATE triage SET status='annotated' WHERE id=?", item.id); });
       platform.audit(user.id,'annotation_saved',{caseId:regressionCase.id,...review});
@@ -618,15 +718,36 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       const existing=q('SELECT * FROM artifact_adoptions WHERE owner_id=? AND task_id=? AND path=?',user.id,task.id,input.path);
       if(existing)return send(res,200,{adopted:true,duplicate:true,sha256:existing.sha256,editDistance:existing.distance,editDistanceMethod:existing.method});
       const distance=boundedEditDistance(file.content,input.editedText ?? file.content);
-      run('INSERT INTO artifact_adoptions VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',user.id,task.id,input.path,file.sha256,distance.value,distance.method,Date.now());
+      const lastTurn = q('SELECT trace_id FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', user.id, task.id, task.step_index);
+      transaction(() => {
+        run('INSERT INTO artifact_adoptions VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',user.id,task.id,input.path,file.sha256,distance.value,distance.method,Date.now());
+        if (typeof distance.value === 'number' && Number.isFinite(distance.value) && distance.value > triageConfig.editDistanceThreshold) {
+          enqueueTriage({ ownerId: user.id, sessionId: task.session_id, taskId: task.id, stepIndex: task.step_index, traceId: lastTurn?.trace_id || null, reasons: ['high_edit_distance'], text: `High adoption edit distance (${distance.value.toFixed(3)} > ${triageConfig.editDistanceThreshold})` });
+        }
+      });
       platform.event(user.id,task.id,'artifact_adopted',`adopt:${input.path}`,distance.value===null?{}:{editDistance:distance.value});platform.audit(user.id,'artifact_adopted',{taskId:task.id,path:input.path,sha256:file.sha256,editDistance:distance.value});
       return send(res,200,{adopted:true,sha256:file.sha256,editDistance:distance.value,editDistanceMethod:distance.method});
     }
     if(route.startsWith('GET /admin/queue/')){requireAdmin(user);const item=q('SELECT * FROM triage WHERE id=?',url.pathname.slice('/admin/queue/'.length));if(!item)fail(404,'QUEUE_ITEM_NOT_FOUND');
       const task=q('SELECT * FROM tasks WHERE owner_id=? AND id=?',item.owner_id,item.task_id),turn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id);
-      return send(res,200,{item:platform.redactor.object({id:item.id,queueId:item.id,taskId:item.task_id,threadId:item.session_id,status:item.status,text:item.text,input:{text:parse(turn?.result_json).input?.text || task?.prompt,revision:parse(turn?.result_json).input?.revision ?? task?.revision,attachments:(parse(turn?.result_json).input?.attachments || []).map(({path,sha256,kind,mime})=>({path,sha256,kind,mime}))},output:parse(turn?.result_json).reply || parse(turn?.result_json).rejectedOutput || '',snapshot:turn?platform.snapshot(turn):null,source:providerMode})});}
-    if(route==='POST /admin/dataset/export'){requireAdmin(user);const cases=all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json));if(!cases.length)fail(409,'REVIEWED_DATASET_EMPTY');
-      const dataset={schemaVersion:1,source:'reviewed-application-cases',cases};const bytes=json(dataset);platform.audit(user.id,'dataset_exported',{sampleCount:cases.length,sha256:hash(bytes)});return send(res,200,{...dataset,sha256:hash(bytes)});}
+      return send(res,200,{item:platform.redactor.object({id:item.id,queueId:item.id,taskId:item.task_id,threadId:item.session_id,stepIndex:item.step_index,reasons:parse(item.reasons_json,[]),status:item.status,text:item.text,input:{text:parse(turn?.result_json).input?.text || task?.prompt,revision:parse(turn?.result_json).input?.revision ?? task?.revision,attachments:(parse(turn?.result_json).input?.attachments || []).map(({path,sha256,kind,mime})=>({path,sha256,kind,mime}))},output:parse(turn?.result_json).reply || parse(turn?.result_json).rejectedOutput || '',snapshot:turn?platform.snapshot(turn):null,source:providerMode})});}
+    if(route==='POST /admin/dataset/export'){requireAdmin(user);
+      const input = await optionalBody(req);
+      const queryTarget = url.searchParams.get('target');
+      if (queryTarget && input.target !== undefined && input.target !== queryTarget) fail(400, 'INVALID_EXPORT_TARGET', 'Query and body target mismatch.');
+      const target = input.target ?? queryTarget ?? 'all';
+      const cases=all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json));
+      if(!cases.length)fail(409,'REVIEWED_DATASET_EMPTY');
+      const exported = exportDatasetTarget(cases, {
+        target,
+        ...(input.datasetVersion !== undefined ? { datasetVersion: input.datasetVersion } : {}),
+        ...(input.ratios !== undefined ? { ratios: input.ratios } : {}),
+        ...(input.minPerSplit !== undefined ? { minPerSplit: input.minPerSplit } : {}),
+        ...(input.seed !== undefined ? { seed: input.seed } : {}),
+      });
+      const sampleCount = exported.cases?.length ?? exported.records?.length ?? exported.counts?.total ?? cases.length;
+      platform.audit(user.id,'dataset_exported',{target,sampleCount,sha256:exported.sha256});
+      return send(res,200,exported);}
     if(route==='GET /admin/flywheel'){requireAdmin(user);return send(res,200,await platform.flywheel());}
     if(route==='GET /admin/audit'){requireAdmin(user);return send(res,200,platform.auditView());}
     if(route==='GET /admin/rollout'){requireAdmin(user);return send(res,200,await platform.rolloutView());}

@@ -17,6 +17,7 @@
     "eval:preflight": "node --env-file-if-exists=.env app/scripts/eval-preflight.mjs",
     "eval:offline": "node app/scripts/offline-eval.mjs",
     "eval:meta": "node app/scripts/eval-meta.mjs",
+    "eval:dataset": "node app/scripts/eval-dataset.mjs",
     "docs:check": "node scripts/docs-check.mjs",
     "test:deploy": "node scripts/package-smoke.mjs",
     "test:postgres": "node scripts/postgres-integration.mjs",
