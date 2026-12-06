@@ -22,6 +22,7 @@ import {
   summarizeTriage,
 } from './triage.mjs';
 import { verifyCaseRedGreen } from '../eval/tdd-verify.mjs';
+import { ensureRolloutSchema, createRolloutEngine } from './rollout.mjs';
 import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile, lstat, readdir, realpath, rm } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
@@ -114,7 +115,9 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       DROP TABLE triage_copy; DROP TABLE cases_copy; COMMIT; PRAGMA foreign_keys=ON;`);
   }
   ensureTriageSchema(db);
+  ensureRolloutSchema(db);
   const providerMode = provider.mode || 'replay';
+  const rollout = createRolloutEngine({ db, provider, instanceId: hash(dataDir).slice(0, 16) });
   function transaction(fn) { db.exec('BEGIN IMMEDIATE'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } }
 
   try { transaction(() => {
@@ -527,10 +530,13 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     if (route === 'POST /sessions') {
       const input = await body(req), id = randomUUID();
       const name = input.name === undefined ? 'New evaluation session' : string(input.name, 'name', 100);
-      transaction(() => { run('INSERT INTO sessions VALUES(?,?,?,?,?)', id, user.id, name, Date.now(), Date.now()); platform.sessionFact(q('SELECT * FROM sessions WHERE id=?',id)); });
-      return send(res, 201, { id });
+      const resolved = rollout.resolveSession(user.id, user.username);
+      transaction(() => { run('INSERT INTO sessions(id,owner_id,name,created_ms,updated_ms,agent_variant,agent_hash,experiment_id,is_whitelist) VALUES(?,?,?,?,?,?,?,?,?)',
+        id, user.id, name, Date.now(), Date.now(), resolved?.variant || null, resolved?.hash || null, resolved?.experimentId || null, resolved?.isWhitelist ? 1 : 0);
+        platform.sessionFact(q('SELECT * FROM sessions WHERE id=?',id)); });
+      return send(res, 201, { id, ...(resolved ? { variant: resolved.variant, experimentId: resolved.experimentId, isWhitelist: resolved.isWhitelist } : {}) });
     }
-    if (route === 'GET /sessions') return send(res, 200, { sessions: all('SELECT * FROM sessions WHERE owner_id=? ORDER BY updated_ms DESC,rowid DESC', user.id).filter((session) => !url.searchParams.get('q') || session.name.includes(url.searchParams.get('q'))).map((session) => ({ id: session.id, name: session.name, updatedAt: session.updated_ms, replica_missing: false })) });
+    if (route === 'GET /sessions') return send(res, 200, { sessions: all('SELECT * FROM sessions WHERE owner_id=? ORDER BY updated_ms DESC,rowid DESC', user.id).filter((session) => !url.searchParams.get('q') || session.name.includes(url.searchParams.get('q'))).map((session) => ({ id: session.id, name: session.name, updatedAt: session.updated_ms, replica_missing: false, agentVariant: session.agent_variant, agentHash: session.agent_hash, experimentId: session.experiment_id, isWhitelist: Boolean(session.is_whitelist) })) });
     if (route === 'GET /state') return send(res, 200, state(ownedSession(user, url.searchParams.get('threadId'))));
     if (route === 'GET /events') {
       const session = ownedSession(user, url.searchParams.get('threadId'));
@@ -560,7 +566,10 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const requestHash = hash(json({ threadId: session.id, prompt, attachments, variant }));
       const duplicate = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', user.id, id);
       if (duplicate) { const legacy = variant === null ? hash(json({ threadId: session.id, prompt, attachments })) : null; if (duplicate.request_hash !== requestHash && duplicate.request_hash !== legacy) fail(409, 'IDEMPOTENCY_CONFLICT'); return send(res, 200, { taskId: id, duplicate: true }); }
-      const binding=await platform.binding(user.id,variant);
+      rollout.maybeAutoRollback();
+      const halted = rollout.dispatchBlock(session);
+      if (halted) return send(res, 409, halted);
+      const binding = variant ? await platform.binding(user.id, variant) : session.agent_variant ? { variant: session.agent_variant, agentHash: session.agent_hash } : await platform.binding(user.id);
       if(platform.budget(user.id).exceeded)fail(429,'BUDGET_EXHAUSTED');
       transaction(() => {
         if (q("SELECT COUNT(*) AS n FROM tasks WHERE status IN ('queued','running')").n >= 200 || q("SELECT COUNT(*) AS n FROM tasks WHERE session_id=? AND status IN ('queued','running')", session.id).n >= 100) fail(429, 'QUEUE_FULL');
@@ -569,11 +578,17 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         run('UPDATE sessions SET updated_ms=? WHERE id=?', Date.now(), session.id);
         platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,id));
       });
+      rollout.runShadow({ prompt, ownerId: user.id, activeOwners: active.size }).catch(() => {});
       emitState(session.id); queueMicrotask(pump);
       return send(res, 202, { taskId: id });
     }
     if (['POST /tasks/confirm', 'POST /tasks/revise', 'POST /tasks/cancel', 'POST /tasks/retry'].includes(route)) {
       const input = await body(req), task = ownedTask(user, input);
+      if (route !== 'POST /tasks/cancel') {
+        rollout.maybeAutoRollback();
+        const halted = rollout.dispatchBlock(q('SELECT * FROM sessions WHERE id=?', task.session_id));
+        if (halted) return send(res, 409, halted);
+      }
       if (route === 'POST /tasks/cancel') {
         if (['completed', 'cancelled'].includes(task.status)) fail(409, 'TASK_NOT_CANCELLABLE');
         const wasActiveOrWaiting = ['queued', 'running', 'waiting'].includes(task.status);
@@ -664,6 +679,25 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       });
       return send(res, 200, { queued: input.rating === 'down' });
     }
+    if (route === 'GET /admin/rollout') {
+      requireAdmin(user);
+      return send(res, 200, { ...rollout.policy(), versions: rollout.versions(), guardrails: rollout.guardrailReport(), cohort: rollout.cohortSummary() });
+    }
+    if (route === 'POST /admin/rollout') {
+      requireAdmin(user);
+      const policy = rollout.configure(await body(req));
+      platform.audit(user.id, 'rollout_configured', { mode: policy.mode, experimentId: policy.experimentId, rollbackEpoch: policy.rollbackEpoch });
+      return send(res, 200, { ...policy, versions: rollout.versions() });
+    }
+    if (route === 'POST /admin/rollout/rollback') {
+      requireAdmin(user);
+      const started = process.hrtime.bigint();
+      const result = rollout.rollback();
+      platform.audit(user.id, 'rollout_rolled_back', { rollbackEpoch: result.rollbackEpoch, blockedHashes: result.blockedHashes });
+      return send(res, 200, { ...result, elapsedMs: Number(process.hrtime.bigint() - started) / 1e6 });
+    }
+    if (route === 'GET /admin/ab-metrics') { requireAdmin(user); return send(res, 200, rollout.abMetrics()); }
+    if (route === 'POST /admin/ab-metrics/simulate') { requireAdmin(user); return send(res, 200, rollout.simulate(await body(req))); }
     if (route === 'GET /admin/queue') {
       requireAdmin(user);
       const items = all('SELECT * FROM triage ORDER BY created_ms,rowid').map(formatTriageItem);

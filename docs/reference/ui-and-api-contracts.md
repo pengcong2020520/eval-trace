@@ -25,10 +25,17 @@ All data routes require a Bearer token. The server derives the owner from that t
 | `POST /admin/annotations` | Save note, saturation audit flags, and executable assertion |
 | `POST /admin/cases/verify-tdd` | Verify Red→Green L1 regression assertion and persist `tdd_status`; administrator only |
 | `GET /admin/dataset` | Reviewed regression and calibration cases |
+| `GET /admin/rollout` | Current rollout policy, verified versions, guardrail status and cohort counts; administrator only |
+| `POST /admin/rollout` | Configure Canary/Shadow/A-B stage and thresholds; administrator only |
+| `POST /admin/rollout/rollback` | Immediate in-memory halt that bumps `rollback_epoch` and blocks the canary hash; administrator only |
+| `GET /admin/ab-metrics` | Cohort A/B evidence and guardrails, or reason codes when unavailable; administrator only |
+| `POST /admin/ab-metrics/simulate` | Fixture-only A/B analysis (`canPromote:false`); administrator only |
 | `POST /admin/eval-trials` | Provision a fresh trial account and workspace; administrator only |
 | `DELETE /admin/eval-trials/:username` | Remove an idle trial account and workspace; administrator only |
 
 Workflows are declared by the mounted Agent Pack (`1..10` steps, optional `confirm: true` review gates). The built-in `doc-architect` pack uses two steps: outline generation ends in waiting, a revision repeats the current step (at most ten times per task), and confirmation advances to final generation. Single-step direct-delivery packs (`confirm: false`) complete in one step without pausing. A completed task must have a real create-only artifact.
+
+When a rollout policy is active, `POST /sessions` resolves a sticky `agent_variant`/`agent_hash` from a SHA-256 bucket and `GET /sessions` reports it with `experimentId` and `isWhitelist`. Whitelisted owners always receive the canary version and are excluded from A/B cohorts. A halted canary hash rejects new turns with `409 {error:"CANARY_ROLLED_BACK",stableVersion}`; the halt is served from memory so it takes effect in under one millisecond. The [console API reference](platform-console-api.md) documents policy configuration, guardrail-driven rollback, cohort evidence and the fixture-only simulation endpoint.
 
 The replay catalogue is exposed by `GET /demo-scenario`. It contains the supplied request and revision. Unsupported semantic requests fail; they are never presented as a model answer.
 
