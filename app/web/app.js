@@ -1,7 +1,45 @@
-import { createConsoleViews } from './console-views.js';
+import { createConsoleViews, createI18n } from './console-views.js';
 
 const $ = (id) => document.getElementById(id);
-const app = { token: localStorage.getItem('eval-trace-token'), user: null, threadId: null, taskId: null, task: null, turns: [], attachments: [], scenario: null, timer: null, requestSeq: 0, polling: false, action: false, artifact: null, queueItem: null, view: 'work', context: {}, stream: null, streamThread: null, lastEventId: 0, streamRetry: null, sessionsSeq: 0, artifactsSignature: '', pendingMessage: null, liveReply: '', liveTask: null, liveTurn: null };
+const i18n = createI18n('eval_trace_lang');
+const t = (key, vars) => i18n.t(key, vars);
+const isZh = () => i18n.getLang() === 'zh';
+
+const app = {
+  token: localStorage.getItem('eval-trace-token'),
+  user: null,
+  threadId: null,
+  taskId: null,
+  task: null,
+  turns: [],
+  attachments: [],
+  scenario: null,
+  timer: null,
+  requestSeq: 0,
+  polling: false,
+  action: false,
+  artifact: null,
+  queueItem: null,
+  queueDetail: null,
+  queueItems: [],
+  datasetCases: [],
+  triageSummary: null,
+  lastSavedCaseId: null,
+  tddReceipts: new Map(),
+  view: 'work',
+  context: {},
+  stream: null,
+  streamThread: null,
+  lastEventId: 0,
+  streamRetry: null,
+  sessionsSeq: 0,
+  artifactsSignature: '',
+  pendingMessage: null,
+  liveReply: '',
+  liveTask: null,
+  liveTurn: null,
+  switchingUser: false,
+};
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -31,7 +69,16 @@ async function api(url, { method = 'GET', body, textBody, rawBody, mime, authent
   return data;
 }
 function storageKey(kind) { return `eval-trace-${kind}-${app.user?.username || ''}`; }
-const consoles = createConsoleViews({ $, app, api, element, notice, onContextUpdated: () => renderWorkflowSteps(app.task, app.turns.filter((turn) => !app.taskId || turn.taskId === app.taskId).at(-1)) });
+const consoles = createConsoleViews({
+  $,
+  app,
+  api,
+  element,
+  notice,
+  i18n,
+  onContextUpdated: () => renderWorkflowSteps(app.task, app.turns.filter((turn) => !app.taskId || turn.taskId === app.taskId).at(-1)),
+});
+
 let loginHealth = null;
 function configureLoginFields() {
   const demo = loginHealth?.authMode === 'demo';
@@ -42,20 +89,77 @@ function configureLoginFields() {
   if (demo) {
     $('username').setAttribute('list', 'demo-accounts');
     if (!$('password').value) $('password').value = 'local-demo';
-    $('login-mode-hint').replaceChildren(document.createTextNode('Local demo password: '), element('code', 'local-demo'), document.createTextNode('. Choose a suggested account or enter a username.'));
+    $('login-mode-hint').replaceChildren(
+      document.createTextNode(isZh() ? '本地演示密码：' : 'Local demo password: '),
+      element('code', 'local-demo'),
+      document.createTextNode(isZh() ? '。可选择预设账号或输入用户名。' : '. Choose a suggested account or enter a username.'),
+    );
   } else {
     $('username').removeAttribute('list');
     if ($('password').value === 'local-demo') $('password').value = '';
-    $('login-mode-hint').textContent = loginHealth?.authMode === 'preprovisioned' ? 'Enter the username provisioned by your operator and the password assigned to that account.' : 'The workspace mode could not be checked. Enter your assigned username and password.';
+    $('login-mode-hint').textContent = loginHealth?.authMode === 'preprovisioned'
+      ? (isZh() ? '请输入管理员为您预置的账号与密码。' : 'Enter the username provisioned by your operator and the password assigned to that account.')
+      : (isZh() ? '未能检测工作区模式，请输入分配的账号和密码。' : 'The workspace mode could not be checked. Enter your assigned username and password.');
+  }
+}
+function updateDemoSwitcher() {
+  const switcher = $('demo-user-switcher');
+  if (!switcher) return;
+  const show = app.health?.mode === 'replay' && app.health?.authMode !== 'preprovisioned';
+  switcher.hidden = !show;
+  const current = app.user?.username || '';
+  for (const name of ['alice', 'admin']) {
+    const btn = $(`switch-user-${name}`);
+    if (!btn) continue;
+    const active = current === name;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    btn.disabled = app.switchingUser;
+  }
+}
+async function switchDemoUser(username) {
+  if (app.switchingUser || app.user?.username === username) return;
+  app.switchingUser = true;
+  updateDemoSwitcher();
+  notice('');
+  try {
+    const { token, user } = await api('/auth/login', { method: 'POST', authenticated: false, body: { username, password: 'local-demo' } });
+    app.token = token;
+    localStorage.setItem('eval-trace-token', token);
+    await startSession(user, { preserveView: true });
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    app.switchingUser = false;
+    updateDemoSwitcher();
   }
 }
 async function initializeLogin() {
   try { loginHealth = await api('/health', { authenticated: false }); }
   catch { loginHealth = null; }
   app.health = loginHealth;
-  configureLoginFields(); $('login-submit').disabled = false;
+  configureLoginFields();
+  updateDemoSwitcher();
+  $('login-submit').disabled = false;
 }
 function stopEvents() { app.stream?.abort(); app.stream = null; app.streamThread = null; clearTimeout(app.streamRetry); app.streamRetry = null; }
+function clearReviewState() {
+  app.queueItem = null;
+  app.queueDetail = null;
+  app.queueItems = [];
+  app.datasetCases = [];
+  app.triageSummary = null;
+  app.lastSavedCaseId = null;
+  app.tddReceipts.clear();
+  for (const id of ['queue-context', 'review-queue', 'dataset-list', 'trace-inspector', 'last-tdd-result']) $(id)?.replaceChildren();
+  for (const id of ['open-note', 'corrected-output', 'secondary-tags', 'must-include', 'must-exclude', 'must-read-skill', 'rubric-id', 'rubric-version', 'rubric-instruction']) $(id).value = '';
+  for (const radio of document.querySelectorAll('input[name="verdict"],input[name="primary-failure"]')) radio.checked = false;
+  if ($('post-save-tdd')) $('post-save-tdd').hidden = true;
+  if ($('sample-green-result')) $('sample-green-result').textContent = '';
+  if ($('annotation-result')) $('annotation-result').textContent = '';
+  if ($('annotation-title')) $('annotation-title').textContent = t('review.selectItem');
+  if ($('save-annotation')) $('save-annotation').disabled = true;
+}
 function showLogin() {
   stopEvents(); consoles.reset();
   clearInterval(app.timer);
@@ -64,10 +168,8 @@ function showLogin() {
   app.user = null;
   app.threadId = null;
   app.task = null;
-  app.queueItem = null; app.queueDetail = null; app.context = {}; app.liveReply = ''; app.pendingMessage = null;
-  for (const id of ['queue-context', 'review-queue', 'dataset-list', 'trace-inspector']) $(id).replaceChildren();
-  for (const id of ['open-note', 'corrected-output', 'secondary-tags', 'must-include', 'must-exclude', 'must-read-skill', 'rubric-id', 'rubric-version', 'rubric-instruction']) $(id).value = '';
-  for (const radio of document.querySelectorAll('input[name="verdict"],input[name="primary-failure"]')) radio.checked = false;
+  app.context = {}; app.liveReply = ''; app.pendingMessage = null;
+  clearReviewState();
   app.requestSeq++;
   localStorage.removeItem('eval-trace-token');
   $('login-screen').hidden = false;
@@ -86,9 +188,11 @@ function setView(name) {
   if (name === 'diagnostics') { consoles.refreshTraces(); refreshReview().catch((error) => notice(error.message, true)); }
   if (name === 'eval') consoles.refreshEvaluation();
 }
-async function startSession(user) {
+async function startSession(user, { preserveView = false } = {}) {
+  const previousView = app.view;
   app.user = user;
-  stopEvents(); consoles.reset(); app.artifactsSignature = ''; app.lastEventId = 0;
+  stopEvents(); consoles.reset(); clearReviewState();
+  app.artifactsSignature = ''; app.lastEventId = 0;
   app.taskId = null;
   app.task = null;
   app.turns = [];
@@ -99,24 +203,42 @@ async function startSession(user) {
   renderTask(null, []);
   app.threadId = localStorage.getItem(storageKey('thread'));
   app.attachments = [];
-  app.queueItem = null;
   $('viewer-name').textContent = `${user.username}${user.role === 'admin' ? ' · admin' : ''}`;
   $('review-tab').hidden = user.role !== 'admin';
   $('eval-tab').hidden = user.role !== 'admin';
   $('admin-review-section').hidden = user.role !== 'admin';
+  updateDemoSwitcher();
   $('login-screen').hidden = true;
   $('workbench').hidden = false;
   $('feedback-result').textContent = '';
   notice('');
-  setView('work');
+  const targetView = preserveView && (previousView === 'work' || previousView === 'diagnostics' || (previousView === 'eval' && user.role === 'admin'))
+    ? previousView
+    : 'work';
+  app.view = targetView;
+  $('work-view').hidden = targetView !== 'work';
+  $('review-view').hidden = targetView !== 'diagnostics';
+  $('eval-view').hidden = targetView !== 'eval';
+  $('work-tab').classList.toggle('active', targetView === 'work');
+  $('diagnostics-tab').classList.toggle('active', targetView === 'diagnostics');
+  $('eval-tab').classList.toggle('active', targetView === 'eval');
   app.scenario = await api('/demo-scenario', { authenticated: false });
   await consoles.refreshContext();
   $('prompt').value = app.scenario.prompt || '';
   $('revision-text').value = app.scenario.revision || '';
   renderAttachments();
   await refreshSessions();
+  if (targetView === 'diagnostics') {
+    await Promise.allSettled([consoles.refreshTraces(), refreshReview()]);
+  } else if (targetView === 'eval' && user.role === 'admin') {
+    await consoles.refreshEvaluation();
+  }
   clearInterval(app.timer);
-  app.timer = setInterval(() => { if (!app.token) return; if (app.view === 'work') { refreshState().catch((error) => notice(error.message, true)); consoles.refreshContext().catch((error) => notice(error.message, true)); } if (app.view === 'eval') consoles.refreshEvaluation(); }, 2500);
+  app.timer = setInterval(() => {
+    if (!app.token) return;
+    if (app.view === 'work') { refreshState().catch((error) => notice(error.message, true)); consoles.refreshContext().catch((error) => notice(error.message, true)); }
+    if (app.view === 'eval') consoles.refreshEvaluation();
+  }, 2500);
 }
 async function refreshSessions() {
   const seq = ++app.sessionsSeq, query = $('session-search').value;
@@ -142,9 +264,9 @@ async function refreshSessions() {
     });
     $('session-list').append(button);
   }
-  if (!sessions.length) $('session-list').append(element('p', 'No sessions yet. Use + to start.', 'empty-message'));
+  if (!sessions.length) $('session-list').append(element('p', t('work.noSessions'), 'empty-message'));
   const selected = sessions.find((session) => session.id === app.threadId);
-  if (selected || !app.threadId) $('session-title').textContent = selected?.name || 'Start with a session';
+  if (selected || !app.threadId) $('session-title').textContent = selected?.name || t('work.startSession');
   if (selected || !app.threadId) { $('replica-alert').hidden = selected?.replica_missing !== true; $('replica-alert').textContent = selected?.replica_missing ? 'The replica reports missing tail data. Review the last consistent artifact before continuing.' : ''; }
   if (app.threadId) {
     localStorage.setItem(storageKey('thread'), app.threadId);
@@ -240,6 +362,11 @@ const DEFAULT_WORKFLOW_STEPS = [
   { id: 'outline', label: 'Outline & review', confirm: true },
   { id: 'final', label: 'Final artifact', confirm: false },
 ];
+function stepLabelText(step) {
+  if (step.id === 'outline') return t('work.stepOutline');
+  if (step.id === 'final') return t('work.stepFinal');
+  return step.label || step.id;
+}
 function renderWorkflowSteps(task, latest) {
   const list = $('workflow-steps');
   if (!list) return;
@@ -255,19 +382,28 @@ function renderWorkflowSteps(task, latest) {
     else if (step.id === 'final') item.id = 'deliver-step';
     item.dataset.stepId = step.id;
     item.classList.toggle('current', index === activeIndex);
-    item.append(element('span', String(index + 1).padStart(2, '0')), document.createTextNode(` ${step.label || step.id}`));
+    item.append(element('span', String(index + 1).padStart(2, '0')), document.createTextNode(` ${stepLabelText(step)}`));
     list.append(item);
   });
   const currentStep = steps[activeIndex] || steps[0];
   const nextIsFinal = activeIndex + 1 >= steps.length - 1;
-  $('confirm-task').textContent = nextIsFinal ? 'Confirm & finish' : 'Confirm & continue';
-  $('revise-task').textContent = currentStep?.id === 'outline' ? 'Revise outline' : `Revise ${currentStep?.id || 'step'}`;
+  $('confirm-task').textContent = nextIsFinal ? t('work.confirmFinish') : t('work.confirmContinue');
+  $('revise-task').textContent = currentStep?.id === 'outline' ? t('work.reviseOutline') : t('work.reviseStep', { step: currentStep?.id || 'step' });
 }
 function renderTask(task, turns) {
   app.task = task;
   app.turns = turns;
-  const labels = { running: 'Running', queued: 'Queued', waiting: 'Waiting for review', completed: 'Completed', cancelled: 'Cancelled', failed: 'Failed', unconfirmed: 'Needs confirmation', 'needs-review': 'Needs review' };
-  $('task-status').textContent = labels[task?.status] || 'Ready';
+  const labels = {
+    running: t('status.running'),
+    queued: t('status.queued'),
+    waiting: t('status.waiting'),
+    completed: t('status.completed'),
+    cancelled: t('status.cancelled'),
+    failed: t('status.failed'),
+    unconfirmed: t('status.unconfirmed'),
+    'needs-review': t('status.needsReview'),
+  };
+  $('task-status').textContent = labels[task?.status] || t('status.ready');
   $('task-status').className = `pill ${task?.status || ''}`;
   const attempts = turns.filter((turn) => !app.taskId || turn.taskId === app.taskId);
   const latest = attempts.at(-1);
@@ -286,8 +422,12 @@ function renderTask(task, turns) {
   $('review-controls').hidden = task?.status !== 'waiting';
   $('feedback-controls').hidden = !['waiting', 'completed', 'failed', 'needs-review'].includes(task?.status);
   $('recovery-controls').hidden = !['failed', 'needs-review', 'unconfirmed'].includes(task?.status);
-  $('recovery-message').textContent = task?.status === 'unconfirmed' ? 'The server restarted during execution. Check the workspace before retrying; work is not silently dispatched again.' : 'The last step did not meet its contract. Review the reported failure before retrying.';
-  $('revision-count').textContent = `${Number(task?.reviseCount || 0)} of 10 revisions used${app.context.mode === 'replay' ? ' · Only the included revision has a matching tape.' : ''}`;
+  $('recovery-message').textContent = task?.status === 'unconfirmed'
+    ? (isZh() ? '服务端在执行期间重启，重试前请先核查工作区，系统不会静默重放。' : 'The server restarted during execution. Check the workspace before retrying; work is not silently dispatched again.')
+    : (isZh() ? '上一步未满足执行契约，重试前请先检查报错信息。' : 'The last step did not meet its contract. Review the reported failure before retrying.');
+  $('revision-count').textContent = isZh()
+    ? `已使用 ${Number(task?.reviseCount || 0)} / 10 次修订${app.context.mode === 'replay' ? ' · 回放模式仅内置修订具备匹配磁带。' : ''}`
+    : `${Number(task?.reviseCount || 0)} of 10 revisions used${app.context.mode === 'replay' ? ' · Only the included revision has a matching tape.' : ''}`;
   $('revise-task').disabled = app.action || Number(task?.reviseCount || 0) >= 10;
   $('confirm-task').disabled = app.action;
   $('cancel-task').disabled = app.action;
@@ -376,7 +516,7 @@ async function refreshArtifacts() {
     $('artifact-list').append(button);
   }
   if (!files.length) {
-    $('artifact-list').append(element('p', 'The final file appears here after confirmation.', 'empty-message'));
+    $('artifact-list').append(element('p', t('artifacts.empty'), 'empty-message'));
     $('artifact-preview').hidden = true;
     app.artifact = null;
   } else if (preferred && files.some((file) => (file.path || `${area}/${file.name}`) === preferred)) {
@@ -396,7 +536,7 @@ async function showArtifact(path) {
   $('download-artifact').disabled = typeof artifact.content !== 'string';
   updateArtifactActions();
   $('adoption-result').textContent = '';
-  $('signed-preview-panel').hidden = true; $('preview-frame').src = 'about:blank';
+  $('signed-preview-panel').hidden = true; $('preview-frame').removeAttribute('src');
 }
 async function action(operation) {
   if (app.action) return;
@@ -407,9 +547,98 @@ async function action(operation) {
   catch (error) { notice(app.pendingMessage ? `${error.message} · Delivery is not acknowledged; an unchanged retry reuses its message ID.` : error.message, true); }
   finally { app.action = false; renderTask(app.task, app.turns); }
 }
-async function refreshReview() {
-  if (app.user?.role !== 'admin') return;
-  const [{ items = [] }, { cases = [] }] = await Promise.all([api('/admin/queue'), api('/admin/dataset')]);
+
+function tddBadgeInfo(status, receipt = null) {
+  const effective = receipt?.tddStatus || status || 'unverified';
+  if (effective === 'verified_red_green') {
+    return { cls: 'badge badge-ok', label: t('tdd.verified'), status: effective };
+  }
+  if (effective === 'failed_tdd') {
+    if (receipt?.reasonCode === 'ASSERTION_TOO_WEAK_PASSED_ON_BADCASE') {
+      return { cls: 'badge badge-danger', label: t('tdd.redFailed'), status: effective };
+    }
+    if (receipt?.reasonCode === 'ASSERTION_REJECTED_CORRECTED_OUTPUT') {
+      return { cls: 'badge badge-danger', label: t('tdd.greenFailed'), status: effective };
+    }
+    return { cls: 'badge badge-danger', label: t('tdd.failed'), status: effective };
+  }
+  return { cls: 'badge badge-info', label: t('tdd.unverified'), status: 'unverified' };
+}
+
+function renderTddReceipt(target, receipt) {
+  if (!target) return;
+  target.replaceChildren();
+  if (!receipt) return;
+  const info = tddBadgeInfo(receipt.tddStatus, receipt);
+  const badge = element('span', info.label, info.cls);
+  badge.dataset.tddStatus = info.status;
+  target.append(badge);
+  const detailParts = [];
+  detailParts.push(`Red (badcase): ${receipt.redLightCaughtFailure ? 'caught failure' : 'passed unexpectedly'}`);
+  detailParts.push(`Green (fix): ${receipt.greenLightPassedFix ? 'passed' : 'rejected fix'}`);
+  if (receipt.reasonCode) detailParts.push(`reasonCode: ${receipt.reasonCode}`);
+  if (receipt.green?.failures?.length) detailParts.push(`Green failures: ${receipt.green.failures.join('; ')}`);
+  target.append(element('span', detailParts.join(' · '), 'small muted'));
+}
+
+async function runVerifyTdd(caseId, button, resultTarget) {
+  if (!caseId) return;
+  if (button) button.disabled = true;
+  if (resultTarget) resultTarget.replaceChildren(element('span', t('tdd.verifying'), 'small muted'));
+  try {
+    const receipt = await api('/admin/cases/verify-tdd', { method: 'POST', body: { caseId } });
+    app.tddReceipts.set(caseId, receipt);
+    renderTddReceipt(resultTarget, receipt);
+    await refreshReview();
+  } catch (error) {
+    if (resultTarget) resultTarget.replaceChildren(element('span', error.message, 'small danger'));
+    else notice(error.message, true);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function renderTriageSummary(summary) {
+  app.triageSummary = summary;
+  if (!summary) return;
+  const sat = summary.saturation || {};
+  const streak = Number(sat.consecutiveCleanReviews || 0);
+  const target = Math.max(1, Number(sat.windowSize || 18));
+  const base = Number(sat.totalConvergentReviews || 0);
+  const minBase = Math.max(1, Number(sat.minBase || 30));
+  const percent = Math.max(0, Math.min(100, Math.round((streak / target) * 100)));
+
+  if ($('saturation-progress-text')) {
+    $('saturation-progress-text').textContent = t('triage.streakProgress', { streak, target, base, minBase });
+  }
+  const badge = $('saturation-badge');
+  if (badge) {
+    badge.textContent = sat.saturated ? t('triage.saturated') : t('triage.converging');
+    badge.className = sat.saturated ? 'pill' : 'pill subtle';
+  }
+  const bar = $('saturation-bar');
+  if (bar) {
+    bar.setAttribute('aria-valuemax', String(target));
+    bar.setAttribute('aria-valuenow', String(streak));
+  }
+  if ($('saturation-bar-fill')) $('saturation-bar-fill').style.width = `${percent}%`;
+  if ($('saturation-reason')) $('saturation-reason').textContent = sat.reason || '';
+
+  const tier1 = summary.knownL1Errors || { total: 0, byCode: {} };
+  const tier1Codes = Object.entries(tier1.byCode || {}).map(([code, n]) => `${code}:${n}`).slice(0, 3).join(' · ');
+  if ($('funnel-tier1-count')) $('funnel-tier1-count').textContent = String(tier1.total ?? 0);
+  if ($('funnel-tier1-detail')) $('funnel-tier1-detail').textContent = tier1Codes || t('triage.tier1Auto');
+
+  const q = summary.queue || { pending: 0, annotated: 0, byBucket: {} };
+  const byBucket = q.byBucket || {};
+  if ($('funnel-tier2-count')) $('funnel-tier2-count').textContent = String(byBucket.anomaly_funnel ?? 0);
+  if ($('funnel-tier2-detail')) $('funnel-tier2-detail').textContent = t('triage.tier2Detail', { pending: q.pending ?? 0, annotated: q.annotated ?? 0 });
+  if ($('funnel-tier3-count')) $('funnel-tier3-count').textContent = String(byBucket.weekly_green_audit ?? 0);
+}
+
+function renderQueueAndDataset() {
+  const items = app.queueItems || [];
+  const cases = app.datasetCases || [];
   $('queue-count').textContent = items.length;
   $('review-queue').replaceChildren();
   for (const item of items) {
@@ -417,10 +646,19 @@ async function refreshReview() {
     const button = element('button', undefined, `queue-item${id === (app.queueItem?.queueId || app.queueItem?.id) ? ' active' : ''}`);
     button.type = 'button';
     button.setAttribute('aria-label', `Review feedback ${id}`);
-    button.append(element('strong', ['reviewed', 'annotated'].includes(item.status) ? 'Reviewed feedback' : 'Feedback needs a review'), element('span', `Task ${item.taskId || item.task_id || ''}`), element('span', Array.isArray(item.reasons) ? item.reasons.join(', ') : item.reason || item.triageReason || 'Negative feedback'));
+    button.append(
+      element('strong', ['reviewed', 'annotated'].includes(item.status) ? t('review.reviewedItem') : t('review.pendingItem')),
+      element('span', `Task ${item.taskId || item.task_id || ''}`),
+      element('span', Array.isArray(item.reasons) ? item.reasons.join(', ') : item.reason || item.triageReason || 'Negative feedback'),
+    );
     button.addEventListener('click', async () => {
       const previousId = app.queueItem?.queueId || app.queueItem?.id;
-      if (previousId !== id) { for (const key of ['open-note', 'corrected-output', 'secondary-tags', 'must-include', 'must-exclude', 'must-read-skill']) $(key).value = ''; for (const radio of document.querySelectorAll('input[name="verdict"],input[name="primary-failure"]')) radio.checked = false; app.queueDetail = null; }
+      if (previousId !== id) {
+        for (const key of ['open-note', 'corrected-output', 'secondary-tags', 'must-include', 'must-exclude', 'must-read-skill']) $(key).value = '';
+        for (const radio of document.querySelectorAll('input[name="verdict"],input[name="primary-failure"]')) radio.checked = false;
+        app.queueDetail = null;
+        if ($('post-save-tdd')) $('post-save-tdd').hidden = true;
+      }
       app.queueItem = item;
       $('annotation-title').textContent = `Review ${String(id).slice(0, 12)}`;
       $('queue-context').textContent = item.text || consoles.jsonText({ taskId: item.taskId, traceId: item.traceId, reasons: item.reasons });
@@ -432,17 +670,65 @@ async function refreshReview() {
     });
     $('review-queue').append(button);
   }
-  if (!items.length) $('review-queue').append(element('p', 'No feedback items yet. Report a problem from a completed task.', 'empty-message'));
+  if (!items.length) $('review-queue').append(element('p', t('review.emptyQueue'), 'empty-message'));
+
   $('dataset-count').textContent = cases.length;
   $('export-dataset').disabled = cases.length === 0;
   $('dataset-list').replaceChildren();
   for (const item of cases) {
     const row = element('article', undefined, 'dataset-item');
-    row.append(element('strong', item.id || item.name || 'Reviewed case'), element('span', item.targetDataset || 'Destination not recorded', 'source-label'), element('p', item.openNote || item.open_note || item.note || 'Reviewed case'), element('code', consoles.jsonText(item.assertionSpec || item.assertion_spec || item.assertions || {})));
+    const isRegression = item.targetDataset !== 'calibration' && (item.assertionSpec?.layer === 'L1' || !item.assertionSpec?.layer);
+    const receipt = app.tddReceipts.get(item.id) || null;
+    const head = element('div', undefined, 'dataset-head');
+    head.append(element('strong', item.id || item.name || 'Reviewed case'));
+    const meta = element('div', undefined, 'dataset-meta');
+    meta.append(element('span', item.targetDataset || 'Destination not recorded', 'source-label'));
+    if (isRegression) {
+      const info = tddBadgeInfo(item.tddStatus, receipt);
+      const badge = element('span', info.label, info.cls);
+      badge.dataset.tddStatus = info.status;
+      meta.append(badge);
+    }
+    head.append(meta);
+    row.append(
+      head,
+      element('p', item.openNote || item.open_note || item.note || 'Reviewed case'),
+      element('code', consoles.jsonText(item.assertionSpec || item.assertion_spec || item.assertions || {})),
+    );
+    if (isRegression && item.id) {
+      const tddRow = element('div', undefined, 'dataset-tdd-row');
+      const verifyBtn = element('button', t('tdd.verifyBtn'), 'button secondary compact-btn');
+      verifyBtn.type = 'button';
+      verifyBtn.dataset.verifyCaseId = item.id;
+      const resultSlot = element('div', undefined, 'tdd-result');
+      if (receipt) renderTddReceipt(resultSlot, receipt);
+      verifyBtn.addEventListener('click', () => runVerifyTdd(item.id, verifyBtn, resultSlot));
+      tddRow.append(verifyBtn);
+      row.append(tddRow, resultSlot);
+    }
     $('dataset-list').append(row);
   }
-  if (!cases.length) $('dataset-list').append(element('p', 'Reviewed assertions will appear here.', 'empty-message'));
+  if (!cases.length) $('dataset-list').append(element('p', t('review.emptyDataset'), 'empty-message'));
+  if (app.lastSavedCaseId && app.tddReceipts.has(app.lastSavedCaseId)) {
+    renderTddReceipt($('last-tdd-result'), app.tddReceipts.get(app.lastSavedCaseId));
+  }
 }
+
+async function refreshReview() {
+  if (app.user?.role !== 'admin') return;
+  const token = app.token;
+  const [queueRes, datasetRes, summaryRes] = await Promise.allSettled([
+    api('/admin/queue'),
+    api('/admin/dataset'),
+    api('/admin/triage/summary'),
+  ]);
+  if (token !== app.token) return;
+  if (queueRes.status === 'fulfilled') app.queueItems = queueRes.value.items || [];
+  if (datasetRes.status === 'fulfilled') app.datasetCases = datasetRes.value.cases || [];
+  if (summaryRes.status === 'fulfilled') renderTriageSummary(summaryRes.value);
+  renderQueueAndDataset();
+}
+
 function renderQueueContext() {
   const value = app.queueDetail || app.queueItem || {};
   const blind = $('review-mode').value === 'blind';
@@ -457,7 +743,7 @@ function updateReviewFields() {
   $('calibration-rubric').hidden = !calibration;
   $('regression-assertion').hidden = calibration;
   for (const id of ['rubric-id', 'rubric-version', 'rubric-instruction']) $(id).required = calibration;
-  $('save-annotation').textContent = calibration ? 'Save calibration case' : 'Save regression case';
+  $('save-annotation').textContent = calibration ? t('review.saveCalibration') : t('review.saveRegression');
   renderQueueContext();
 }
 async function authenticatedDownload(url, filename, method = 'POST') {
@@ -466,6 +752,49 @@ async function authenticatedDownload(url, filename, method = 'POST') {
   const blob = await response.blob(); if (token !== app.token) throw new Error('Session changed; download discarded.');
   const objectUrl = URL.createObjectURL(blob), link = element('a'); link.href = objectUrl; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
+
+function rerenderAllForLanguage() {
+  configureLoginFields();
+  if (app.user) {
+    renderTask(app.task, app.turns);
+    if (!app.threadId) $('session-title').textContent = t('work.startSession');
+    if (app.triageSummary) renderTriageSummary(app.triageSummary);
+    renderQueueAndDataset();
+    if (!app.queueItem && $('annotation-title')) $('annotation-title').textContent = t('review.selectItem');
+    updateReviewFields();
+    consoles.rerender();
+  }
+}
+
+$('lang-toggle')?.addEventListener('click', () => i18n.toggle());
+i18n.onChange(() => rerenderAllForLanguage());
+$('switch-user-alice')?.addEventListener('click', () => switchDemoUser('alice'));
+$('switch-user-admin')?.addEventListener('click', () => switchDemoUser('admin'));
+
+$('sample-green-btn')?.addEventListener('click', async () => {
+  const btn = $('sample-green-btn');
+  btn.disabled = true;
+  try {
+    const result = await api('/admin/triage/sample-green', { method: 'POST', body: { count: 5 } });
+    if ($('sample-green-result')) {
+      $('sample-green-result').textContent = t('triage.sampledMsg', {
+        sampled: result.sampledCount ?? 0,
+        eligible: result.eligibleCount ?? 0,
+        already: result.alreadyQueuedCount ?? 0,
+      });
+    }
+    await refreshReview();
+  } catch (error) {
+    if ($('sample-green-result')) $('sample-green-result').textContent = error.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('verify-last-tdd')?.addEventListener('click', () => {
+  const caseId = $('verify-last-tdd').dataset.verifyCaseId || app.lastSavedCaseId;
+  runVerifyTdd(caseId, $('verify-last-tdd'), $('last-tdd-result'));
+});
 
 $('login-form').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -566,7 +895,7 @@ $('signed-preview').addEventListener('click', () => action(async () => {
   if (url.origin !== location.origin || url.username || url.password || !url.pathname.startsWith('/preview/') || result.sha256 !== app.artifact.sha256) throw new Error('The preview capability is not bound to this artifact and origin.');
   $('preview-frame').src = url.href; $('preview-expiry').textContent = `Expires: ${String(result.expiresAt)} · SHA-256 bound`; $('signed-preview-panel').hidden = false;
 }));
-$('close-preview').addEventListener('click', () => { $('preview-frame').src = 'about:blank'; $('signed-preview-panel').hidden = true; });
+$('close-preview').addEventListener('click', () => { $('preview-frame').removeAttribute('src'); $('signed-preview-panel').hidden = true; });
 $('adopt-artifact').addEventListener('click', () => action(async () => {
   if (!app.artifact) return;
   const result = await api('/tasks/adopt', { method: 'POST', body: taskBody({ path: app.artifact.path, sha256: app.artifact.sha256 }) });
@@ -600,12 +929,22 @@ $('annotation-form').addEventListener('submit', async (event) => {
     const verdict = document.querySelector('input[name="verdict"]:checked'); if (!verdict) throw new Error('Choose a binary verdict.');
     const body = { queueId: app.queueItem.queueId || app.queueItem.id, verdict: Number(verdict.value), mode: $('review-mode').value, targetDataset: $('target-dataset').value, secondaryTags: $('secondary-tags').value.split(',').map((tag) => tag.trim()).filter(Boolean), openNote: $('open-note').value, correctedOutput: $('corrected-output').value, assertionSpec };
     if (body.mode === 'convergent' && body.verdict === 0) { const failure = document.querySelector('input[name="primary-failure"]:checked'); if (!failure) throw new Error('Choose one first failure.'); body.primaryFailure = failure.value; }
-    await api('/admin/annotations', { method: 'POST', body });
+    const saved = await api('/admin/annotations', { method: 'POST', body });
     $('annotation-result').textContent = calibration ? 'Calibration case saved with a human binary verdict and rubric.' : 'Regression case saved with an executable L1 assertion.';
+    const savedCase = saved?.case;
+    if (!calibration && savedCase?.id && $('post-save-tdd')) {
+      app.lastSavedCaseId = savedCase.id;
+      $('verify-last-tdd').dataset.verifyCaseId = savedCase.id;
+      $('last-tdd-result').replaceChildren();
+      $('post-save-tdd').hidden = false;
+    } else if ($('post-save-tdd')) {
+      $('post-save-tdd').hidden = true;
+    }
     await refreshReview();
   } catch (error) { $('annotation-result').textContent = error.message; }
   finally { button.disabled = false; }
 });
+i18n.applyStatic();
 updateReviewFields();
 
 initializeLogin().then(() => {

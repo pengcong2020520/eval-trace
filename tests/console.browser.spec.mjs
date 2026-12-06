@@ -327,6 +327,248 @@ test('native preprovisioned login accepts an operator account without demo crede
     await expect(page.locator('#viewer-name')).toContainText(member); await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Evaluation', exact: true })).toBeHidden(); await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
     const auth = await token(page), me = await context.request.get(app.baseUrl + '/auth/me', { headers: { authorization: `Bearer ${auth}` } }); expect(me.status()).toBe(200); expect((await me.json()).user.username).toBe(member); expect(generations).toBe(0);
+    await expect(page.getByTestId('demo-user-switcher')).toBeHidden();
     await page.getByRole('button', { name: 'Sign out' }).click(); await expect(page.getByLabel('Password', { exact: true })).toHaveValue(''); await expect(page.locator('#login-mode-hint')).not.toContainText('local-demo');
   } finally { await app.close(); await rm(dataDir, { recursive: true, force: true }); }
+});
+
+test('bilingual toggle translates tabs, headings and console cards between English and Simplified Chinese', async ({ page }) => {
+  const pageErrors = [], consoleErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('console', (msg) => { if (msg.type() === 'error' && !msg.text().includes("Blocked script execution in 'about:blank'")) consoleErrors.push(msg.text()); });
+
+  await login(page, 'admin');
+  await expect(page.locator('#work-tab')).toHaveText('Workbench');
+  await expect(page.locator('#diagnostics-tab')).toHaveText('Diagnostics');
+  await expect(page.locator('#eval-tab')).toHaveText('Evaluation');
+  await expect(page.locator('#mode-label')).toContainText(/deterministic replay/i);
+
+  await page.getByTestId('lang-toggle').click();
+  expect(await page.evaluate(() => localStorage.getItem('eval_trace_lang'))).toBe('zh');
+  expect(await page.evaluate(() => document.documentElement.lang)).toBe('zh-CN');
+  await expect(page.locator('#work-tab')).toHaveText('工作台');
+  await expect(page.locator('#diagnostics-tab')).toHaveText('诊断与标注');
+  await expect(page.locator('#eval-tab')).toHaveText('评测与灰度');
+  await expect(page.locator('#mode-label')).toContainText(/deterministic replay/i);
+
+  await page.locator('#diagnostics-tab').click();
+  await expect(page.getByTestId('triage-summary-card')).toContainText('理论饱和度进度');
+  await expect(page.getByTestId('sample-green-btn')).toHaveText('抽检成功会话');
+  await expect(page.locator('.queue-panel h2')).toHaveText('待审队列');
+
+  await page.locator('#eval-tab').click();
+  await expect(page.getByTestId('rollout-ab-card')).toContainText('灰度发布与 A/B 采纳');
+  await expect(page.getByTestId('rollout-halt-btn')).toHaveText('紧急回滚');
+  await expect(page.getByTestId('ab-simulate-btn')).toHaveText('模拟 A/B 队列');
+  await expect(page.locator('#eval-view')).toContainText('Pareto 前沿证据');
+
+  await page.reload();
+  await expect(page.locator('#work-tab')).toHaveText('工作台');
+  await expect(page.locator('#diagnostics-tab')).toHaveText('诊断与标注');
+  await expect(page.locator('#eval-tab')).toHaveText('评测与灰度');
+
+  await page.getByTestId('lang-toggle').click();
+  expect(await page.evaluate(() => localStorage.getItem('eval_trace_lang'))).toBe('en');
+  await expect(page.locator('#work-tab')).toHaveText('Workbench');
+  await expect(page.locator('#diagnostics-tab')).toHaveText('Diagnostics');
+  await expect(page.locator('#eval-tab')).toHaveText('Evaluation');
+  await page.locator('#eval-tab').click();
+  await expect(page.getByTestId('rollout-ab-card')).toContainText('Rollout & A/B adoption');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
+
+test('1-click alice <-> admin switcher swaps authenticated role seamlessly in Replay mode', async ({ page, context }) => {
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  await login(page, 'alice');
+  await expect(page.getByTestId('demo-user-switcher')).toBeVisible();
+  await expect(page.getByTestId('switch-user-alice')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('switch-user-admin')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#eval-tab')).toBeHidden();
+
+  const toAdmin = page.waitForResponse((res) => new URL(res.url()).pathname === '/auth/login' && res.request().method() === 'POST');
+  await page.getByTestId('switch-user-admin').click();
+  expect((await toAdmin).status()).toBe(200);
+  await expect(page.locator('#viewer-name')).toContainText('admin');
+  await expect(page.getByTestId('switch-user-admin')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#eval-tab')).toBeVisible();
+  await expect(page.locator('#review-tab')).toBeVisible();
+
+  await page.locator('#eval-tab').click();
+  await expect(page.getByTestId('rollout-ab-card')).toBeVisible();
+
+  const toAlice = page.waitForResponse((res) => new URL(res.url()).pathname === '/auth/login' && res.request().method() === 'POST');
+  await page.getByTestId('switch-user-alice').click();
+  expect((await toAlice).status()).toBe(200);
+  await expect(page.locator('#viewer-name')).toHaveText('alice');
+  await expect(page.getByTestId('switch-user-alice')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#eval-tab')).toBeHidden();
+  await expect(page.locator('#work-view')).toBeVisible();
+
+  const auth = await token(page);
+  const me = await (await context.request.get('/auth/me', { headers: { authorization: `Bearer ${auth}` } })).json();
+  expect((me.user || me).username).toBe('alice');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+  expect(pageErrors).toEqual([]);
+});
+
+test('Diagnostics displays context bloat badges, saturation funnel, and 1-click Red->Green TDD verification', async ({ page }) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'eval-trace-tdd-browser-'));
+  const app = createApplication({ dataDir, provider: createReplayProvider() });
+  const pageErrors = [], consoleErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('console', (msg) => { if (msg.type() === 'error' && !msg.text().includes("Blocked script execution in 'about:blank'")) consoleErrors.push(msg.text()); });
+
+  try {
+    await app.listen();
+    await page.goto(app.baseUrl);
+    await expect(page.getByRole('button', { name: 'Open workbench' })).toBeEnabled();
+    await page.getByLabel('Account', { exact: true }).fill('alice');
+    await page.getByLabel('Password', { exact: true }).fill('local-demo');
+    await page.getByRole('button', { name: 'Open workbench' }).click();
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    await expect(page.getByLabel('Task instructions', { exact: true })).not.toHaveValue('');
+
+    const taskId = await runTask(page);
+    await page.getByRole('button', { name: 'Confirm & finish', exact: true }).click();
+    await expect(page.getByTestId('task-status')).toHaveText('Completed');
+    await page.getByRole('button', { name: 'Report a problem', exact: true }).click();
+    await expect(page.locator('#feedback-result')).toContainText('One review item is queued');
+
+    const bloatedPayload = 'B'.repeat(17000);
+    const spans = [
+      { spanId: 'root', name: 'workflow', startMs: 1000, endMs: 2500, status: 'OK', attributes: { 'langfuse.observation.type': 'agent' } },
+      { spanId: 'gen1', parentSpanId: 'root', name: 'generation', startMs: 1100, endMs: 1900, status: 'OK', attributes: { 'langfuse.observation.type': 'generation', 'latency.ttft_ms': 120, 'gen_ai.usage.input_tokens': 420, 'gen_ai.usage.cached_input_tokens': 100, 'gen_ai.usage.output_tokens': 210, 'gen_ai.response.finish_reasons': ['length'], 'langfuse.observation.output': 'Partial truncated reply' } },
+      { spanId: 'tool1', parentSpanId: 'gen1', name: 'read_doc', startMs: 1200, endMs: 1400, status: 'OK', attributes: { 'langfuse.observation.type': 'tool', 'tool.payload_bytes': 20480, 'tool.fed_bytes': 16384, 'langfuse.observation.output': bloatedPayload } },
+    ];
+    await page.route('**/traces?threadId=*', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        source: 'context-health-fixture',
+        traces: [{ traceId: 'bloat-trace-1', stepIndex: 0, elapsedMs: 1500, queueWaitMs: 35, source: 'context-health-fixture', snapshot: { spans } }],
+      }),
+    }));
+
+    await page.locator('#diagnostics-tab').click();
+    await expect(page.locator('#trace-inspector')).toContainText('>16KB Context Bloat');
+    await expect(page.locator('#trace-inspector')).toContainText('Truncated output');
+    await expect(page.locator('#trace-inspector')).toContainText('TTFT: 120 ms');
+
+    await page.getByTestId('lang-toggle').click();
+    await expect(page.locator('#trace-inspector')).toContainText('上下文膨胀 >16KB');
+    await expect(page.locator('#trace-inspector')).toContainText('输出已截断');
+    await page.getByTestId('lang-toggle').click();
+
+    await page.getByTestId('switch-user-admin').click();
+    await expect(page.locator('#viewer-name')).toContainText('admin');
+
+    await expect(page.getByTestId('triage-summary-card')).toBeVisible();
+    await expect(page.locator('#saturation-progress-text')).toContainText('Convergent streak:');
+    await expect(page.getByTestId('saturation-badge')).toBeVisible();
+
+    const sampleResp = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/triage/sample-green' && res.request().method() === 'POST');
+    await page.getByTestId('sample-green-btn').click();
+    expect((await sampleResp).status()).toBe(200);
+    await expect(page.locator('#sample-green-result')).toContainText('Sampled');
+
+    const queued = page.locator('.queue-item').filter({ hasText: taskId });
+    await expect(queued).toHaveCount(1);
+    await queued.click();
+    await page.getByLabel('Review mode', { exact: true }).selectOption('convergent');
+    await page.getByRole('radio', { name: 'Fail — needs a correction', exact: true }).check();
+    await page.getByRole('radio', { name: 'F2 · Tool/required-skill contract', exact: true }).check();
+    await page.getByLabel('Open review note', { exact: true }).fill('Missing explicit acceptance token.');
+    await page.getByLabel('Corrected output', { exact: true }).fill('# Final Brief\n\nIncludes UNIQUE_TDD_TOKEN_2026 and SHA-256 checks.');
+    await page.getByLabel('Output must include', { exact: true }).fill('UNIQUE_TDD_TOKEN_2026');
+
+    const saveResp = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/annotations' && res.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Save regression case', exact: true }).click();
+    const saved = await saveResp;
+    expect(saved.status()).toBe(201);
+    const savedCaseId = (await saved.json()).case.id;
+
+    const verifyBtn = page.getByTestId('verify-tdd-btn');
+    await expect(verifyBtn).toBeVisible();
+    const tddResp = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/cases/verify-tdd' && res.request().method() === 'POST');
+    await verifyBtn.click();
+    const tddResult = await (await tddResp).json();
+    expect(tddResult.caseId).toBe(savedCaseId);
+    expect(tddResult.tddStatus).toBe('verified_red_green');
+    await expect(page.locator('#last-tdd-result')).toContainText('verified_red_green');
+    await expect(page.locator('#dataset-list')).toContainText('verified_red_green');
+    await expect(page.locator(`[data-verify-case-id="${savedCaseId}"]`)).toHaveCount(2);
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  } finally {
+    await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Evaluation rollout card configures canary, halts in <1ms rollback, and runs fixture-only A/B simulation', async ({ page }) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'eval-trace-rollout-browser-'));
+  const app = createApplication({ dataDir, provider: createReplayProvider() });
+  const pageErrors = [], consoleErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('console', (msg) => { if (msg.type() === 'error' && !msg.text().includes("Blocked script execution in 'about:blank'")) consoleErrors.push(msg.text()); });
+
+  try {
+    await app.listen();
+    await page.goto(app.baseUrl);
+    await expect(page.getByRole('button', { name: 'Open workbench' })).toBeEnabled();
+    await page.getByLabel('Account', { exact: true }).fill('admin');
+    await page.getByLabel('Password', { exact: true }).fill('local-demo');
+    await page.getByRole('button', { name: 'Open workbench' }).click();
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+
+    await page.locator('#eval-tab').click();
+    const card = page.getByTestId('rollout-ab-card');
+    await expect(card).toBeVisible();
+    await expect(page.getByTestId('pareto-source')).toContainText('fixture-demo');
+
+    await page.locator('#rollout-mode').selectOption('canary');
+    await page.locator('#rollout-weight').fill('25');
+    await page.locator('#rollout-experiment').fill('exp-browser-canary');
+    await page.locator('#rollout-stable').fill('doc-architect@1.0.0');
+    await page.locator('#rollout-canary').fill('doc-architect@1.1.0');
+    const saveRollout = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/rollout' && res.request().method() === 'POST');
+    await page.getByTestId('rollout-save-btn').click();
+    expect((await saveRollout).status()).toBe(200);
+    await expect(page.getByTestId('rollout-mode-badge')).toHaveText('canary');
+    await expect(page.locator('#rollout-facts')).toContainText('25%');
+
+    const haltResp = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/rollout/rollback' && res.request().method() === 'POST');
+    await page.getByTestId('rollout-halt-btn').click();
+    const haltJson = await (await haltResp).json();
+    expect(haltJson.rollbackEpoch).toBe(1);
+    expect(haltJson.mode).toBe('off');
+    await expect(page.getByTestId('rollout-mode-badge')).toHaveText('off');
+    await expect(page.locator('#rollout-result')).toContainText('rollbackEpoch 1');
+    await expect(page.locator('#rollout-result')).toContainText('ms');
+
+    const simResp = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/ab-metrics/simulate' && res.request().method() === 'POST');
+    await page.getByTestId('ab-simulate-btn').click();
+    const simJson = await (await simResp).json();
+    expect(simJson.evidence.provenance).toBe('fixture-analysis-only');
+    expect(simJson.evidence.canPromote).toBe(false);
+
+    const simBox = page.getByTestId('ab-sim-result');
+    await expect(simBox).toContainText('fixture-analysis-only (canPromote: false)');
+    await expect(simBox).toContainText('pValue');
+    await expect(simBox).toContainText('Wilson 95% CI');
+    await expect(simBox).toContainText('True Token ROI');
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  } finally {
+    await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
 });
