@@ -75,8 +75,8 @@ async function replayCase(scenario, signal) {
     }
     const turns = (state.session?.turns || []).filter((turn) => turn.taskId === taskId);
     const elapsedMs = turns.reduce((sum, turn) => sum + turn.elapsedMs, 0);
-    const gate = evaluateL1Assertions(scenario.assertions, { job: { ...task, elapsedMs }, artifacts, allTools: turns.flatMap((turn) => Array.isArray(turn.tools) ? turn.tools : Object.values(turn.tools || {})), replyText: task.reply || task.text || '' });
-    return { id: scenario.id, type: scenario.type, passed: gate.pass, status: task.status, failures: gate.failures, artifactHashes: artifacts.map((a) => a.sha256), elapsedMs,
+    const gate = evaluateL1Assertions(scenario.assertions, { job: { ...task, elapsedMs }, artifacts, allTools: turns.flatMap((turn) => Array.isArray(turn.tools) ? turn.tools : Object.values(turn.tools || {})), replyText: task.reply || task.text || '', attachments: scenario.attachments, prompt: scenario.prompt });
+    return { id: scenario.id, type: scenario.type, passed: gate.pass, status: task.status, failures: gate.failures, checks: gate.checks, artifactHashes: artifacts.map((a) => a.sha256), elapsedMs,
       ...(task.error?.code ? { taskErrorCode: task.error.code } : {}) };
   } finally { if (app) await app.close(); await rm(dir, { recursive: true, force: true }); }
 }
@@ -156,7 +156,7 @@ export function createEvaluationJobs({ dataDir, listCases, liveRunner = null }) 
         }
         if (payloadBytes > 16777216) problem('EVALUATION_DATASET_TOO_LARGE');
         const reviewed = structuredClone(selected);
-        const scenarios = [...core.map((item) => ({ id: item.id, type: 'core', prompt: item.prompt, revision: item.revision || '', assertions: item.l1Assertions, attachments: item.referenceFixture === 'demo' ? DEMO_ATTACHMENTS : [] })),
+        const scenarios = [...core.map((item) => ({ id: item.id, type: 'core', prompt: item.prompt, revision: item.revision || '', assertions: item.l1Assertions, attachments: item.attachments ?? (item.referenceFixture === 'demo' ? DEMO_ATTACHMENTS : []) })),
           ...reviewed.map((item) => ({ id: item.id, type: 'reviewed-regression', prompt: item.input?.text, revision: item.input?.revision || '', assertions: item.assertionSpec, attachments: item.input?.attachments || [] }))];
         const details = [];
         result = { ...base, coreCaseCount: core.length, regressionCaseCount: reviewed.length, excludedCalibrationCases: entries.length - reviewed.length, datasetSha256: digest(scenarios), details };

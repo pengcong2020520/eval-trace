@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -8,6 +8,8 @@ import { createEvaluationJobs } from '../app/server/evaluation-jobs.mjs';
 import { createApplication } from '../app/server/application.mjs';
 import { createReplayProvider } from '../app/runtime/replay-provider.mjs';
 import { DEMO_PROMPT } from '../app/eval/scenario.mjs';
+
+const coreCount = JSON.parse(await readFile(new URL('../app/eval/golden-dataset/core-l1.json', import.meta.url), 'utf8')).length;
 
 async function finished(jobs, id) {
   const deadline = Date.now() + 20000;
@@ -47,12 +49,12 @@ test('L1 evaluates actual exported assertions and a changed assertion turns the 
   savedCases = [annotated.case];
   const started = await jobs.start('L1'); const green = await finished(jobs, started.id);
   assert.equal(green.status, 'passed', JSON.stringify(green));
-  assert.equal(green.sampleCount, 4); assert.equal(green.regressionCaseCount, 1); assert.equal(green.passed, 4); assert.equal(green.failed, 0);
+  assert.equal(green.sampleCount, coreCount + 1); assert.equal(green.coreCaseCount, coreCount); assert.equal(green.regressionCaseCount, 1); assert.equal(green.passed, coreCount + 1); assert.equal(green.failed, 0);
   assert.equal(green.modelApiCalls, 0); assert.equal(green.source, 'handwritten-protocol-fixture');
   assert.ok(green.details.some((item) => item.id === annotated.case.id && item.passed));
   savedCases = [{ ...annotated.case, assertionSpec: { ...annotated.case.assertionSpec, mustInclude: ['missing-contract-value'] } }];
   const red = await finished(jobs, (await jobs.start('L1')).id);
-  assert.equal(red.status, 'failed'); assert.equal(red.sampleCount, 4); assert.equal(red.passed, 3); assert.equal(red.failed, 1);
+  assert.equal(red.status, 'failed'); assert.equal(red.sampleCount, coreCount + 1); assert.equal(red.passed, coreCount); assert.equal(red.failed, 1);
   assert.ok(red.details.at(-1).failures.some((message) => message.includes('missing-contract-value')));
 });
 
@@ -66,7 +68,7 @@ test('live stages fail before model execution, and active jobs cannot overlap', 
   await assert.rejects(jobs.start('L3'), { code: 'LIVE_BASELINE_REQUIRED', status: 409 });
   assert.equal(jobs.list().runs.length, 0);
   const first = await jobs.start('L1'); await assert.rejects(jobs.start('L1'), { code: 'EVALUATION_BUSY', status: 409 });
-  release([]); const result = await finished(jobs, first.id); assert.equal(result.status, 'passed'); assert.equal(result.sampleCount, 3);
+  release([]); const result = await finished(jobs, first.id); assert.equal(result.status, 'passed'); assert.equal(result.sampleCount, coreCount);
 });
 
 test('closing an interrupted job persists unconfirmed and restart does not rerun it', async () => {

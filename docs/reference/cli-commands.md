@@ -9,6 +9,7 @@
 | `npm run test:browser` | Desktop and mobile browser journeys |
 | `npm run eval:preflight` | Check L2/L3 artifact admission locally with zero network/model calls |
 | `npm run eval:offline` | Run fixture-backed L1 evaluation |
+| `npm run eval:meta` | Run deterministic L1 doc-checks mutation self-check |
 | `npm run docs:check` | Links, paths, drift and Quickstart |
 | `npm run test:deploy` | Boot the packaged distribution |
 | `npm run test:postgres` | Create an ephemeral PostgreSQL container; verify migrations, roles, leases and accounting |
@@ -37,6 +38,7 @@ Go commands use Node's `--env-file-if-exists=.env` option. Explicit `--env-file`
 | Script | Flags | Result |
 | --- | --- | --- |
 | `app/scripts/eval-example.mjs` | None | Key-free workflow and fixture arithmetic |
+| `app/scripts/eval-meta.mjs` | `--report` | Deterministic L1 doc-checks mutation self-check (100% baseline pass, 100% mutation catch) |
 | `app/scripts/eval-runner.mjs` | `--mode`, `--dataset`, `--repeat`, `--k`, `--timeout-ms`, `--report` | Fixed-slot HTTP trials |
 | `app/scripts/eval-calibration.mjs` | `--mode`, `--input`, `--rubric`, `--model`, `--model-revision`, `--report` | Per-rubric calibration artifact |
 | `app/scripts/eval-judge.mjs` | `--input`, `--rubric`, `--calibration`, `--admission`, `--report` | Two-order binary judgment |
