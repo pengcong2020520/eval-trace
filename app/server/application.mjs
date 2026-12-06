@@ -5,6 +5,7 @@ import { createControlPlane } from './control-plane.mjs';
 import { validateDocChecks } from '../eval/doc-checks.mjs';
 import { createArtifactCapabilities, boundedEditDistance } from './artifact-capabilities.mjs';
 import { openDatabase } from '../data/sqlite-store.mjs';
+import { DEFAULT_WORKFLOW_STEPS } from '../agents/catalogue.mjs';
 import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile, lstat, readdir, realpath, rm } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
@@ -158,9 +159,48 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     return task;
   }
   const publicResult=value=>{const {input,...result}=parse(value,{});return result;};
+  function variantDescriptor(variantName = null) {
+    const catalogue = provider.catalogue || provider.catalog;
+    if (!catalogue?.variants) return null;
+    return (variantName && catalogue.variants[variantName]) || catalogue.variants[catalogue.stable] || Object.values(catalogue.variants)[0] || null;
+  }
+  function workflowStepsFor(task = null) {
+    const descriptor = variantDescriptor(task?.agent_variant);
+    if (Array.isArray(descriptor?.steps) && descriptor.steps.length) return descriptor.steps;
+    if (Array.isArray(provider.workflow?.steps) && provider.workflow.steps.length) return provider.workflow.steps;
+    return DEFAULT_WORKFLOW_STEPS;
+  }
+  function allowedProposalWorkflows(task = null) {
+    const descriptor = variantDescriptor(task?.agent_variant);
+    return new Set(['write-spec', platform.agentId, descriptor?.workflow?.id, provider.workflow?.id].filter(Boolean));
+  }
+  function requiredSkillsFor(task) {
+    const descriptor = variantDescriptor(task?.agent_variant);
+    if (descriptor) {
+      const skills = descriptor.requiredSkills ?? descriptor.skills.filter((skill) => skill.required !== false).map(({ id }) => id);
+      return { explicit: true, skills };
+    }
+    if (Array.isArray(provider.requiredSkills)) {
+      return { explicit: true, skills: provider.requiredSkills };
+    }
+    return { explicit: false, skills: [] };
+  }
+  function artifactPathFor(task, stepConfig, isFinalStep) {
+    const writes = Array.isArray(stepConfig.writes) && stepConfig.writes.length ? stepConfig.writes : [isFinalStep ? 'outputs' : 'drafts'];
+    const writesToOutputs = writes.includes('outputs');
+    if (isFinalStep && writesToOutputs) {
+      return stepConfig.confirm && task.revise_count > 0
+        ? `outputs/${task.storage_key}-r${task.revise_count}.md`
+        : `outputs/${task.storage_key}.md`;
+    }
+    const rootDir = writesToOutputs ? 'outputs' : 'drafts';
+    return `${rootDir}/${task.storage_key}-${stepConfig.id}-r${task.revise_count}.md`;
+  }
   function streamAuthorized(res){return !res.authDigest || !!q('SELECT digest FROM tokens WHERE digest=? AND expires_ms>?',res.authDigest,Date.now());}
   function taskView(task) {
-    return { id: task.id, taskId: task.id, threadId: task.session_id, status: task.status, stepIndex: task.step_index, reviseCount: task.revise_count,
+    const steps = workflowStepsFor(task);
+    const stepConfig = steps[task.step_index] || steps.at(-1);
+    return { id: task.id, taskId: task.id, threadId: task.session_id, status: task.status, stepIndex: task.step_index, stepId: stepConfig.id, totalSteps: steps.length, reviseCount: task.revise_count,
       partialReply:q('SELECT text FROM task_streams WHERE owner_id=? AND task_id=?',task.owner_id,task.id)?.text || '',partialTurnId:q('SELECT turn_id FROM task_streams WHERE owner_id=? AND task_id=?',task.owner_id,task.id)?.turn_id || null,text: task.prompt, revision: task.revision, proposal:parse(task.proposal_json), createdAt: task.created_ms, updatedAt: task.updated_ms, error: parse(task.error_json), ...publicResult(task.result_json) };
   }
   function state(session) {
@@ -243,21 +283,25 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
 
   async function execute(task, controller) {
     const started = Date.now();
+    const steps = workflowStepsFor(task);
+    const stepConfig = steps[task.step_index] || steps.at(-1);
+    const stepId = stepConfig.id;
+    const isFinalStep = task.step_index >= steps.length - 1;
     run('DELETE FROM task_streams WHERE owner_id=? AND task_id=?',task.owner_id,task.id);
     const turnId = randomUUID(); let traceId = randomBytes(16).toString('hex'), spanId = randomBytes(8).toString('hex');
     const previous = q('SELECT trace_id,span_id FROM turns WHERE owner_id=? AND task_id=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', task.owner_id, task.id);
-    let observationContext = provider.observability?.startStep({ ownerId: task.owner_id, threadId: task.session_id, step: task.step_index === 0 ? 'outline' : 'final', reviseCount: task.revise_count, queuedAtMs: task.updated_ms,
+    let observationContext = provider.observability?.startStep({ ownerId: task.owner_id, threadId: task.session_id, step: stepId, reviseCount: task.revise_count, queuedAtMs: task.updated_ms,
       environment: provider.evidenceMode === 'protocol-fixture' ? 'native-protocol-fixture' : 'production', previousTrace: previous ? { traceId: previous.trace_id, spanId: previous.span_id } : null,
       input: { text: task.prompt, attachments: parse(task.attachments_json, []).map(({ path, sha256 }) => ({ path, sha256 })) } });
     const endObservation = (outcome) => { if (!observationContext) return null; const context = observationContext; observationContext = null; return context.end(outcome); };
-    let result, status,observedGeneration,failureUsage;
+    let result, status, turnStatus, nextStepIndex = task.step_index, observedGeneration, failureUsage;
     try {
       const scene = await platform.beforeDispatch(task);
       const attachments = parse(task.attachments_json, []);
       for (const attachment of attachments) {
         if ((await fileContents(task.owner_id, attachment.path)).sha256 !== attachment.sha256) fail(409, 'ATTACHMENT_CHANGED');
       }
-      const generated = observedGeneration = await provider.generate({ prompt: task.prompt, step: task.step_index === 0 ? 'outline' : 'final', revision: task.revision,
+      const generated = observedGeneration = await provider.generate({ prompt: task.prompt, step: stepId, stepIndex: task.step_index, revision: task.revision,
         attachments, ownerId: task.owner_id, threadId: task.session_id, taskId: task.id, reviseCount: task.revise_count, queuedAtMs: task.updated_ms, observationContext,
         previousTrace: previous ? { traceId: previous.trace_id, spanId: previous.span_id } : null,
         onDelta(delta){if(closing || controller.signal.aborted || delta.ownerId!==task.owner_id || delta.threadId!==task.session_id || delta.taskId!==task.id || typeof delta.text!=='string' || q('SELECT status FROM tasks WHERE owner_id=? AND id=?',task.owner_id,task.id)?.status!=='running')return;
@@ -268,8 +312,17 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
           for(const res of streams.get(task.session_id) || [])if(!res.destroyed && (!streamAuthorized(res) || !res.write(`id: ${id}\nevent: delta\ndata: ${json(delta)}\n\n`)))res.destroy();},
         ...(task.agent_variant ? { variant: task.agent_variant } : {}), scene, ...(task.agent_hash ? { expectedDescriptorHash: task.agent_hash } : {}), signal: controller.signal });
       if (closing || controller.signal.aborted || q('SELECT status FROM tasks WHERE owner_id=? AND id=?', task.owner_id, task.id)?.status !== 'running') { endObservation({ status: 'ERROR', error: { code: 'TASK_CANCELLED' } }); return; }
-      const declaredSkills = provider.catalogue?.variants?.[task.agent_variant]?.skills?.map(({ id }) => id) || provider.requiredSkills || [];
-      const readDeclaredSkill = Array.isArray(generated?.tools) && generated.tools.some((tool) => tool.name === 'skill_read' && tool.status === 'completed' && typeof tool.skillName === 'string' && (!declaredSkills.length || declaredSkills.includes(tool.skillName)));
+      const skillPolicy = requiredSkillsFor(task);
+      const completedSkills = new Set(
+        (Array.isArray(generated?.tools) ? generated.tools : [])
+          .filter((tool) => tool?.name === 'skill_read' && tool.status === 'completed' && typeof tool.skillName === 'string' && tool.skillName.trim())
+          .map((tool) => tool.skillName),
+      );
+      const readDeclaredSkill = !Array.isArray(generated?.tools)
+        ? false
+        : skillPolicy.explicit
+          ? skillPolicy.skills.every((skillId) => completedSkills.has(skillId))
+          : completedSkills.size > 0;
       if (typeof generated?.text !== 'string' || !generated.text.trim() || Buffer.byteLength(generated.text) > MAX_BODY ||
           !readDeclaredSkill ||
           !generated.usage || !Number.isFinite(generated.usage.inputTokens) || generated.usage.inputTokens < 0 ||
@@ -278,12 +331,13 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
             (providerMode === 'native' && generated.usage.estimatedCost === null && generated.usage.currency === null && generated.usage.priced === false)) || typeof generated.usage.source !== 'string') {
         fail(502,'PROVIDER_CONTRACT_INVALID',!readDeclaredSkill?'Required skill declared by the agent was not observed in this turn.':'Provider output or usage contract was invalid.');
       }
-      if (!/^#\s+\S/m.test(generated.text)) fail(502, 'OUTPUT_FORMAT_INVALID');
+      const stepChecks = Array.isArray(stepConfig.checks) ? stepConfig.checks : ['file-exists', 'format'];
+      if (stepChecks.includes('format') && !/^#\s+\S/m.test(generated.text)) fail(502, 'OUTPUT_FORMAT_INVALID');
       // A provider cannot replace its read-only source and still claim a valid completion.
       for (const attachment of attachments) {
         if ((await fileContents(task.owner_id, attachment.path)).sha256 !== attachment.sha256) fail(409, 'ATTACHMENT_CHANGED');
       }
-      const relative = task.step_index === 0 ? `drafts/${task.storage_key}-outline-r${task.revise_count}.md` : `outputs/${task.storage_key}.md`;
+      const relative = artifactPathFor(task, stepConfig, isFinalStep);
       const destination = await safeFile(task.owner_id, relative, { allowMissingLeaf: true });
       if (closing || controller.signal.aborted || q('SELECT status FROM tasks WHERE owner_id=? AND id=?', task.owner_id, task.id)?.status !== 'running') { endObservation({ status: 'ERROR', error: { code: 'TASK_CANCELLED' } }); return; }
       try { await writeFile(destination, generated.text, { flag: 'wx', mode: 0o440 }); }
@@ -291,27 +345,33 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       // Completion is checked against the bytes actually written, never provider narratives.
       const actual = await fileContents(task.owner_id, relative);
       if (!actual.content.trim() || actual.sha256 !== hash(generated.text)) fail(502, 'ARTIFACT_CHECK_FAILED');
-      status = task.step_index === 0 ? 'waiting' : 'completed';
+      const shouldWait = stepConfig.confirm === true;
+      const autoAdvance = !shouldWait && !isFinalStep;
+      turnStatus = shouldWait ? 'waiting' : 'completed';
+      status = shouldWait ? 'waiting' : isFinalStep ? 'completed' : 'queued';
+      nextStepIndex = autoAdvance ? task.step_index + 1 : task.step_index;
       const finishedObservation = endObservation({ output: actual.content }); if (finishedObservation) generated.observation = finishedObservation;
       if (generated.observation) { traceId = generated.observation.traceId; spanId = generated.observation.spanId; }
-      result = { reply: actual.content, text: actual.content, tools: generated.tools, usage: generated.usage, traceId,
-        artifacts: [{ path: relative, sha256: actual.sha256, size: actual.size }], checks: [{ name: 'file-exists', passed: true }, { name: 'format', passed: true }], mode: providerMode,
+      const passedChecks = [{ name: 'file-exists', passed: true }, ...(stepChecks.includes('format') ? [{ name: 'format', passed: true }] : [])];
+      result = { reply: actual.content, text: actual.content, tools: generated.tools, usage: generated.usage, traceId, stepId,
+        artifacts: [{ path: relative, sha256: actual.sha256, size: actual.size }], checks: passedChecks, mode: providerMode,
         ...(generated.observation ? { observation: generated.observation } : {}), ...(generated.variant ? { variant: generated.variant, agentHash: generated.agentHash, nativeThreadId: generated.nativeThreadId, nativeTurnId: generated.nativeTurnId, selectedModel: generated.selectedModel, modelSource: generated.modelSource } : {}) };
     } catch (error) {
       failureUsage=error.observedUsage;
       const failedObservation = endObservation({ status: 'ERROR', error }); if (failedObservation) error.observation = failedObservation;
       if (closing || controller.signal.aborted || q('SELECT status FROM tasks WHERE owner_id=? AND id=?', task.owner_id, task.id)?.status !== 'running') return;
       status = error.uncertain ? 'unconfirmed' : 'failed';
+      turnStatus = status;
       if (error.observation) { traceId = error.observation.traceId; spanId = error.observation.spanId; }
-      result = { reply: '', text: '', tools: [], artifacts: [], checks: [], traceId, error: { code: safeCode(error),detail:platform.redactor.text(String(error.message || '')).slice(0,2000), message: error.uncertain ? 'The native result is uncertain. Review before retrying.' : 'This step failed. No successful artifact was accepted.' }, mode: providerMode, ...(error.observation ? { observation: error.observation } : {}) };
+      result = { reply: '', text: '', tools: [], artifacts: [], checks: [], traceId, stepId, error: { code: safeCode(error),detail:platform.redactor.text(String(error.message || '')).slice(0,2000), message: error.uncertain ? 'The native result is uncertain. Review before retrying.' : 'This step failed. No successful artifact was accepted.' }, mode: providerMode, ...(error.observation ? { observation: error.observation } : {}) };
     }
     if(result.error && (observedGeneration?.usage || failureUsage)){const usage=observedGeneration?.usage || failureUsage;if(Number.isSafeInteger(usage.inputTokens) && usage.inputTokens>=0 && Number.isSafeInteger(usage.outputTokens) && usage.outputTokens>=0 && typeof usage.source==='string' && ((Number.isFinite(usage.estimatedCost) && usage.estimatedCost>=0 && ['CNY','USD'].includes(usage.currency)) || (providerMode==='native' && usage.priced===false && usage.estimatedCost===null))){result.usage=platform.redactor.object(usage);result.observedTools=platform.redactor.object(observedGeneration?.tools || []);result.rejectedOutput=platform.redactor.text(String(observedGeneration?.text || '')).slice(0,MAX_BODY);result.selectedModel=observedGeneration?.selectedModel || null;result.modelSource=observedGeneration?.modelSource || null;}}
     result.input={text:task.prompt,revision:task.revision,attachments:parse(task.attachments_json,[])};
     const elapsed = Date.now() - started;
     transaction(() => {
       run('INSERT INTO turns VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', turnId, task.owner_id, task.id, task.session_id, task.step_index, task.revise_count,
-        status, json(result), traceId, spanId, previous?.trace_id || null, previous?.span_id || null, started, elapsed);
-      run('UPDATE tasks SET status=?,result_json=?,error_json=?,updated_ms=? WHERE owner_id=? AND id=?', status, json(result), result.error ? json(result.error) : null, Date.now(), task.owner_id, task.id);
+        turnStatus, json(result), traceId, spanId, previous?.trace_id || null, previous?.span_id || null, started, elapsed);
+      run('UPDATE tasks SET status=?,step_index=?,result_json=?,error_json=?,updated_ms=? WHERE owner_id=? AND id=?', status, nextStepIndex, json(result), result.error ? json(result.error) : null, Date.now(), task.owner_id, task.id);
       run('UPDATE sessions SET updated_ms=? WHERE id=?', Date.now(), task.session_id);
       platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',task.owner_id,task.id));
       platform.turnFact(q('SELECT * FROM turns WHERE id=?',turnId));
@@ -360,7 +420,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
 
   async function proposeFor(user,source,input,{fromModel=false,signal=null}={}) {
       if(!(fromModel?['running','waiting','completed']:['waiting','completed']).includes(source.status))fail(409,'PROPOSAL_SOURCE_NOT_READY');
-      if(!['write-spec',platform.agentId].includes(input.workflow))fail(403,'PROPOSAL_PERMISSION_DENIED');
+      if(!allowedProposalWorkflows(source).has(input.workflow))fail(403,'PROPOSAL_PERMISSION_DENIED');
       const reason=string(input.reason,'reason',1000),params=input.params;
       if(!params || typeof params.text!=='string')fail(400,'PROPOSAL_TEXT_REQUIRED');const text=string(params.text,'text',2000),safeParams={text};
       if(q("SELECT COUNT(*) AS n FROM tasks WHERE session_id=? AND status='proposed'",source.session_id).n>=3)fail(429,'PROPOSAL_LIMIT');
@@ -507,7 +567,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       } else {
         if(task.status==='proposed') {
           if(route!=='POST /tasks/confirm')fail(409,'PROPOSAL_REQUIRES_CONFIRMATION');
-          const proposal=parse(task.proposal_json);if(!['write-spec',platform.agentId].includes(proposal.workflow))fail(403,'PROPOSAL_PERMISSION_DENIED');
+          const proposal=parse(task.proposal_json);if(!allowedProposalWorkflows(task).has(proposal.workflow))fail(403,'PROPOSAL_PERMISSION_DENIED');
           if(platform.budget(user.id).exceeded)fail(429,'BUDGET_EXHAUSTED');
           transaction(() => { run("UPDATE tasks SET status='queued',updated_ms=? WHERE owner_id=? AND id=?",Date.now(),user.id,task.id); platform.audit(user.id,'proposal_confirmed',{taskId:task.id});platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,task.id)); });emitState(task.session_id);queueMicrotask(pump);return send(res,202,{taskId:task.id,accepted:true});
         }
@@ -518,7 +578,12 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
             if (task.revise_count >= 10) fail(409, 'REVISE_LIMIT');
             run("UPDATE tasks SET status='queued',revision=?,revise_count=revise_count+1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", string(input.text, 'text'), Date.now(), user.id, task.id);
           } else if (route === 'POST /tasks/confirm') {
-            run("UPDATE tasks SET status='queued',step_index=1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+            const steps = workflowStepsFor(task);
+            if (task.step_index + 1 < steps.length) {
+              run("UPDATE tasks SET status='queued',step_index=step_index+1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+            } else {
+              run("UPDATE tasks SET status='completed',error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+            }
           } else run("UPDATE tasks SET status='queued',error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
           platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,task.id));
           platform.event(user.id,task.id,retry?'confirm':route.split('/').at(-1),`${route}:${task.step_index}:${task.revise_count}`);

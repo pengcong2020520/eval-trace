@@ -21,7 +21,7 @@ Run commands from the repository root with Node.js 24 or later.
 | `npm run observability:prepare` | Verify optional external Langfuse queue and score configuration |
 | `npm run verify` | All local merge gates |
 
-The replay CLI accepts `--tape-dir`, `--port` and `--host`. The offline gate accepts `--suite-file`, `--report` and test-only `--inject-contract-regression`. Node test and syntax commands use `--test` and `--check`.
+The replay CLI accepts `--tape-dir`, `--port` and `--host`. The server (`app/server/main.mjs`), preflight (`app/scripts/eval-preflight.mjs`) and offline gate (`app/scripts/offline-eval.mjs`) accept `--agent-dir` to mount an external declarative Agent Pack or catalogue root (defaulting to `APP_AGENT_DIR` or the built-in `app/agents/` catalogue). The offline gate also accepts `--suite-file`, `--report` and test-only `--inject-contract-regression`. Node test and syntax commands use `--test` and `--check`.
 
 ## Native and user operations
 

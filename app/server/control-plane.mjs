@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createServices } from '../data/services.mjs';
 import { createRedactor } from '../observability/redaction.mjs';
+import { DEFAULT_WORKFLOW_STEPS } from '../agents/catalogue.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const problem = (code, status = 409) => { throw Object.assign(new Error(code), { code, status }); };
@@ -79,9 +80,23 @@ export function createControlPlane({ dataDir, db, provider, services = null, tra
   }
   const timer=services.worker ? setInterval(()=>{if(!stopped && !maintenance){maintenance=Promise.all(all('SELECT id FROM users').map(row=>services.worker.pollOwner(row.id))).catch(()=>{}).finally(()=>{maintenance=null;});}},1000) : null;
   timer?.unref();
+  function activeWorkflow() {
+    const catalogue = provider.catalogue || provider.catalog;
+    const stableVariant = catalogue?.variants?.[catalogue.stable] || catalogue?.versions?.[0] || null;
+    const steps = stableVariant?.steps || provider.workflow?.steps || DEFAULT_WORKFLOW_STEPS;
+    const id = stableVariant?.workflow?.id || provider.workflow?.id || 'write-spec';
+    return {
+      id,
+      steps: steps.map((step) => ({
+        id: step.id,
+        label: step.label || step.id,
+        confirm: Boolean(step.confirm),
+      })),
+    };
+  }
   return {services,agentId,redactor,queue,audit,sessionFact,taskFact,turnFact,event,snapshot,budget,binding,beforeDispatch,versions,
     async ready(){if(ready)return;await services.ready();db.exec('BEGIN IMMEDIATE');try{for(const session of all('SELECT * FROM sessions')) sessionFact(session);for(const task of all('SELECT * FROM tasks'))taskFact(task);for(const turn of all('SELECT * FROM turns'))turnFact(turn);db.exec('COMMIT');ready=true;}catch(error){db.exec('ROLLBACK');throw error;}},
-    workbench(owner,viewer,activeOwners){const info=provider.runtimeInfo?.() || [];const latest=all('SELECT result_json FROM turns WHERE owner_id=? ORDER BY created_ms DESC LIMIT 1',owner).map(row=>parsed(row.result_json))[0];return {viewer,mode,storageMode:services.mode,agent:{id:agentId,version:latest?.variant || versions()[0]?.version || '1.0.0',hash:latest?.agentHash || versions()[0]?.hash || fallbackHash},selectedModel:latest?.selectedModel || provider.model || null,modelSource:latest?.modelSource || (mode==='replay'?'protocol-fixture':'configured-quality'),runtime:{activeOwners,limit:4,uid:info.find(row=>row.ownerId===owner)?.uid ?? null,isolationVerified:provider.sandbox==='linux-uid-read-only-native',isolation:provider.sandbox || 'directory-and-auth-demo'},budget:budget(owner),capabilities:{proposals:true,previews:true,adoption:true}};},
+    workbench(owner,viewer,activeOwners){const info=provider.runtimeInfo?.() || [];const latest=all('SELECT result_json FROM turns WHERE owner_id=? ORDER BY created_ms DESC LIMIT 1',owner).map(row=>parsed(row.result_json))[0];return {viewer,mode,storageMode:services.mode,agent:{id:agentId,version:latest?.variant || versions()[0]?.version || '1.0.0',hash:latest?.agentHash || versions()[0]?.hash || fallbackHash},workflow:activeWorkflow(),selectedModel:latest?.selectedModel || provider.model || null,modelSource:latest?.modelSource || (mode==='replay'?'protocol-fixture':'configured-quality'),runtime:{activeOwners,limit:4,uid:info.find(row=>row.ownerId===owner)?.uid ?? null,isolationVerified:provider.sandbox==='linux-uid-read-only-native',isolation:provider.sandbox || 'directory-and-auth-demo'},budget:budget(owner),capabilities:{proposals:true,previews:true,adoption:true}};},
     traces(session){return all('SELECT * FROM turns WHERE session_id=? AND owner_id=? ORDER BY created_ms,rowid',session.id,session.owner_id).map(turn=>({turnId:turn.id,taskId:turn.task_id,stepIndex:turn.step_index,traceId:turn.trace_id,spanId:turn.span_id,links:turn.previous_trace_id?[{traceId:turn.previous_trace_id,spanId:turn.previous_span_id}]:[],elapsedMs:turn.elapsed_ms,queueWaitMs:parsed(turn.result_json).observation?.snapshot?.spans?.[0]?.attributes?.['latency.queue_wait_ms'] ?? null,source:mode==='replay'?'protocol-fixture':'observed-native-execution',snapshot:snapshot(turn),truncated:snapshot(turn).truncated,reasoningMode:snapshot(turn).spans?.some(span=>span.attributes?.['gen_ai.reasoning.mode']==='summary')?'summary':'unavailable'}));},
     async flywheel(){const boxes=(await Promise.all(all('SELECT id FROM users').map(row=>services.store.outbox(row.id)))).flat();return {source:services.mode,signals:q('SELECT COUNT(*) AS n FROM feedback').n,queuedForReview:q('SELECT COUNT(*) AS n FROM triage').n,annotated:q("SELECT COUNT(*) AS n FROM triage WHERE status='annotated'").n,savedRegressionCases:all('SELECT case_json FROM cases').filter(row=>parsed(row.case_json).targetDataset!=='calibration').length,committedRepositoryAssertions:null,factDeliveryPending:0,outbox:{queued:boxes.filter(row=>row.status==='queued').length,running:boxes.filter(row=>row.status==='running').length,completed:boxes.filter(row=>row.status==='completed').length,dead:boxes.filter(row=>row.status==='dead').length,hydrated:boxes.filter(row=>row.hydrated).length},observability:provider.observability?.counters || null};},
     async close(){

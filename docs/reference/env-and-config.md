@@ -7,6 +7,7 @@ The default `npm start` run needs no environment file, model key or external ser
 | `APP_PROVIDER` | `replay` | Always | Select `replay` or `native` |
 | `APP_STORAGE` | `sqlite` | Only when explicitly set | Accepts `sqlite` only; any other value fails startup |
 | `APP_DATA_DIR` | `.data` | Always | Local SQLite and owner workspace directory |
+| `APP_AGENT_DIR` | `app/agents/` | Custom agent pack | External declarative Agent Pack or catalogue root |
 | `APP_HOST` | `127.0.0.1` | Always | HTTP bind address |
 | `APP_PORT` | `4317` | Always | HTTP port |
 | `APP_TOKEN_LIMIT` | `1000000` | Always | Daily UTC dispatch token limit |

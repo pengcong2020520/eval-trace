@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { loadVersionedCatalogue } from '../agents/catalogue.mjs';
 import { acquireApplicationLock } from './application-lock.mjs';
 import { createLiveEvaluationRunner } from './live-evaluation.mjs';
 import { liveEvaluationConfig } from './live-evaluation-config.mjs';
@@ -10,6 +12,12 @@ import { createReplayProvider } from '../runtime/replay-provider.mjs';
 import { createNativeProvider } from '../runtime/native-provider.mjs';
 import { createObservability } from '../observability/bridge.mjs';
 
+const { values: cliArgs } = parseArgs({
+  options: { 'agent-dir': { type: 'string' } },
+  strict: true,
+});
+const agentDir = cliArgs['agent-dir'] || process.env.APP_AGENT_DIR || null;
+const catalogue = agentDir ? loadVersionedCatalogue({ root: path.resolve(agentDir) }) : null;
 const dataDir = process.env.APP_DATA_DIR || path.resolve('.data');
 const mode = process.env.APP_PROVIDER || 'replay';
 if (!['replay', 'native'].includes(mode)) throw new Error('APP_PROVIDER must be replay or native');
@@ -43,8 +51,8 @@ if (mode === 'native') {
   const otelToken = process.env.OTEL_INGEST_TOKEN || null;
   const observability = createObservability({snapshotCapBytes:12000, endpoint: process.env.OTEL_TRACES_URL || null, headers: otelToken ? { authorization: `Bearer ${otelToken}` } : {}, secrets: [gatewayApiKey, ...(otelToken ? [otelToken] : [])] });
   goCapabilities=process.env.MODEL_BILLING_PROVIDER==='opencode-go' ? await loadGoModelMetadata({baseUrl:upstreamBaseUrl,parentKey:gatewayApiKey,model}) : null;
-  provider = createNativeProvider({extraTools:nativeToolSpecs,onToolCall:createParentToolHandler(()=>app),dataDir, gatewayApiKey, upstreamBaseUrl, model, fastModel: process.env.CODEX_FAST_MODEL || null, billingProvider: process.env.MODEL_BILLING_PROVIDER || null, pricing, observability });
-} else provider = await createReplayProvider();
+  provider = createNativeProvider({extraTools:nativeToolSpecs,onToolCall:createParentToolHandler(()=>app),dataDir, gatewayApiKey, upstreamBaseUrl, model, fastModel: process.env.CODEX_FAST_MODEL || null, billingProvider: process.env.MODEL_BILLING_PROVIDER || null, pricing, observability, ...(catalogue ? { catalogue } : {}) });
+} else provider = await createReplayProvider(catalogue ? { catalogue, agentDir: path.resolve(agentDir) } : {});
 const transport = process.env.LANGFUSE_ANNOTATION_QUEUE_ID ? createLangfuseV4Transport({
   baseUrl: process.env.LANGFUSE_BASE_URL || 'http://127.0.0.1:3000',
   basicAuth: process.env.LANGFUSE_OTEL_BASIC_AUTH,

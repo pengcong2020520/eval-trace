@@ -23,7 +23,7 @@ All data routes require a Bearer token. The server derives the owner from that t
 | `POST /admin/annotations` | Save note and executable assertion |
 | `GET /admin/dataset` | Reviewed regression cases |
 
-The workflow has two steps. Outline generation ends in waiting. A revision repeats the outline, at most ten times. Confirmation starts final generation. A completed task must have a real create-only artifact.
+Workflows are declared by the mounted Agent Pack (`1..10` steps, optional `confirm: true` review gates). The built-in `doc-architect` pack uses two steps: outline generation ends in waiting, a revision repeats the current step (at most ten times per task), and confirmation advances to final generation. Single-step direct-delivery packs (`confirm: false`) complete in one step without pausing. A completed task must have a real create-only artifact.
 
 The replay catalogue is exposed by `GET /demo-scenario`. It contains the supplied request and revision. Unsupported semantic requests fail; they are never presented as a model answer.
 
