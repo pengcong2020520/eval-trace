@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "0f65ce47dbf330dd6a51d1c267b05674e18642d71a9e7b3cf99f66b8214dfd85",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer\n\nRead all bound reference material. Separate confirmed requirements from open questions. State the batch limit, deduplication rule, phased formats, security boundaries and failure recovery. Use five sections: Context, Scope, Design, Risks, Acceptance. A correction is one reasonable answer, not the only permitted wording.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Draft a concise release specification for the read-only workspace export endpoint. Confirmed constraints: 256 KiB max payload, SHA-256 digest verification on every export, and audit retention window TBD (Pending Owner Confirmation)."
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "outline",
+      "revision": ""
+    },
+    "references": [],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "created": "2026-12-06",
+    "purpose": "Deterministic showcase fixture (doc-architect@1.0.0); does not measure live model quality."
+  },
+  "responseSha256": "516458c104a11c235e562adc340cd9a397fcee81080a2c32e395769af792cb54",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMgV29ya3NwYWNlIEV4cG9ydCBTcGVjaWZpY2F0aW9uIChPdXRsaW5lKVxuXG4jIyBTIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLm91dHB1dF90ZXh0LmRlbHRhIiwiZGVsdGEiOiJjb3BlICYgTm9uLUdvYWxzXG4tIFJlYWQtb25seSB3b3Jrc3BhY2UgZXhwb3J0IGVuZHBvaW50IHdpdGggMjU2IEtpQiBtYXggcGF5bG9hZC5cbi0gVmVyaWZ5IFNIQS0yNTYgZGlnZXN0IG9uIGV2ZXJ5IGV4cG9ydGVkIGZpbGUuXG4tIE5vbi1nb2FsOiBtdXRhdGluZyB1cGxvYWRlZCBzb3VyY2UgZmlsZXMuXG5cbiMjIFZlcmlmaWNhdGlvbiBHYXRlXG4tIEFzc2VydCBleHBvcnRlZCBieXRlIHNpemUgPD0gMjU2IEtpQiBhbmQgbWF0Y2hpbmcgU0hBLTI1NiBkaWdlc3QuXG4tIEF1ZGl0IHJldGVudGlvbiB3aW5kb3c6IFRCRCAoUGVuZGluZyBPd25lciBDb25maXJtYXRpb24pLlxuXG4jIyBSb2xsYmFjayBQbGFuXG4tIERpc2FibGUgZXhwb3J0IGZlYXR1cmUgZmxhZyBhbmQgcmV2ZXJ0IHRvIHByZXZpb3VzIHJlYWQtb25seSBzbmFwc2hvdC5cbiJ9CgpkYXRhOiB7InR5cGUiOiJyZXNwb25zZS5jb21wbGV0ZWQiLCJyZXNwb25zZSI6eyJzdGF0dXMiOiJjb21wbGV0ZWQiLCJtb2RlbCI6ImhhbmR3cml0dGVuLXByb3RvY29sLWZpeHR1cmUiLCJvdXRwdXQiOlt7InR5cGUiOiJtZXNzYWdlIiwicm9sZSI6ImFzc2lzdGFudCIsImNvbnRlbnQiOlt7InR5cGUiOiJvdXRwdXRfdGV4dCIsInRleHQiOiIjIFdvcmtzcGFjZSBFeHBvcnQgU3BlY2lmaWNhdGlvbiAoT3V0bGluZSlcblxuIyMgU2NvcGUgJiBOb24tR29hbHNcbi0gUmVhZC1vbmx5IHdvcmtzcGFjZSBleHBvcnQgZW5kcG9pbnQgd2l0aCAyNTYgS2lCIG1heCBwYXlsb2FkLlxuLSBWZXJpZnkgU0hBLTI1NiBkaWdlc3Qgb24gZXZlcnkgZXhwb3J0ZWQgZmlsZS5cbi0gTm9uLWdvYWw6IG11dGF0aW5nIHVwbG9hZGVkIHNvdXJjZSBmaWxlcy5cblxuIyMgVmVyaWZpY2F0aW9uIEdhdGVcbi0gQXNzZXJ0IGV4cG9ydGVkIGJ5dGUgc2l6ZSA8PSAyNTYgS2lCIGFuZCBtYXRjaGluZyBTSEEtMjU2IGRpZ2VzdC5cbi0gQXVkaXQgcmV0ZW50aW9uIHdpbmRvdzogVEJEIChQZW5kaW5nIE93bmVyIENvbmZpcm1hdGlvbikuXG5cbiMjIFJvbGxiYWNrIFBsYW5cbi0gRGlzYWJsZSBleHBvcnQgZmVhdHVyZSBmbGFnIGFuZCByZXZlcnQgdG8gcHJldmlvdXMgcmVhZC1vbmx5IHNuYXBzaG90LlxuIn1dfV0sInVzYWdlIjp7ImlucHV0X3Rva2VucyI6ODIwLCJvdXRwdXRfdG9rZW5zIjoyMTB9LCJwcm90b2NvbEV2aWRlbmNlIjp7InRvb2xzIjpbeyJuYW1lIjoic2tpbGxfcmVhZCIsInNraWxsTmFtZSI6InNwZWMtd3JpdGVyIiwic3RhdHVzIjoiY29tcGxldGVkIiwic2hhMjU2IjoiMzliNzRmMTY1MDY3NzE3MmMxYzUzZWU2NGFmODRiZWY2YmViZWM4N2ZkMDY3Y2Q4ZDA2MDczZDkyYTFiNjYxOSIsInBheWxvYWRCeXRlcyI6MzM3fV19fX0KCg=="
+  ]
+}

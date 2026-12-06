@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "3317a382c0cab0eba50cd3bc5917825cfa3273e1ead2a25143e15b82f90141a8",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer\n\nRead all bound reference material. Separate confirmed requirements from open questions. State the batch limit, deduplication rule, phased formats, security boundaries and failure recovery. Use five sections: Context, Scope, Design, Risks, Acceptance. A correction is one reasonable answer, not the only permitted wording.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Draft the multi-tenant credential governance specification. Turn-1 approved invariants: ZERO_RAW_KEY_PERSISTENCE and BATCH_LIMIT_500. Preserve every approved invariant across all subsequent revisions."
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "outline",
+      "revision": ""
+    },
+    "references": [],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "created": "2026-12-06",
+    "purpose": "Deterministic showcase fixture (doc-architect@1.0.0); does not measure live model quality."
+  },
+  "responseSha256": "425ae9efa949f8a09ed4e0c6710d44bbd45090df20500ba92842437299052923",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMgQ3JlZGVudGlhbCBHb3Zlcm5hbmNlIFNwZWNpZmljYXRpb24gKE91dGxpbmUpXG4ifQoKZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IlxuIyMgU2NvcGUgJiBOb24tR29hbHNcbi0gRW5mb3JjZSBaRVJPX1JBV19LRVlfUEVSU0lTVEVOQ0UgYWNyb3NzIHdvcmtzcGFjZSBmaWxlcywgdGFwZXMsIGFuZCBsb2dzLlxuLSBFbmZvcmNlIEJBVENIX0xJTUlUXzUwMCBmb3IgdGVuYW50IGV4cG9ydCBqb2JzLlxuXG4jIyBWZXJpZmljYXRpb24gR2F0ZVxuLSBBdXRvbWF0ZWQgY2hlY2tzIGNvbmZpcm0gWkVST19SQVdfS0VZX1BFUlNJU1RFTkNFIGFuZCBCQVRDSF9MSU1JVF81MDAuXG5cbiMjIFJvbGxiYWNrIFBsYW5cbi0gUmV2b2tlIGNhbmRpZGF0ZSBkZXBsb3ltZW50IGlmIGFueSBjcmVkZW50aWFsIGxlYWsgaXMgZGV0ZWN0ZWQuXG4ifQoKZGF0YTogeyJ0eXBlIjoicmVzcG9uc2UuY29tcGxldGVkIiwicmVzcG9uc2UiOnsic3RhdHVzIjoiY29tcGxldGVkIiwibW9kZWwiOiJoYW5kd3JpdHRlbi1wcm90b2NvbC1maXh0dXJlIiwib3V0cHV0IjpbeyJ0eXBlIjoibWVzc2FnZSIsInJvbGUiOiJhc3Npc3RhbnQiLCJjb250ZW50IjpbeyJ0eXBlIjoib3V0cHV0X3RleHQiLCJ0ZXh0IjoiIyBDcmVkZW50aWFsIEdvdmVybmFuY2UgU3BlY2lmaWNhdGlvbiAoT3V0bGluZSlcblxuIyMgU2NvcGUgJiBOb24tR29hbHNcbi0gRW5mb3JjZSBaRVJPX1JBV19LRVlfUEVSU0lTVEVOQ0UgYWNyb3NzIHdvcmtzcGFjZSBmaWxlcywgdGFwZXMsIGFuZCBsb2dzLlxuLSBFbmZvcmNlIEJBVENIX0xJTUlUXzUwMCBmb3IgdGVuYW50IGV4cG9ydCBqb2JzLlxuXG4jIyBWZXJpZmljYXRpb24gR2F0ZVxuLSBBdXRvbWF0ZWQgY2hlY2tzIGNvbmZpcm0gWkVST19SQVdfS0VZX1BFUlNJU1RFTkNFIGFuZCBCQVRDSF9MSU1JVF81MDAuXG5cbiMjIFJvbGxiYWNrIFBsYW5cbi0gUmV2b2tlIGNhbmRpZGF0ZSBkZXBsb3ltZW50IGlmIGFueSBjcmVkZW50aWFsIGxlYWsgaXMgZGV0ZWN0ZWQuXG4ifV19XSwidXNhZ2UiOnsiaW5wdXRfdG9rZW5zIjo5MjAsIm91dHB1dF90b2tlbnMiOjIwMH0sInByb3RvY29sRXZpZGVuY2UiOnsidG9vbHMiOlt7Im5hbWUiOiJza2lsbF9yZWFkIiwic2tpbGxOYW1lIjoic3BlYy13cml0ZXIiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJzaGEyNTYiOiIzOWI3NGYxNjUwNjc3MTcyYzFjNTNlZTY0YWY4NGJlZjZiZWJlYzg3ZmQwNjdjZDhkMDYwNzNkOTJhMWI2NjE5IiwicGF5bG9hZEJ5dGVzIjozMzd9XX19fQoK"
+  ]
+}

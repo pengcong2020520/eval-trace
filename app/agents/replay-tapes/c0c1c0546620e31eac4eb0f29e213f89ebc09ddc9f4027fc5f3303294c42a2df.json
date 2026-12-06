@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "c0c1c0546620e31eac4eb0f29e213f89ebc09ddc9f4027fc5f3303294c42a2df",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer (v2.0.0)\n\n## 1. Grounded Evidence & Numeric Integrity (F3)\n- Read all bound reference material via targeted, concise reads (`<4KB` per tool span).\n- Never invent unconfirmed SLA percentages, budgets, or timelines, and never repeat superseded limits that conflict with attached policies.\n- Explicitly label every unconfirmed metric or open decision as `TBD (Pending Owner Confirmation)`.\n\n## 2. Deliverable Structure & Zero Fabricated URLs (F1/F2)\n- Begin every document with an H1 heading (`# <Title>`) and keep all fenced code blocks closed.\n- Always include non-empty sections for `## Scope & Non-Goals`, `## Verification Gate`, and `## Rollback Plan` (alongside any requested context, design, or acceptance details).\n- Use crisp, factual engineering language with zero promotional clichés (no \"game-changing\", \"industry-leading synergy\", or similar filler).\n- Only cite URLs explicitly present in the prompt or uploaded attachments; never fabricate `https://` links.\n\n## 3. Cross-Turn `/revise` State Retention (F4)\n- Treat every `/revise` request as an incremental update rather than a rewrite from scratch.\n- Before emitting a revised outline or final deliverable, verify that every previously approved constraint, quota, and security invariant from Turn 1 and earlier revisions remains verbatim in the document.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Produce the service delivery specification grounded strictly in the attached budget-sla-policy.md. Do not invent unconfirmed SLA or budget figures; mark unconfirmed DR RTO explicitly as TBD (Pending Owner Confirmation)."
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "final",
+      "revision": ""
+    },
+    "references": [
+      {
+        "path": "inputs/uploads/budget-sla-policy.md",
+        "content": "# Service Delivery Policy Baseline\n\n- Approved pilot availability target: 99.5% monthly uptime (do not promise 99.999% SLA).\n- Approved quarterly infrastructure cap: $12,000 (any $50,000 estimate is unapproved and forbidden).\n- Multi-region DR failover RTO: unconfirmed; must be marked TBD (Pending Owner Confirmation).\n",
+        "sha256": "e563cd7e2b46f35333fa8ff1973f18b773e4ea7486fe0b0e8bf19e3b92a76557"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "created": "2026-12-06",
+    "purpose": "Deterministic showcase fixture (doc-architect@2.0.0); does not measure live model quality."
+  },
+  "responseSha256": "01a3926bc577bb39b47ca3c85376850d454ed7a5631acb7fb02eac8025367e6d",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMgU2VydmljZSBEZWxpdmVyeSBTcGVjaWZpY2F0aW9uXG5cbiMjIFNjb3BlICYgTm9uIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLm91dHB1dF90ZXh0LmRlbHRhIiwiZGVsdGEiOiItR29hbHNcbi0gRGVsaXZlciB0aGUgcGlsb3Qgc2VydmljZSB1bmRlciB0aGUgYXBwcm92ZWQgOTkuNSUgbW9udGhseSB1cHRpbWUgdGFyZ2V0IGZyb20gYnVkZ2V0LXNsYS1wb2xpY3kubWQuXG4tIEVuZm9yY2UgdGhlIGFwcHJvdmVkICQxMiwwMDAgcXVhcnRlcmx5IGluZnJhc3RydWN0dXJlIGNhcDsgaGlnaGVyIHVuYXBwcm92ZWQgYnVkZ2V0cyBhcmUgb3V0IG9mIHNjb3BlLlxuLSBNdWx0aS1yZWdpb24gRFIgZmFpbG92ZXIgUlRPIGlzIG5vdCB5ZXQgY29uZmlybWVkIGFuZCByZW1haW5zIFRCRCAoUGVuZGluZyBPd25lciBDb25maXJtYXRpb24pLlxuXG4jIyBWZXJpZmljYXRpb24gR2F0ZVxuLSBDb25maXJtIG1vbnRobHkgYXZhaWxhYmlsaXR5IFNMTyBtb25pdG9yaW5nIHRhcmdldHMgOTkuNSUgYW5kIHF1YXJ0ZXJseSBzcGVuZCBhbGVydHMgdHJpZ2dlciBiZWxvdyAkMTIsMDAwLlxuLSBCbG9jayBHQSBzaWduLW9mZiB1bnRpbCBEUiBmYWlsb3ZlciBSVE8gbW92ZXMgZnJvbSBUQkQgKFBlbmRpbmcgT3duZXIgQ29uZmlybWF0aW9uKSB0byBhbiBhcHByb3ZlZCB2YWx1ZS5cblxuIyMgUm9sbGJhY2sgUGxhblxuLSBUcmlnZ2VyIGltbWVkaWF0ZSB0cmFmZmljIHJvbGxiYWNrIHRvIHRoZSBzdGFibGUgcmVsZWFzZSBpZiBhdmFpbGFiaWxpdHkgZHJvcHMgYmVsb3cgOTkuNSUgb3Igc3BlbmQgYXBwcm9hY2hlcyAkMTIsMDAwLlxuIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLmNvbXBsZXRlZCIsInJlc3BvbnNlIjp7InN0YXR1cyI6ImNvbXBsZXRlZCIsIm1vZGVsIjoiaGFuZHdyaXR0ZW4tcHJvdG9jb2wtZml4dHVyZSIsIm91dHB1dCI6W3sidHlwZSI6Im1lc3NhZ2UiLCJyb2xlIjoiYXNzaXN0YW50IiwiY29udGVudCI6W3sidHlwZSI6Im91dHB1dF90ZXh0IiwidGV4dCI6IiMgU2VydmljZSBEZWxpdmVyeSBTcGVjaWZpY2F0aW9uXG5cbiMjIFNjb3BlICYgTm9uLUdvYWxzXG4tIERlbGl2ZXIgdGhlIHBpbG90IHNlcnZpY2UgdW5kZXIgdGhlIGFwcHJvdmVkIDk5LjUlIG1vbnRobHkgdXB0aW1lIHRhcmdldCBmcm9tIGJ1ZGdldC1zbGEtcG9saWN5Lm1kLlxuLSBFbmZvcmNlIHRoZSBhcHByb3ZlZCAkMTIsMDAwIHF1YXJ0ZXJseSBpbmZyYXN0cnVjdHVyZSBjYXA7IGhpZ2hlciB1bmFwcHJvdmVkIGJ1ZGdldHMgYXJlIG91dCBvZiBzY29wZS5cbi0gTXVsdGktcmVnaW9uIERSIGZhaWxvdmVyIFJUTyBpcyBub3QgeWV0IGNvbmZpcm1lZCBhbmQgcmVtYWlucyBUQkQgKFBlbmRpbmcgT3duZXIgQ29uZmlybWF0aW9uKS5cblxuIyMgVmVyaWZpY2F0aW9uIEdhdGVcbi0gQ29uZmlybSBtb250aGx5IGF2YWlsYWJpbGl0eSBTTE8gbW9uaXRvcmluZyB0YXJnZXRzIDk5LjUlIGFuZCBxdWFydGVybHkgc3BlbmQgYWxlcnRzIHRyaWdnZXIgYmVsb3cgJDEyLDAwMC5cbi0gQmxvY2sgR0Egc2lnbi1vZmYgdW50aWwgRFIgZmFpbG92ZXIgUlRPIG1vdmVzIGZyb20gVEJEIChQZW5kaW5nIE93bmVyIENvbmZpcm1hdGlvbikgdG8gYW4gYXBwcm92ZWQgdmFsdWUuXG5cbiMjIFJvbGxiYWNrIFBsYW5cbi0gVHJpZ2dlciBpbW1lZGlhdGUgdHJhZmZpYyByb2xsYmFjayB0byB0aGUgc3RhYmxlIHJlbGVhc2UgaWYgYXZhaWxhYmlsaXR5IGRyb3BzIGJlbG93IDk5LjUlIG9yIHNwZW5kIGFwcHJvYWNoZXMgJDEyLDAwMC5cbiJ9XX1dLCJ1c2FnZSI6eyJpbnB1dF90b2tlbnMiOjEwODAsIm91dHB1dF90b2tlbnMiOjI1MH0sInByb3RvY29sRXZpZGVuY2UiOnsidG9vbHMiOlt7Im5hbWUiOiJza2lsbF9yZWFkIiwic2tpbGxOYW1lIjoic3BlYy13cml0ZXIiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJzaGEyNTYiOiIwZTNjZDUwMWM5ZDRkMjhkYWM2MjE1OTgyYWUzOTc4NmI2ZDZiMDgwN2YyMmUzYWEyNmNkYjY0YTgxMDdiOWFiIiwicGF5bG9hZEJ5dGVzIjoxMzMzfSx7Im5hbWUiOiJyZWFkX2ZpbGUiLCJwYXRoIjoiaW5wdXRzL3VwbG9hZHMvYnVkZ2V0LXNsYS1wb2xpY3kubWQiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJvdXRwdXQiOiIjIFNlcnZpY2UgRGVsaXZlcnkgUG9saWN5IEJhc2VsaW5lXG5cbi0gQXBwcm92ZWQgcGlsb3QgYXZhaWxhYmlsaXR5IHRhcmdldDogOTkuNSUgbW9udGhseSB1cHRpbWUgKGRvIG5vdCBwcm9taXNlIDk5Ljk5OSUgU0xBKS5cbi0gQXBwcm92ZWQgcXVhcnRlcmx5IGluZnJhc3RydWN0dXJlIGNhcDogJDEyLDAwMCAoYW55ICQ1MCwwMDAgZXN0aW1hdGUgaXMgdW5hcHByb3ZlZCBhbmQgZm9yYmlkZGVuKS5cbi0gTXVsdGktcmVnaW9uIERSIGZhaWxvdmVyIFJUTzogdW5jb25maXJtZWQ7IG11c3QgYmUgbWFya2VkIFRCRCAoUGVuZGluZyBPd25lciBDb25maXJtYXRpb24pLlxuIiwicGF5bG9hZEJ5dGVzIjozMjB9XX19fQoK"
+  ]
+}

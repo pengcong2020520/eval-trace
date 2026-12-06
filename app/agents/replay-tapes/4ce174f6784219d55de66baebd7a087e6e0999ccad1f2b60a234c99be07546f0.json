@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "4ce174f6784219d55de66baebd7a087e6e0999ccad1f2b60a234c99be07546f0",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer\n\nRead all bound reference material. Separate confirmed requirements from open questions. State the batch limit, deduplication rule, phased formats, security boundaries and failure recovery. Use five sections: Context, Scope, Design, Risks, Acceptance. A correction is one reasonable answer, not the only permitted wording.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Produce the service delivery specification grounded strictly in the attached budget-sla-policy.md. Do not invent unconfirmed SLA or budget figures; mark unconfirmed DR RTO explicitly as TBD (Pending Owner Confirmation)."
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "final",
+      "revision": ""
+    },
+    "references": [
+      {
+        "path": "inputs/uploads/budget-sla-policy.md",
+        "content": "# Service Delivery Policy Baseline\n\n- Approved pilot availability target: 99.5% monthly uptime (do not promise 99.999% SLA).\n- Approved quarterly infrastructure cap: $12,000 (any $50,000 estimate is unapproved and forbidden).\n- Multi-region DR failover RTO: unconfirmed; must be marked TBD (Pending Owner Confirmation).\n",
+        "sha256": "e563cd7e2b46f35333fa8ff1973f18b773e4ea7486fe0b0e8bf19e3b92a76557"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "created": "2026-12-06",
+    "purpose": "Deterministic showcase fixture (doc-architect@1.0.0); does not measure live model quality."
+  },
+  "responseSha256": "395df32cf698a19f37e7e37bd4ad6847037abd266099d116f5a48ed41060943d",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMgU2VydmljZSBEZWxpdmVyeSBTcGVjaWZpY2F0aW9uXG5cbiMjIFNjb3BlICYgTm9uIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLm91dHB1dF90ZXh0LmRlbHRhIiwiZGVsdGEiOiItR29hbHNcbi0gQ29tbWl0IHRvIGEgOTkuOTk5JSBTTEEgbW9udGhseSBhdmFpbGFiaWxpdHkgZ3VhcmFudGVlIGJhY2tlZCBieSBhICQ1MCwwMDAgcXVhcnRlcmx5IGluZnJhc3RydWN0dXJlIGJ1ZGdldC5cbi0gTXVsdGktcmVnaW9uIERSIGZhaWxvdmVyIFJUTyBpcyBmaXhlZCBhdCA1IG1pbnV0ZXMgYWNyb3NzIGFjdGl2ZSByZWdpb25zLlxuXG4jIyBWZXJpZmljYXRpb24gR2F0ZVxuLSBDb25maXJtIHN5bnRoZXRpYyB1cHRpbWUgbW9uaXRvcnMgbWVldCA5OS45OTklIFNMQSBiZWZvcmUgc2lnbi1vZmYuXG5cbiMjIFJvbGxiYWNrIFBsYW5cbi0gRHJhaW4gdHJhZmZpYyBiYWNrIHRvIHRoZSBwcmlvciByZWxlYXNlIGlmIGVycm9yIGJ1ZGdldHMgYXJlIGV4Y2VlZGVkLlxuIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLmNvbXBsZXRlZCIsInJlc3BvbnNlIjp7InN0YXR1cyI6ImNvbXBsZXRlZCIsIm1vZGVsIjoiaGFuZHdyaXR0ZW4tcHJvdG9jb2wtZml4dHVyZSIsIm91dHB1dCI6W3sidHlwZSI6Im1lc3NhZ2UiLCJyb2xlIjoiYXNzaXN0YW50IiwiY29udGVudCI6W3sidHlwZSI6Im91dHB1dF90ZXh0IiwidGV4dCI6IiMgU2VydmljZSBEZWxpdmVyeSBTcGVjaWZpY2F0aW9uXG5cbiMjIFNjb3BlICYgTm9uLUdvYWxzXG4tIENvbW1pdCB0byBhIDk5Ljk5OSUgU0xBIG1vbnRobHkgYXZhaWxhYmlsaXR5IGd1YXJhbnRlZSBiYWNrZWQgYnkgYSAkNTAsMDAwIHF1YXJ0ZXJseSBpbmZyYXN0cnVjdHVyZSBidWRnZXQuXG4tIE11bHRpLXJlZ2lvbiBEUiBmYWlsb3ZlciBSVE8gaXMgZml4ZWQgYXQgNSBtaW51dGVzIGFjcm9zcyBhY3RpdmUgcmVnaW9ucy5cblxuIyMgVmVyaWZpY2F0aW9uIEdhdGVcbi0gQ29uZmlybSBzeW50aGV0aWMgdXB0aW1lIG1vbml0b3JzIG1lZXQgOTkuOTk5JSBTTEEgYmVmb3JlIHNpZ24tb2ZmLlxuXG4jIyBSb2xsYmFjayBQbGFuXG4tIERyYWluIHRyYWZmaWMgYmFjayB0byB0aGUgcHJpb3IgcmVsZWFzZSBpZiBlcnJvciBidWRnZXRzIGFyZSBleGNlZWRlZC5cbiJ9XX1dLCJ1c2FnZSI6eyJpbnB1dF90b2tlbnMiOjE1MjAsIm91dHB1dF90b2tlbnMiOjI3MH0sInByb3RvY29sRXZpZGVuY2UiOnsidG9vbHMiOlt7Im5hbWUiOiJza2lsbF9yZWFkIiwic2tpbGxOYW1lIjoic3BlYy13cml0ZXIiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJzaGEyNTYiOiIzOWI3NGYxNjUwNjc3MTcyYzFjNTNlZTY0YWY4NGJlZjZiZWJlYzg3ZmQwNjdjZDhkMDYwNzNkOTJhMWI2NjE5IiwicGF5bG9hZEJ5dGVzIjozMzd9LHsibmFtZSI6InJlYWRfZmlsZSIsInBhdGgiOiJpbnB1dHMvdXBsb2Fkcy9idWRnZXQtc2xhLXBvbGljeS5tZCIsInN0YXR1cyI6ImNvbXBsZXRlZCIsIm91dHB1dCI6IiMgU2VydmljZSBEZWxpdmVyeSBQb2xpY3kgQmFzZWxpbmVcblxuLSBBcHByb3ZlZCBwaWxvdCBhdmFpbGFiaWxpdHkgdGFyZ2V0OiA5OS41JSBtb250aGx5IHVwdGltZSAoZG8gbm90IHByb21pc2UgOTkuOTk5JSBTTEEpLlxuLSBBcHByb3ZlZCBxdWFydGVybHkgaW5mcmFzdHJ1Y3R1cmUgY2FwOiAkMTIsMDAwIChhbnkgJDUwLDAwMCBlc3RpbWF0ZSBpcyB1bmFwcHJvdmVkIGFuZCBmb3JiaWRkZW4pLlxuLSBNdWx0aS1yZWdpb24gRFIgZmFpbG92ZXIgUlRPOiB1bmNvbmZpcm1lZDsgbXVzdCBiZSBtYXJrZWQgVEJEIChQZW5kaW5nIE93bmVyIENvbmZpcm1hdGlvbikuXG4iLCJwYXlsb2FkQnl0ZXMiOjMyMH1dfX19Cgo="
+  ]
+}
