@@ -1,5 +1,5 @@
 import { openSync, readFileSync, fstatSync, closeSync, constants } from 'node:fs';
-import { runEvaluation, taskUsage } from '../eval/runner.mjs';
+import { runEvaluation, taskUsage, summarizeRuntimeEvidence } from '../eval/runner.mjs';
 import { validateDataset } from '../eval/dataset.mjs';
 import { validateCalibrationArtifact, validateRubric } from '../eval/calibration.mjs';
 import { createBinaryJudge, requireJudgeConfig } from '../eval/judge.mjs';
@@ -115,10 +115,19 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
         datasetSha256: digest(cases), configurationSha256: data.configDigest, baselineAdmissionSha256: digest(data.baseline),
         calibration: { available: true, artifactSha256: calibration.artifactSha256, sampleCount: calibration.total, tpr: calibration.tpr, tnr: calibration.tnr },
         versionProvenance: { model: judge.model, modelRevision: judge.modelRevision, revisionPolicy: judge.revisionPolicy, judgeFingerprint: calibration.judgeFingerprint },
-        repeat, k, modelApiCalls: null, nativeModelApiCalls: null, judgeApiCalls: 0, totalCost: null, cost: null, costCny: null, currency: null,
+        repeat, k, modelApiCalls: null, nativeModelApiCalls: null, knownPartialNativeModelApiCalls: null,
+        nativeModelApiCallsReasonCodes: ['NATIVE_REPORT_INCOMPLETE'], modelApiCallsReasonCodes: ['NATIVE_REPORT_INCOMPLETE'],
+        latencySummary: null, tokenEfficiency: null, judgeApiCalls: 0, totalCost: null, cost: null, costCny: null, currency: null,
         costBasis: 'live-accounting-incomplete', reports: nativeReports, judgments, judgeBilling, releaseGate: { passed: false, reasonCodes: ['LIVE_EVALUATION_RUNNING'] }, pareto: { available: false, reasonCodes: ['LIVE_EVALUATION_RUNNING'] } };
       const emit = () => { live.judgeApiCalls = judgeApiCalls;
         const reports = Object.values(nativeReports), nativeCurrencies = new Set(reports.map((r) => r.currency));
+        const observed = summarizeRuntimeEvidence(reports.flatMap((report) => report.results?.flatMap((row) => row.trials) || []));
+        live.nativeModelApiCalls = reports.length === 2 && reports.every((report) => Number.isSafeInteger(report.nativeModelApiCalls)) ? reports.reduce((sum, report) => sum + report.nativeModelApiCalls, 0) : null;
+        live.knownPartialNativeModelApiCalls = observed.knownPartialNativeModelApiCalls;
+        live.nativeModelApiCallsReasonCodes = live.nativeModelApiCalls === null ? reports.length < 2 ? ['NATIVE_REPORT_INCOMPLETE'] : observed.nativeModelApiCallsReasonCodes : [];
+        live.modelApiCalls = live.nativeModelApiCalls === null ? null : live.nativeModelApiCalls + judgeApiCalls;
+        live.modelApiCallsReasonCodes = live.nativeModelApiCallsReasonCodes;
+        live.latencySummary = observed.latencySummary; live.tokenEfficiency = observed.tokenEfficiency;
         const pricedJudge = judgeBilling.filter(Boolean), judgeCurrencies = new Set(pricedJudge.map((b) => b.currency));
         live.knownPartialNativeCurrency = reports.length && nativeCurrencies.size === 1 && reports.every((r) => r.currency && r.totalCost !== null) ? reports[0].currency : null;
         live.knownPartialNativeCost = live.knownPartialNativeCurrency ? reports.reduce((n,r) => n + r.totalCost, 0) : null;

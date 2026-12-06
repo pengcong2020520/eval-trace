@@ -15,6 +15,9 @@ The result includes text, actual completed tool calls, usage, observation snapsh
 | `usage.inputTokens` | Observed gateway input tokens | Reject missing/invalid counts |
 | `usage.cachedInputTokens` | Cached subset of input | Must not exceed input |
 | `usage.outputTokens` | Observed output tokens | Reject missing/invalid counts |
+| `usage.reasoningTokens` | Reasoning subset of output | Must not exceed output |
+| `usage.generationCount` | Tap-observed upstream request attempts in this native step | Counts forwarded requests, including failed streams; absent without a receipt |
+| `usage.telemetry.requests[]` | Per-request index, terminal status, TTFT, elapsed time and composition | A failed request can have null TTFT and no billed tokens |
 | `usage.estimatedCost` | Tokens multiplied by configured rates | `null` when unpriced |
 | `usage.currency` | Currency of all configured rates | `null` when unpriced |
 | `usage.source` | `live-model` or explicit protocol fixture | Never inferred from HTTP success |
@@ -45,6 +48,10 @@ The fixed `User-Agent` is `eval-trace/0.2.0`. `x-opencode-session` is SHA-256 of
 
 TTFT measures the first visible output-text delta. Tool-only generations report it as unavailable. Token subsets are checked for valid bounds. Missing, failed and incomplete completion frames do not become successful generations.
 
+Each accepted request gets a one-based `requestIndex` within its native turn before upstream forwarding. `status` is `completed` only after a valid completion frame; rejected or broken streams remain `failed`. `elapsedMs` covers the observed attempt, while `ttftMs` is null until an output-text delta appears. The native provider counts all request receipts and prices only valid completed usage. On a failed step, `observedUsage` keeps the received request count, telemetry and completed token subsets, with `accountingComplete: false`, `priced: false`, `estimatedCost: null` and any measured amount in `observedCost`. A later successful retry does not make the earlier failed request's bill complete; a recovered step retains the same incomplete accounting state.
+
+`composition` contains `instructions` and `tools` as `{characters,items}`, plus `input` categories such as `message:user`, `message:assistant` and `function_call_output` with the same counts. Characters measure the string instructions or serialized JSON request component. Tool entries count top-level definitions. Unknown input types and roles become `other`; their values never become keys. The Tap does not persist request text, tool definitions, tool results or credentials in this receipt.
+
 ## Redaction and export
 
 Implementations: [redaction.mjs](../../app/observability/redaction.mjs) and [bridge.mjs](../../app/observability/bridge.mjs).
@@ -62,7 +69,7 @@ Implementations: [redaction.mjs](../../app/observability/redaction.mjs) and [bri
 
 Snapshots are compact diagnostic summaries. They are not lossless full payload archives. Oversize input/output/raw-argument/reasoning attributes are clipped at UTF-8 boundaries with `payload.truncated` and `payload.original_bytes` markers. Latency, token counts and causal IDs are retained; irreducibly oversized metadata is still rejected. Inline image data URIs become SHA-256 references with decoded byte counts. Cycles and sensitive object keys are masked; exception causes are traversed safely. Streaming cursors refer to raw input rather than shortened masked text.
 
-Root spans carry `langfuse.observation.input/output` and observation metadata `step`/`reviseCount`, alongside legacy aliases. Generation and controlled read-tool spans also carry observation IO. These keys are tested for nonempty input/output and actual redaction markers; absence of a secret from an empty field is not accepted as redaction evidence.
+Root spans carry `langfuse.observation.input/output` and observation metadata `step`/`reviseCount`, alongside legacy aliases. Generation and controlled read-tool spans also carry observation IO, including redacted input, output and tool arguments. These keys are tested for nonempty input/output and actual redaction markers; absence of a secret from an empty field is not accepted as redaction evidence. The size-only evaluation telemetry receipt is separate from these diagnostic spans.
 
 The exporter exposes `sent`, `failed`, `dropped`, `queued` and `queuedBytes`. Failed batches are counted rather than reported as sent. Legacy trace-resource lookup requires explicit verified support and `eventsOnly=false` before interpreting `404` as absence. An unsupported `events_only` legacy route may return `404` for existing traces, so it is rejected by default. A trusted V2 adapter may supply `lookupTrace(traceId)` returning `{api:'observations-v2',verified:true,exists:boolean}`; only verified absence permits ingestion. Authentication or service failures never prove absence. OTLP partial rejection is also a failure.
 

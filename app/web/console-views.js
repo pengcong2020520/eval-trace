@@ -180,7 +180,18 @@ export function createConsoleViews({ $, app, api, element, notice }) {
     if (!runs.length) empty('eval-runs', 'No evaluation has run yet. Available stages can be started above.');
     else {
       table('eval-runs', ['Stage / ID', 'Status / source', 'Samples', 'Passed', 'Failed'], runs.map((run) => [`${run.stage} · ${run.id}`, `${run.status} · ${scalar(run.source)}`, run.sampleCount, run.passed, run.failed]));
-      for (const run of runs) { const detail = element('details', undefined, 'run-detail'); detail.append(element('summary', `Reported provenance and cost: ${run.id}`), element('pre', jsonText({ costBasis: run.costBasis, calibration: run.calibration, versionProvenance: run.versionProvenance, reasonCodes: run.reasonCodes }))); $('eval-runs').append(detail); }
+      for (const run of runs) {
+        const detail = element('details', undefined, 'run-detail'), cacheHitRate = run.tokenEfficiency?.cacheHitRate;
+        detail.append(element('summary', `Reported provenance and cost: ${run.id}`), element('pre', jsonText({
+          'Model API calls': run.modelApiCalls ?? 'Unavailable',
+          'Native API calls': run.nativeModelApiCalls ?? (run.knownPartialNativeModelApiCalls == null ? 'Unavailable' : `Unavailable; ${run.knownPartialNativeModelApiCalls} observed`),
+          'Judge API calls': run.judgeApiCalls ?? 'Unavailable',
+          'Cache hit rate': typeof cacheHitRate === 'number' && Number.isFinite(cacheHitRate) ? `${(cacheHitRate * 100).toFixed(1)}%` : 'Unavailable',
+          nativeModelApiCallsReasonCodes: run.nativeModelApiCallsReasonCodes || [],
+          costBasis: run.costBasis, calibration: run.calibration, versionProvenance: run.versionProvenance, reasonCodes: run.reasonCodes,
+        })));
+        $('eval-runs').append(detail);
+      }
     }
     // The live runner emits `candidates`. Older persisted runs may still carry `points`, so read that as a legacy alias.
     const paretoPoints = Array.isArray(data.pareto?.candidates) ? data.pareto.candidates : Array.isArray(data.pareto?.points) ? data.pareto.points : null;

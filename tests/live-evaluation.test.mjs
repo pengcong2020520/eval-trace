@@ -31,7 +31,7 @@ function syntheticCalibration(){
   });
   return calibrateJudge(records,{...judge,rubric,mode:'live'});
 }
-function syntheticHttp({missingJudgePricing=false,judgeFails=false,fixtureRuntime=false}={}){
+function syntheticHttp({missingJudgePricing=false,judgeFails=false,fixtureRuntime=false,telemetry=false}={}){
   const sessions=new Map(),calls=[];let judgeCalls=0;
   const fetchImpl=async(url,options={})=>{
     const parsed=new URL(url),route=parsed.pathname,body=options.body?JSON.parse(options.body):{};
@@ -45,7 +45,9 @@ function syntheticHttp({missingJudgePricing=false,judgeFails=false,fixtureRuntim
     else if(route==='/state'){
       const session=sessions.get(parsed.searchParams.get('threadId'));
       data={queue:{jobs:[{id:session.taskId,status:'completed',text:`# ${session.caseId} synthetic answer`,artifacts:[]}]},session:{turns:[{taskId:session.taskId,elapsedMs:10,tools:[],
-        usage:{inputTokens:1,outputTokens:1,estimatedCost:.02,currency:'CNY',source:'live-model',priced:true,pricingSource:'configured-model-rates',variant:session.variant}}]}};
+        usage:{inputTokens:1,outputTokens:1,estimatedCost:.02,currency:'CNY',source:'live-model',priced:true,pricingSource:'configured-model-rates',variant:session.variant,
+          ...(telemetry?{cachedInputTokens:0,reasoningTokens:0,generationCount:2,telemetry:{requests:[1,2].map(requestIndex=>({requestIndex,status:'completed',ttftMs:requestIndex*3,elapsedMs:requestIndex*7,
+            composition:{instructions:{characters:50,items:1},tools:{characters:80,items:2},input:{'message:user':{characters:100,items:1}}}}))}}:{})}}]}};
     }else if(route==='/v1/chat/completions'){
       judgeCalls++;if(judgeFails){status=502;data={error:'synthetic failure'};}
       else{const prompt=JSON.parse(body.messages[0].content);data={id:`synthetic-judge-receipt-${judgeCalls}`,model:judge.model,system_fingerprint:judge.modelRevision,
@@ -124,6 +126,23 @@ test('synthetic HTTP L2/L3 integration reruns both variants and executes two-ord
     if(stage==='L3')assert.equal(result.metrics.candidate.passHatK,1);
     assert.equal(JSON.stringify(result).includes(config.judge.apiKey),false);assert.equal(JSON.stringify(result).includes(config.app.slotPassword),false);
   }
+});
+
+test('live adapter combines explicit native request receipts with observed judge calls',async(t)=>{
+  // Synthetic HTTP receipts verify aggregation only; they are not model samples.
+  const http=syntheticHttp({telemetry:true}),{config}=await configuration(t,http),runner=createLiveEvaluationRunner({config,fetchImpl:http.fetchImpl});
+  const result=await runner.execute('L2',{expectedConfigDigest:runner.preflight('L2').configDigest});
+  assert.equal(result.reports.baseline.nativeModelApiCalls,4);
+  assert.equal(result.reports.candidate.nativeModelApiCalls,4);
+  assert.equal(result.nativeModelApiCalls,8);
+  assert.equal(result.judgeApiCalls,4);
+  assert.equal(result.modelApiCalls,12);
+  assert.deepEqual(result.nativeModelApiCallsReasonCodes,[]);
+  assert.equal(result.latencySummary.ttftMs.p50,3);
+  assert.equal(result.latencySummary.ttftMs.p95,6);
+  assert.equal(result.tokenEfficiency.cacheHitRate,0);
+  assert.equal(result.tokenEfficiency.reasoningShare,0);
+  assert.equal(result.tokenEfficiency.firstRequestComposition.instructions.characters,50);
 });
 
 test('config changes, reused baseline receipts and protocol runtime fail before new model spending',async(t)=>{

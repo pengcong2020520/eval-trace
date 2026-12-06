@@ -62,7 +62,18 @@ Execution first checks the real native runtime and both variants, then runs base
 
 A live result exposes its frontier as `pareto:{available,source,candidates,reasonCodes}`. `candidates` is the canonical field. Each entry carries `id`, `accuracy`, `coverage`, `p95LatencyMs`, `costPerValid` and the run currency. The console reads `candidates` and also accepts the legacy `points` alias so previously persisted runs remain readable; new runs never emit `points`. `list()` adds the source run's `runId` to the latest admitted result.
 
-Judge billing is read from the same real HTTP responses. Verified Go cash cost, list cost and allowance remain separate; unknown fixed-subscription allocation keeps economic cost unavailable. Missing judge pricing keeps full evaluation cost null. Native API-call totals stay null until an actual native request-count receipt exists; trial count is never used as a substitute. Judge calls are observed directly.
+Judge billing is read from the same real HTTP responses. Verified Go cash cost, list cost and allowance remain separate; unknown fixed-subscription allocation keeps economic cost unavailable. Missing judge pricing keeps full evaluation cost null. Judge calls are observed directly.
+
+| Live run field | Meaning |
+| --- | --- |
+| `reports.baseline/candidate.nativeModelApiCalls` | Tap-observed native request attempts in each fresh arm |
+| `nativeModelApiCalls` | Sum of both arms only when both reports have complete request counts |
+| `knownPartialNativeModelApiCalls` | Sum of retained native attempt receipts while an arm or task remains incomplete |
+| `modelApiCalls` | Complete native count plus directly observed `judgeApiCalls`; null when native count is unavailable |
+| `nativeModelApiCallsReasonCodes`, `modelApiCallsReasonCodes` | Explain a missing arm, incomplete trial or missing request receipt |
+| `latencySummary`, `tokenEfficiency` | Combined observed native TTFT/step percentiles, cache and reasoning ratios, and first request composition; see [evaluation artifacts](evaluation-artifacts.md#runtime-telemetry-fields) |
+
+Running and failed jobs retain the metrics available from completed arms. Counts never use trial count as a proxy. The console's run detail shows the native API count and cache hit rate, or their unavailable state.
 
 Existing annotations do not replace real calibration or a live baseline. Image cases can run through the native L1/repetition harness, with exact binary upload and immutable input checks. The current text-only judge cannot inspect images, so L2/L3 image semantic admission returns `IMAGE_JUDGE_CAPABILITY_REQUIRED`. An attachment hash is integrity evidence, not visual understanding. Real image gold and multimodal judge calibration remain outstanding.
 

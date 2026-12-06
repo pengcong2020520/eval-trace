@@ -22,6 +22,43 @@ test('runner drives actual application with exclusive slots and task-scoped evid
   assert.ok(result.results.every((r) => r.passHatK === null));
 });
 
+test('fixture HTTP receipts populate native request and efficiency summaries from explicit telemetry', async () => {
+  // Protocol arithmetic only; this does not claim a live model sample.
+  let taskId, confirmed = false;
+  const output = '# Fixture\n500 SHA-256 二期 待确认';
+  const hidden = { prompt: 'PROMPT_TEXT_NOT_FOR_REPORT_485', instructions: 'INSTRUCTIONS_TEXT_NOT_FOR_REPORT_486', tool: 'TOOL_TEXT_NOT_FOR_REPORT_487' };
+  const composition = { instructions: { characters: 33, items: 1 }, tools: { characters: 90, items: 2 }, input: { 'message:user': { characters: 120, items: 1 } } };
+  const requests = [5, 10].map((ttftMs, index) => ({ requestIndex: index + 1, status: 'completed', ttftMs, elapsedMs: ttftMs + 20,
+    composition: { ...composition, instructions: { ...composition.instructions, body: hidden.instructions }, tools: { ...composition.tools, body: hidden.tool } }, rawRequestText: hidden.prompt }));
+  const fetchImpl = async (url, options = {}) => {
+    const route = new URL(url).pathname, body = options.body ? JSON.parse(options.body) : {};
+    let data;
+    if (route === '/health') data = { mode: 'replay' };
+    else if (route === '/auth/login') data = { token: 'fixture-token' };
+    else if (route === '/sessions') data = { id: 'fixture-thread' };
+    else if (route === '/messages') { taskId = body.clientMessageId; data = { taskId }; }
+    else if (route === '/tasks/confirm') { confirmed = true; data = { accepted: true }; }
+    else if (route === '/state') data = { session: { turns: [{ taskId, elapsedMs: 12, tools: [{ name: 'skill_read', skillName: 'spec-writer', status: 'completed' }],
+      usage: { inputTokens: 10, outputTokens: 5, cachedInputTokens: 2, reasoningTokens: 3, estimatedCost: .01, currency: 'CNY',
+        source: 'native-protocol-fixture', generationCount: 2, telemetry: { requests } } }] },
+      queue: { jobs: [{ id: taskId, status: confirmed ? 'completed' : 'waiting', text: output, artifacts: confirmed ? [{ path: 'outputs/fixture.md', sha256: digest(output) }] : [] }] } };
+    else if (route === '/workspace/read') data = { content: output, sha256: digest(output) };
+    else data = { accepted: true };
+    return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
+  };
+  const report = await runEvaluation({ baseUrl: 'http://protocol-fixture.invalid', dataset: [{ ...exampleCases[0], prompt: hidden.prompt }], mode: 'fixture', slotPassword: 'local-demo', fetchImpl });
+  assert.equal(report.nativeModelApiCalls, 2);
+  assert.equal(report.modelApiCalls, 2);
+  assert.deepEqual(report.nativeModelApiCallsReasonCodes, []);
+  assert.equal(report.latencySummary.ttftMs.p50, 5);
+  assert.equal(report.latencySummary.ttftMs.p95, 10);
+  assert.equal(report.latencySummary.stepExecutionMs.p99, 12);
+  assert.equal(report.tokenEfficiency.cacheHitRate, .2);
+  assert.equal(report.tokenEfficiency.reasoningShare, .6);
+  assert.deepEqual(report.tokenEfficiency.firstRequestComposition, composition);
+  for (const text of Object.values(hidden)) assert.equal(JSON.stringify(report).includes(text), false);
+});
+
 test('live handshake claims/reset/releases a server lease and rejects protocol usage', async () => {
   const calls = [], output = '# Fixture\n500 SHA-256 二期 待确认';
   let taskId, confirmed = false;
