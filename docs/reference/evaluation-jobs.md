@@ -8,7 +8,7 @@ This reference is for backend developers wiring the administrative evaluation co
 
 | Method | Result |
 | --- | --- |
-| `list()` | Persisted runs, current stage capabilities and the latest admitted live Pareto result |
+| `list()` | Persisted runs, current stage capabilities and the latest admitted live Pareto result as `{available,source,candidates,reasonCodes,runId?}` |
 | `start("L1")` | Queued run; isolated core and current regression evaluation |
 | `start("security")` | Queued run; the actual 50-case application security suite |
 | `start("L2")` | Real paired evaluation when configured; otherwise 409 with the unmet admission reason |
@@ -59,6 +59,8 @@ The baseline report must bind its variant, normalized dataset, every task/sessio
 Execution first checks the real native runtime and both variants, then runs baseline and candidate afresh. The prior baseline file only establishes admission; its outputs are never reused as the comparison. Each case is judged in both orders with exact quoted evidence and unique revision-bound request IDs. L2 uses one trial per arm. L3 uses three fresh resets, sessions and native executions per arm, combining L1 and calibrated semantic verdicts before calculating `passHatK`.
 
 `qualityGate` reports semantic accuracy corrected by the admitted judge's TPR/TNR, joint validity and L3 stability. `releaseGate` also requires comparable economic cost and the regression/Pareto decision. A quality pass does not turn missing cost into a release pass. Native cost per valid result is the serving-efficiency metric; full evaluation cost separately includes both native arms and every judge request.
+
+A live result exposes its frontier as `pareto:{available,source,candidates,reasonCodes}`. `candidates` is the canonical field. Each entry carries `id`, `accuracy`, `coverage`, `p95LatencyMs`, `costPerValid` and the run currency. The console reads `candidates` and also accepts the legacy `points` alias so previously persisted runs remain readable; new runs never emit `points`. `list()` adds the source run's `runId` to the latest admitted result.
 
 Judge billing is read from the same real HTTP responses. Verified Go cash cost, list cost and allowance remain separate; unknown fixed-subscription allocation keeps economic cost unavailable. Missing judge pricing keeps full evaluation cost null. Native API-call totals stay null until an actual native request-count receipt exists; trial count is never used as a substitute. Judge calls are observed directly.
 
