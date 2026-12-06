@@ -4,7 +4,7 @@ This reference is for backend developers wiring the administrative evaluation co
 
 ## Interface
 
-`createEvaluationJobs({dataDir,listCases,liveRunner})` returns `list()`, `start(stage)` and `close()`. `liveRunner` defaults to null. `listCases` is a trusted server callback that snapshots the persisted reviewed cases. It accepts an array or `{cases}`; the driver never takes a dataset URL or model credential from an HTTP request.
+`createEvaluationJobs({dataDir,listCases,liveRunner})` returns `list()`, `start(stage)` and `close()`. `liveRunner` defaults to null. The application passes its shared SQLite connection to this driver; standalone callers can omit it and use the same `eval-trace.sqlite` path. `listCases` is a trusted server callback that snapshots the persisted reviewed cases. It accepts an array or `{cases}`; the driver never takes a dataset URL or model credential from an HTTP request.
 
 | Method | Result |
 | --- | --- |
@@ -29,7 +29,7 @@ The security driver invokes the shared 50-case HTTP suite and verifies unchanged
 
 ## Persistence and bounds
 
-The private `evaluation-jobs.sqlite` store retains job history. States are `queued`, `running`, `passed`, `failed` and `unconfirmed`. Only one job can run at a time. A second start receives 409 `EVALUATION_BUSY`.
+The `evaluation_jobs` table in `eval-trace.sqlite` retains job history. States are `queued`, `running`, `passed`, `failed` and `unconfirmed`. Only one job can run at a time. A second start receives 409 `EVALUATION_BUSY`.
 
 Interrupted work becomes `unconfirmed`; restart does not silently rerun it. A live worker in another process is not overwritten during recovery. Successful records from the earlier `completed` spelling migrate to `passed`.
 

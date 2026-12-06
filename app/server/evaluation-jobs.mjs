@@ -1,5 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, chmodSync, existsSync, realpathSync } from 'node:fs';
+import { mkdirSync, existsSync, realpathSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -8,6 +7,7 @@ import { createReplayProvider } from '../runtime/replay-provider.mjs';
 import { DEMO_ATTACHMENTS } from '../eval/scenario.mjs';
 import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
 import { createRedactor } from '../observability/redaction.mjs';
+import { migrateLegacyTables, openDatabase } from '../data/sqlite-store.mjs';
 
 const owners = new Set();
 const coreFile = new URL('../eval/golden-dataset/core-l1.json', import.meta.url);
@@ -82,17 +82,19 @@ async function replayCase(scenario, signal) {
 }
 
 /** A parent-owned driver. Live configuration is injected by trusted bootstrap, never job HTTP bodies. */
-export function createEvaluationJobs({ dataDir, listCases, liveRunner = null }) {
+export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, liveRunner = null }) {
   if (typeof dataDir !== 'string' || !dataDir || typeof listCases !== 'function') throw new TypeError('dataDir and listCases are required');
   if (liveRunner !== null && (typeof liveRunner.preflight !== 'function' || typeof liveRunner.execute !== 'function')) throw new TypeError('Live driver requires preflight and execute');
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const filename = path.join(realpathSync(dataDir), 'evaluation-jobs.sqlite');
+  const filename = path.join(realpathSync(dataDir), 'eval-trace.sqlite');
   if (owners.has(filename)) problem('EVALUATION_STORE_BUSY');
-  const db = new DatabaseSync(filename), redactor = createRedactor();
-  chmodSync(filename, 0o600);
-  db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS evaluation_jobs(id TEXT PRIMARY KEY,stage TEXT NOT NULL,status TEXT NOT NULL,owner_pid INTEGER,
-    created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL,result_json TEXT NOT NULL,reason_json TEXT NOT NULL DEFAULT '[]');`);
-  db.exec("UPDATE evaluation_jobs SET status='passed' WHERE status='completed'");
+  const db = sharedDb || openDatabase(dataDir), ownsDb = !sharedDb, redactor = createRedactor();
+  try {
+    db.exec(`CREATE TABLE IF NOT EXISTS evaluation_jobs(id TEXT PRIMARY KEY,stage TEXT NOT NULL,status TEXT NOT NULL,owner_pid INTEGER,
+      created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL,result_json TEXT NOT NULL,reason_json TEXT NOT NULL DEFAULT '[]');`);
+    migrateLegacyTables(db, dataDir, 'evaluation-jobs.sqlite', [['evaluation_jobs', 'evaluation_jobs', 'id,stage,status,owner_pid,created_ms,updated_ms,result_json,reason_json']]);
+    db.exec("UPDATE evaluation_jobs SET status='passed' WHERE status='completed'");
+  } catch (error) { if (ownsDb) db.close(); throw error; }
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   function transaction(operation) { db.exec('BEGIN IMMEDIATE'); try { const value = operation(); db.exec('COMMIT'); return value; } catch (error) { db.exec('ROLLBACK'); throw error; } }
@@ -106,7 +108,7 @@ export function createEvaluationJobs({ dataDir, listCases, liveRunner = null }) 
       }
       run("UPDATE evaluation_jobs SET status='unconfirmed',reason_json=?,updated_ms=? WHERE status IN ('queued','running')", JSON.stringify(['EVALUATION_RESTARTED']), Date.now());
     });
-  } catch (error) { db.close(); throw error; }
+  } catch (error) { if (ownsDb) db.close(); throw error; }
   owners.add(filename);
   let closing = false, closed = false, active = null, controller = null, closePromise;
   function capabilities() { return { L1: { available: !closing, reasonCodes: closing ? ['EVALUATION_DRIVER_CLOSED'] : [], source: 'handwritten-protocol-fixture' },
@@ -195,6 +197,6 @@ export function createEvaluationJobs({ dataDir, listCases, liveRunner = null }) 
       const created = view(all('SELECT * FROM evaluation_jobs WHERE id=?', id)[0]);
       return { ...created, run: created };
     },
-    close() { if (closePromise) return closePromise; closing = true; controller?.abort(); closePromise = (async () => { await active; db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); owners.delete(filename); closed = true; })(); return closePromise; },
+    close() { if (closePromise) return closePromise; closing = true; controller?.abort(); closePromise = (async () => { try { await active; if (ownsDb) { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); } } finally { owners.delete(filename); closed = true; } })(); return closePromise; },
   };
 }

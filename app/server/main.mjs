@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { acquireApplicationLock } from './application-lock.mjs';
-import { createServices } from '../data/services.mjs';
 import { createLiveEvaluationRunner } from './live-evaluation.mjs';
 import { liveEvaluationConfig } from './live-evaluation-config.mjs';
 import { nativeToolSpecs,createParentToolHandler } from './native-tools.mjs';
@@ -16,7 +15,6 @@ const mode = process.env.APP_PROVIDER || 'replay';
 if (!['replay', 'native'].includes(mode)) throw new Error('APP_PROVIDER must be replay or native');
 let app;
 let provider;
-let services = null;
 if (process.env.APP_STORAGE && process.env.APP_STORAGE !== 'sqlite') throw new Error('APP_STORAGE must be sqlite');
 const applicationLock=acquireApplicationLock(dataDir);
 try {
@@ -55,10 +53,8 @@ const transport = process.env.LANGFUSE_ANNOTATION_QUEUE_ID ? createLangfuseV4Tra
   ingestToken: process.env.OTEL_INGEST_TOKEN,
   annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID,
 }) : null;
-services = createServices({ dataDir, transport });
-services.annotationQueueId = process.env.LANGFUSE_ANNOTATION_QUEUE_ID || null;
 const liveRunner = mode === 'native' ? createLiveEvaluationRunner({ config: liveEvaluationConfig({ catalogue: provider.catalogue, goCapabilities }) }) : null;
-app = createApplication({ dataDir, applicationLock, provider, accounts, services, liveRunner,tokenLimit: Number(process.env.APP_TOKEN_LIMIT || 1000000), evalResetSecret: process.env.AGENT_EVAL_RESET_SECRET || null });
+app = createApplication({ dataDir, applicationLock, provider, accounts, transport, annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID || null, liveRunner,tokenLimit: Number(process.env.APP_TOKEN_LIMIT || 1000000), evalResetSecret: process.env.AGENT_EVAL_RESET_SECRET || null });
 const port = Number(process.env.APP_PORT || 4317);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('APP_PORT must be an integer between 0 and 65535');
 await app.listen(port, process.env.APP_HOST || '127.0.0.1');
@@ -70,7 +66,7 @@ process.on('SIGINT', () => { void stop(); });
 process.on('SIGTERM', () => { void stop(); });
 
 } catch (error) {
-  const cleanup = app ? [() => app.close()] : [() => provider?.close?.(), () => services?.close?.()];
+  const cleanup = app ? [() => app.close()] : [() => provider?.close?.()];
   try { await Promise.allSettled(cleanup.map(close => Promise.resolve().then(close))); }
   finally { applicationLock.release(); }
   throw error;

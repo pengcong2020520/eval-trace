@@ -37,6 +37,6 @@ An interrupted execution becomes `unconfirmed` rather than completed. Inspect th
 
 Update the Chinese mirror from the English source. The gate checks heading structure, links, source paths, documented environment variables and runnable quickstart commands.
 
-## SQLite or outbox delivery is delayed
+## SQLite writes or outbox delivery fail
 
-Check that the data directory is writable on a local filesystem and that only one application owns it. The `/admin/flywheel` `factDeliveryPending` counter shows queued journal facts; the outbox counters distinguish pending delivery from completed and dead items. Verify the configured Langfuse/OTLP endpoints and credentials before retrying external delivery. Local task completion does not require a remote telemetry service.
+Check that the data directory is writable on a local filesystem and that only one application owns it. Application and platform facts are written directly to `eval-trace.sqlite`; `/admin/flywheel` reports outbox items awaiting external delivery, completed items and dead items. Verify the configured Langfuse/OTLP endpoints and credentials before retrying external delivery. Local task completion does not require a remote telemetry service.

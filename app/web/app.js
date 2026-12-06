@@ -428,6 +428,7 @@ function updateReviewFields() {
   for (const input of document.querySelectorAll('input[name="primary-failure"]')) { input.required = convergentFail; if (!convergentFail) input.checked = false; }
   const calibration = $('target-dataset').value === 'calibration';
   $('calibration-rubric').hidden = !calibration;
+  $('regression-assertion').hidden = calibration;
   for (const id of ['rubric-id', 'rubric-version', 'rubric-instruction']) $(id).required = calibration;
   $('save-annotation').textContent = calibration ? 'Save calibration case' : 'Save regression case';
   renderQueueContext();
@@ -558,12 +559,17 @@ $('annotation-form').addEventListener('submit', async (event) => {
   $('annotation-result').textContent = '';
   try {
     const calibration = $('target-dataset').value === 'calibration';
-    const assertionSpec = { layer: calibration ? 'L2' : 'L1', expectedStatus: 'completed' };
-    if ($('must-include').value.trim()) assertionSpec.mustInclude = [$('must-include').value.trim()];
-    if ($('must-exclude').value.trim()) assertionSpec.mustExclude = [$('must-exclude').value.trim()];
-    if ($('must-read-skill').value.trim()) assertionSpec.mustReadSkill = $('must-read-skill').value.trim();
-    if (!calibration && !assertionSpec.mustInclude && !assertionSpec.mustExclude && !assertionSpec.mustReadSkill) throw new Error('Add a required phrase, excluded phrase, or required skill to make this regression specific.');
-    if (calibration) { for (const id of ['rubric-id', 'rubric-version', 'rubric-instruction']) if (!$(id).value.trim()) throw new Error('A rubric ID, version and instruction are required.'); assertionSpec.rubric = { id: $('rubric-id').value.trim(), version: $('rubric-version').value.trim(), instruction: $('rubric-instruction').value.trim() }; }
+    let assertionSpec;
+    if (calibration) {
+      for (const id of ['rubric-id', 'rubric-version', 'rubric-instruction']) if (!$(id).value.trim()) throw new Error('A rubric ID, version and instruction are required.');
+      assertionSpec = { layer: 'L2', rubric: { id: $('rubric-id').value.trim(), version: $('rubric-version').value.trim(), instruction: $('rubric-instruction').value.trim() } };
+    } else {
+      assertionSpec = { layer: 'L1', expectedStatus: 'completed' };
+      if ($('must-include').value.trim()) assertionSpec.mustInclude = [$('must-include').value.trim()];
+      if ($('must-exclude').value.trim()) assertionSpec.mustExclude = [$('must-exclude').value.trim()];
+      if ($('must-read-skill').value.trim()) assertionSpec.mustReadSkill = $('must-read-skill').value.trim();
+      if (!assertionSpec.mustInclude && !assertionSpec.mustExclude && !assertionSpec.mustReadSkill) throw new Error('Add a required phrase, excluded phrase, or required skill to make this regression specific.');
+    }
     const verdict = document.querySelector('input[name="verdict"]:checked'); if (!verdict) throw new Error('Choose a binary verdict.');
     const body = { queueId: app.queueItem.queueId || app.queueItem.id, verdict: Number(verdict.value), mode: $('review-mode').value, targetDataset: $('target-dataset').value, secondaryTags: $('secondary-tags').value.split(',').map((tag) => tag.trim()).filter(Boolean), openNote: $('open-note').value, correctedOutput: $('corrected-output').value, assertionSpec };
     if (body.mode === 'convergent' && body.verdict === 0) { const failure = document.querySelector('input[name="primary-failure"]:checked'); if (!failure) throw new Error('Choose one first failure.'); body.primaryFailure = failure.value; }

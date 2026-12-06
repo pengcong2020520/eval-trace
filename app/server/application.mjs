@@ -4,10 +4,10 @@ import { createEvaluationJobs } from './evaluation-jobs.mjs';
 import { createControlPlane } from './control-plane.mjs';
 import { validateDocChecks } from '../eval/doc-checks.mjs';
 import { createArtifactCapabilities, boundedEditDistance } from './artifact-capabilities.mjs';
-import { DatabaseSync } from 'node:sqlite';
+import { openDatabase } from '../data/sqlite-store.mjs';
 import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile, lstat, readdir, realpath, rm } from 'node:fs/promises';
-import { mkdirSync, chmodSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,6 +27,23 @@ function string(value, name, max = 2000) {
   if (typeof value !== 'string' || !value.trim() || value.length > max) fail(400, 'INVALID_REQUEST', `${name} must contain 1..${max} characters.`);
   return value;
 }
+function annotationSpec(spec, targetDataset, defaultSkill) {
+  if (!spec || Array.isArray(spec) || typeof spec !== 'object') fail(400, 'EXECUTABLE_ASSERTION_REQUIRED');
+  if (targetDataset === 'calibration') {
+    const rubric = spec.rubric;
+    if (spec.layer !== 'L2' || Object.keys(spec).some(key => !['layer', 'rubric'].includes(key)) ||
+        !rubric || Array.isArray(rubric) || typeof rubric !== 'object' || Object.keys(rubric).some(key => !['id', 'version', 'instruction'].includes(key))) fail(400, 'CALIBRATION_RUBRIC_REQUIRED');
+    return { layer: 'L2', rubric: { id: string(rubric.id, 'rubric.id', 160).trim(), version: string(rubric.version, 'rubric.version', 80).trim(), instruction: string(rubric.instruction, 'rubric.instruction', 4000).trim() } };
+  }
+  if (spec.layer !== 'L1' || !['completed', 'waiting', 'failed'].includes(spec.expectedStatus) ||
+      Object.keys(spec).some(key => !['layer', 'expectedStatus', 'mustReadSkill', 'mustInclude', 'mustExclude', 'checks'].includes(key)) ||
+      (spec.mustReadSkill !== undefined && typeof spec.mustReadSkill !== 'boolean' && (typeof spec.mustReadSkill !== 'string' || !spec.mustReadSkill.trim())) ||
+      ['mustInclude', 'mustExclude'].some(key => spec[key] !== undefined && (!Array.isArray(spec[key]) || spec[key].length > 20 || spec[key].some(value => typeof value !== 'string' || !value.trim() || value.length > 2000))) ||
+      (spec.checks !== undefined && validateDocChecks(spec.checks).length > 0) ||
+      (!spec.mustReadSkill && !spec.mustInclude?.length && !spec.mustExclude?.length && !spec.checks?.length) ||
+      (spec.mustReadSkill === true && !defaultSkill)) fail(400, 'EXECUTABLE_ASSERTION_REQUIRED');
+  return { layer: 'L1', expectedStatus: spec.expectedStatus, ...(spec.mustReadSkill ? { mustReadSkill: spec.mustReadSkill === true ? defaultSkill : spec.mustReadSkill.trim() } : {}), mustInclude: spec.mustInclude || [], mustExclude: spec.mustExclude || [], ...(spec.checks ? { checks: spec.checks } : {}) };
+}
 function safeCode(error) { return /^[A-Z][A-Z0-9_]{1,80}$/.test(error?.code || '') ? error.code : 'PROVIDER_FAILED'; }
 function workspacePath(value = '', allowRoot = false) {
   if (typeof value !== 'string' || value.includes('\\') || value.includes('\0') || value.includes(':') || value.startsWith('/')) fail(400, 'PATH_REJECTED');
@@ -37,7 +54,7 @@ function workspacePath(value = '', allowRoot = false) {
 }
 
 /** A durable, loopback-first demonstrator. It provides no Linux uid sandbox. */
-export function createApplication({ dataDir, provider, evalResetSecret = null, accounts = null, allowDemoAccounts = provider?.mode !== 'native', services = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null }) {
+export function createApplication({ dataDir, provider, evalResetSecret = null, accounts = null, allowDemoAccounts = provider?.mode !== 'native', services = null, transport = null, annotationQueueId = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null }) {
   if (!dataDir || typeof provider?.generate !== 'function') throw new TypeError('dataDir and provider.generate are required');
   dataDir = path.resolve(dataDir);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -45,11 +62,8 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
   dataDir = lock.dataDir;
   let db, platform, ownedEvaluationJobs;
   try {
-  db = new DatabaseSync(path.join(dataDir, 'eval-trace.sqlite'));
-  chmodSync(path.join(dataDir, 'eval-trace.sqlite'), 0o600);
+  db = openDatabase(dataDir);
   db.exec(`
-    PRAGMA journal_mode=WAL;
-    PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, role TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS tokens (digest TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_ms INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL);
@@ -112,8 +126,8 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
 
   if(!all('PRAGMA table_info(events)').some(column=>column.name==='event_type'))db.exec("ALTER TABLE events ADD COLUMN event_type TEXT NOT NULL DEFAULT 'state'");
   db.exec('CREATE TABLE IF NOT EXISTS task_streams(owner_id TEXT NOT NULL,task_id TEXT NOT NULL,turn_id TEXT NOT NULL,text TEXT NOT NULL,PRIMARY KEY(owner_id,task_id))');
-  platform = createControlPlane({ dataDir, db, provider, services, tokenLimit });
-  evaluationJobs ??= evaluationJobs===null ? null : (ownedEvaluationJobs = createEvaluationJobs({dataDir,liveRunner,listCases:()=>all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json))}));
+  platform = createControlPlane({ dataDir, db, provider, services, transport, annotationQueueId, tokenLimit });
+  evaluationJobs ??= evaluationJobs===null ? null : (ownedEvaluationJobs = createEvaluationJobs({dataDir,db,liveRunner,listCases:()=>all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json))}));
   const previews = createArtifactCapabilities({ readFile: fileContents });
   const active = new Map();
   const resetting = new Set();
@@ -299,10 +313,10 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
         status, json(result), traceId, spanId, previous?.trace_id || null, previous?.span_id || null, started, elapsed);
       run('UPDATE tasks SET status=?,result_json=?,error_json=?,updated_ms=? WHERE owner_id=? AND id=?', status, json(result), result.error ? json(result.error) : null, Date.now(), task.owner_id, task.id);
       run('UPDATE sessions SET updated_ms=? WHERE id=?', Date.now(), task.session_id);
+      platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',task.owner_id,task.id));
+      platform.turnFact(q('SELECT * FROM turns WHERE id=?',turnId));
+      for(const artifact of result.artifacts || []) platform.queue(task.owner_id,'recordWorkspaceFact',artifact);
     });
-    platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',task.owner_id,task.id));
-    platform.turnFact(q('SELECT * FROM turns WHERE id=?',turnId));
-    for(const artifact of result.artifacts || []) platform.queue(task.owner_id,'recordWorkspaceFact',artifact);
     emitState(task.session_id);
   }
   function pump() {
@@ -316,7 +330,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
         // Unknown interrupted work pauses later tasks in the same session.
         if (q("SELECT id FROM tasks WHERE session_id=? AND status='unconfirmed'", task.session_id)) continue;
         const release=platform.services.capacity.reserve(task.owner_id);if(!release)continue;
-        run("UPDATE tasks SET status='running',updated_ms=? WHERE owner_id=? AND id=? AND status='queued'", Date.now(), task.owner_id, task.id);
+        transaction(() => { run("UPDATE tasks SET status='running',updated_ms=? WHERE owner_id=? AND id=? AND status='queued'", Date.now(), task.owner_id, task.id); platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',task.owner_id,task.id)); });
         const controller = new AbortController();
         const entry = { controller, taskId: task.id, promise: null };
         active.set(task.owner_id, entry);
@@ -352,8 +366,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       if(q("SELECT COUNT(*) AS n FROM tasks WHERE session_id=? AND status='proposed'",source.session_id).n>=3)fail(429,'PROPOSAL_LIMIT');
       const id=randomUUID(),binding=await platform.binding(user.id),at=Date.now();
       if(closing || signal?.aborted || !['running','waiting','completed'].includes(q('SELECT status FROM tasks WHERE owner_id=? AND id=?',user.id,source.id)?.status))fail(409,'PROPOSAL_SOURCE_NOT_READY');
-      run('INSERT INTO tasks(owner_id,id,session_id,status,request_hash,prompt,attachments_json,storage_key,created_ms,updated_ms,proposal_json,agent_variant,agent_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',user.id,id,source.session_id,'proposed',hash(json({sourceTaskId:source.id,text})),text,'[]',hash(`${user.id}:${id}`).slice(0,24),at,at,json({workflow:input.workflow,params:safeParams,reason,sourceTaskId:source.id}),binding.variant,binding.agentHash);
-      platform.audit(user.id,'proposal_created',{taskId:id,sourceTaskId:source.id});emitState(source.session_id);return {taskId:id,status:'proposed'};
+      transaction(() => { run('INSERT INTO tasks(owner_id,id,session_id,status,request_hash,prompt,attachments_json,storage_key,created_ms,updated_ms,proposal_json,agent_variant,agent_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',user.id,id,source.session_id,'proposed',hash(json({sourceTaskId:source.id,text})),text,'[]',hash(`${user.id}:${id}`).slice(0,24),at,at,json({workflow:input.workflow,params:safeParams,reason,sourceTaskId:source.id}),binding.variant,binding.agentHash); platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,id)); platform.audit(user.id,'proposal_created',{taskId:id,sourceTaskId:source.id}); });emitState(source.session_id);return {taskId:id,status:'proposed'};
   }
 
   async function handle(req, res) {
@@ -440,8 +453,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     if (route === 'POST /sessions') {
       const input = await body(req), id = randomUUID();
       const name = input.name === undefined ? 'New evaluation session' : string(input.name, 'name', 100);
-      run('INSERT INTO sessions VALUES(?,?,?,?,?)', id, user.id, name, Date.now(), Date.now());
-      platform.sessionFact(q('SELECT * FROM sessions WHERE id=?',id));
+      transaction(() => { run('INSERT INTO sessions VALUES(?,?,?,?,?)', id, user.id, name, Date.now(), Date.now()); platform.sessionFact(q('SELECT * FROM sessions WHERE id=?',id)); });
       return send(res, 201, { id });
     }
     if (route === 'GET /sessions') return send(res, 200, { sessions: all('SELECT * FROM sessions WHERE owner_id=? ORDER BY updated_ms DESC,rowid DESC', user.id).filter((session) => !url.searchParams.get('q') || session.name.includes(url.searchParams.get('q'))).map((session) => ({ id: session.id, name: session.name, updatedAt: session.updated_ms, replica_missing: false })) });
@@ -481,8 +493,8 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
         run('INSERT INTO tasks(owner_id,id,session_id,status,request_hash,prompt,attachments_json,storage_key,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?)', user.id, id, session.id, 'queued', requestHash, prompt, json(attachments), hash(`${user.id}:${id}`).slice(0, 24), Date.now(), Date.now());
         run('UPDATE tasks SET agent_variant=?,agent_hash=? WHERE owner_id=? AND id=?',binding.variant,binding.agentHash,user.id,id);
         run('UPDATE sessions SET updated_ms=? WHERE id=?', Date.now(), session.id);
+        platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,id));
       });
-      platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,id));
       emitState(session.id); queueMicrotask(pump);
       return send(res, 202, { taskId: id });
     }
@@ -490,27 +502,28 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       const input = await body(req), task = ownedTask(user, input);
       if (route === 'POST /tasks/cancel') {
         if (['completed', 'cancelled'].includes(task.status)) fail(409, 'TASK_NOT_CANCELLABLE');
-        run("UPDATE tasks SET status='cancelled',updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+        transaction(() => { run("UPDATE tasks SET status='cancelled',updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id); platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,task.id)); platform.event(user.id,task.id,'cancel',`${route}:${task.step_index}:${task.revise_count}`); });
         const entry = active.get(user.id); if (entry?.taskId === task.id) entry.controller.abort();
       } else {
         if(task.status==='proposed') {
           if(route!=='POST /tasks/confirm')fail(409,'PROPOSAL_REQUIRES_CONFIRMATION');
           const proposal=parse(task.proposal_json);if(!['write-spec',platform.agentId].includes(proposal.workflow))fail(403,'PROPOSAL_PERMISSION_DENIED');
           if(platform.budget(user.id).exceeded)fail(429,'BUDGET_EXHAUSTED');
-          run("UPDATE tasks SET status='queued',updated_ms=? WHERE owner_id=? AND id=?",Date.now(),user.id,task.id);
-          platform.audit(user.id,'proposal_confirmed',{taskId:task.id});platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,task.id));emitState(task.session_id);queueMicrotask(pump);return send(res,202,{taskId:task.id,accepted:true});
+          transaction(() => { run("UPDATE tasks SET status='queued',updated_ms=? WHERE owner_id=? AND id=?",Date.now(),user.id,task.id); platform.audit(user.id,'proposal_confirmed',{taskId:task.id});platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,task.id)); });emitState(task.session_id);queueMicrotask(pump);return send(res,202,{taskId:task.id,accepted:true});
         }
         const retry = route === 'POST /tasks/retry';
         if (retry ? !['failed', 'unconfirmed'].includes(task.status) : task.status !== 'waiting') fail(409, 'TASK_NOT_WAITING');
-        if (route === 'POST /tasks/revise') {
-          if (task.revise_count >= 10) fail(409, 'REVISE_LIMIT');
-          run("UPDATE tasks SET status='queued',revision=?,revise_count=revise_count+1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", string(input.text, 'text'), Date.now(), user.id, task.id);
-        } else if (route === 'POST /tasks/confirm') {
-          run("UPDATE tasks SET status='queued',step_index=1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
-        } else run("UPDATE tasks SET status='queued',error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+        transaction(() => {
+          if (route === 'POST /tasks/revise') {
+            if (task.revise_count >= 10) fail(409, 'REVISE_LIMIT');
+            run("UPDATE tasks SET status='queued',revision=?,revise_count=revise_count+1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", string(input.text, 'text'), Date.now(), user.id, task.id);
+          } else if (route === 'POST /tasks/confirm') {
+            run("UPDATE tasks SET status='queued',step_index=1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+          } else run("UPDATE tasks SET status='queued',error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+          platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,task.id));
+          platform.event(user.id,task.id,retry?'confirm':route.split('/').at(-1),`${route}:${task.step_index}:${task.revise_count}`);
+        });
       }
-      platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,task.id));
-      platform.event(user.id,task.id,route.split('/').at(-1)==='retry'?'confirm':route.split('/').at(-1),`${route}:${task.step_index}:${task.revise_count}`);
       emitState(task.session_id); queueMicrotask(pump);
       return send(res, 202, { taskId: task.id, accepted: true });
     }
@@ -550,12 +563,12 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       transaction(() => {
         run('INSERT INTO feedback VALUES(?,?,?,?,?,?) ON CONFLICT(owner_id,task_id,step_index) DO UPDATE SET rating=excluded.rating,text=excluded.text,updated_ms=excluded.updated_ms', user.id, task.id, task.step_index, input.rating, text, Date.now());
         if (input.rating === 'down') run("INSERT INTO triage(id,owner_id,task_id,session_id,step_index,trace_id,text,reasons_json,created_ms) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,session_id,task_id,step_index) DO UPDATE SET text=excluded.text,reasons_json=excluded.reasons_json", randomUUID(), user.id, task.id, task.session_id, task.step_index, lastTurn?.trace_id || null, text, json(['explicit_negative_feedback']), Date.now());
+        platform.event(user.id,task.id,input.rating==='down'?'rating_down':'rating_up',`rating:${task.step_index}`);
+        if(input.rating==='down' && lastTurn?.trace_id && platform.services.worker){
+          const turn=q('SELECT * FROM turns WHERE trace_id=?',lastTurn.trace_id);
+          platform.queue(user.id,'enqueueBadcase',{threadId:task.session_id,taskId:task.id,stepIndex:task.step_index,traceId:lastTurn.trace_id,queueId:platform.services.annotationQueueId || 'local-review',snapshot:platform.snapshot(turn)});
+        }
       });
-      platform.event(user.id,task.id,input.rating==='down'?'rating_down':'rating_up',`rating:${task.step_index}`);
-      if(input.rating==='down' && lastTurn?.trace_id && platform.services.worker){
-        const item=q('SELECT * FROM triage WHERE owner_id=? AND session_id=? AND task_id=? AND step_index=?',user.id,task.session_id,task.id,task.step_index),turn=q('SELECT * FROM turns WHERE trace_id=?',lastTurn.trace_id);
-        platform.queue(user.id,'enqueueBadcase',{threadId:task.session_id,taskId:task.id,stepIndex:task.step_index,traceId:lastTurn.trace_id,queueId:platform.services.annotationQueueId || 'local-review',snapshot:platform.snapshot(turn)});
-      }
       return send(res, 200, { queued: input.rating === 'down' });
     }
     if (route === 'GET /admin/queue') {
@@ -569,30 +582,24 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       if (!item) fail(404, 'QUEUE_ITEM_NOT_FOUND');
       if (input.verdict !== 0 && input.verdict !== 1) fail(400, 'BINARY_VERDICT_REQUIRED');
       const openNote = string(input.openNote, 'openNote', 4000), correctedOutput = string(input.correctedOutput, 'correctedOutput', 10000);
-      const spec = input.assertionSpec;
-      if (!spec || spec.layer !== 'L1' || !['completed', 'waiting', 'failed'].includes(spec.expectedStatus) ||
-          (spec.mustReadSkill !== undefined && typeof spec.mustReadSkill !== 'boolean' && typeof spec.mustReadSkill !== 'string') ||
-          ['mustInclude', 'mustExclude'].some((key) => spec[key] !== undefined && (!Array.isArray(spec[key]) || spec[key].length > 20 || spec[key].some((value) => typeof value !== 'string' || !value || value.length > 2000))) ||
-          (spec.checks !== undefined && validateDocChecks(spec.checks).length > 0)) fail(400, 'EXECUTABLE_ASSERTION_REQUIRED');
+      const targetDataset=input.targetDataset === undefined ? 'regression' : input.targetDataset;
+      if(!['regression','calibration'].includes(targetDataset))fail(400,'INVALID_DATASET_TARGET');
       const reviewMode=input.mode || 'convergent';
       if(!['blind','convergent'].includes(reviewMode) || (reviewMode==='blind' && input.primaryFailure) || (input.primaryFailure!==undefined && !/^F[1-5]$/.test(input.primaryFailure)))fail(400,'INVALID_REVIEW_MODE');
       if(input.mode==='convergent' && input.verdict===0 && !input.primaryFailure)fail(400,'PRIMARY_FAILURE_REQUIRED');
       if(input.secondaryTags!==undefined && (!Array.isArray(input.secondaryTags) || input.secondaryTags.length>10 || input.secondaryTags.some(tag=>typeof tag!=='string' || tag.length>80)))fail(400,'INVALID_SECONDARY_TAGS');
-      if(input.targetDataset && !['regression','calibration'].includes(input.targetDataset))fail(400,'INVALID_DATASET_TARGET');
       const defaultSkill = provider.catalogue?.variants?.[provider.catalogue.stable]?.skills?.[0]?.id || provider.requiredSkills?.[0];
-      if (spec.mustReadSkill === true && !defaultSkill) fail(400, 'EXECUTABLE_ASSERTION_REQUIRED');
-      const assertionSpec = { layer: 'L1', expectedStatus: spec.expectedStatus, ...(spec.mustReadSkill ? { mustReadSkill: spec.mustReadSkill===true?defaultSkill:spec.mustReadSkill } : {}), mustInclude: spec.mustInclude || [], mustExclude: spec.mustExclude || [], ...(spec.checks ? { checks: spec.checks } : {}) };
-      const review={mode:reviewMode,primaryFailure:input.primaryFailure || null,secondaryTags:input.secondaryTags || [],targetDataset:input.targetDataset || 'regression'};
+      const assertionSpec = annotationSpec(input.assertionSpec, targetDataset, defaultSkill);
+      const review={mode:reviewMode,primaryFailure:input.primaryFailure || null,secondaryTags:input.secondaryTags || [],targetDataset};
       const contentHash = hash(json({ verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review }));
       const existing = q('SELECT * FROM cases WHERE queue_id=?', item.id);
       if (existing) { if (existing.content_hash !== contentHash) fail(409, 'ALREADY_ANNOTATED'); return send(res, 200, { case: parse(existing.case_json), duplicate: true }); }
       const task = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', item.owner_id, item.task_id);
       const sourceTurn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id);const capturedInput=parse(sourceTurn?.result_json).input || {text:task.prompt,revision:task.revision,attachments:parse(task.attachments_json,[])};
-      const regressionCase = { id: `regression-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
+      const reviewedCase = { id: `${targetDataset}-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
         candidateOutput:parse(sourceTurn?.result_json).reply || parse(sourceTurn?.result_json).rejectedOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date().toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review,annotatorId:user.id, input: capturedInput, createdAt: Date.now(), evidence: providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':'authenticated-annotation-on-live-model' };
-      transaction(() => { run('INSERT INTO cases VALUES(?,?,?,?)', regressionCase.id, item.id, contentHash, json(regressionCase)); run("UPDATE triage SET status='annotated' WHERE id=?", item.id); });
-      platform.audit(user.id,'annotation_saved',{caseId:regressionCase.id,...review});
-      return send(res, 201, { case: regressionCase });
+      transaction(() => { run('INSERT INTO cases VALUES(?,?,?,?)', reviewedCase.id, item.id, contentHash, json(reviewedCase)); run("UPDATE triage SET status='annotated' WHERE id=?", item.id); platform.audit(user.id,'annotation_saved',{caseId:reviewedCase.id,...review}); });
+      return send(res, 201, { case: reviewedCase });
     }
 
     if(route==='POST /tasks/propose'){const input=await body(req);return send(res,201,await proposeFor(user,ownedTask(user,{threadId:input.threadId,taskId:input.sourceTaskId}),input));}
@@ -605,8 +612,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       const existing=q('SELECT * FROM artifact_adoptions WHERE owner_id=? AND task_id=? AND path=?',user.id,task.id,input.path);
       if(existing)return send(res,200,{adopted:true,duplicate:true,sha256:existing.sha256,editDistance:existing.distance,editDistanceMethod:existing.method});
       const distance=boundedEditDistance(file.content,input.editedText ?? file.content);
-      run('INSERT INTO artifact_adoptions VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',user.id,task.id,input.path,file.sha256,distance.value,distance.method,Date.now());
-      platform.event(user.id,task.id,'artifact_adopted',`adopt:${input.path}`,distance.value===null?{}:{editDistance:distance.value});platform.audit(user.id,'artifact_adopted',{taskId:task.id,path:input.path,sha256:file.sha256,editDistance:distance.value});
+      transaction(() => { run('INSERT INTO artifact_adoptions VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',user.id,task.id,input.path,file.sha256,distance.value,distance.method,Date.now()); platform.event(user.id,task.id,'artifact_adopted',`adopt:${input.path}`,distance.value===null?{}:{editDistance:distance.value});platform.audit(user.id,'artifact_adopted',{taskId:task.id,path:input.path,sha256:file.sha256,editDistance:distance.value}); });
       return send(res,200,{adopted:true,sha256:file.sha256,editDistance:distance.value,editDistanceMethod:distance.method});
     }
     if(route.startsWith('GET /admin/queue/')){requireAdmin(user);const item=q('SELECT * FROM triage WHERE id=?',url.pathname.slice('/admin/queue/'.length));if(!item)fail(404,'QUEUE_ITEM_NOT_FOUND');
