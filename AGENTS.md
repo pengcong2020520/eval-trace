@@ -7,7 +7,7 @@ For coding agents only. Human readers should start with README.md and docs/.
 - Commit through focused PRs. Run unit, smoke, end-to-end, offline evaluation and documentation gates before opening a PR. Verify GitHub CI before merging, then test merged main and delete merged branches.
 - Use isolated worktrees for parallel PRs. Do not overwrite another agent's files.
 - Keep source inputs in ignored .project-inputs/. Deliver all project documentation under this repository.
-- English README is the source of truth; Chinese mirror has the same heading structure and a sync baseline comment. README <=350 lines; concepts and guides <=300 lines.
+- English README is the source of truth; Chinese mirror requires matching heading structure, valid links/paths, and <=350 lines (concepts and guides <=300 lines).
 - Runtime authorization comes from authenticated server context, never from ownerId supplied in a request.
 - Do not persist gateway credentials in workspace files, tapes, trace payloads or reports.
 

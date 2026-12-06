@@ -17,4 +17,4 @@ New regression cases need a stable ID, source description, prompt, and at least 
 
 Never label handwritten replay data as captured model output. Never report fixture arithmetic as calibrated judge quality or live A/B significance. A missing sample, invalid number or unavailable external service must remain visible.
 
-Public documents serve one reader and one question. English README is the source of truth; the Chinese mirror follows the same structure and includes the source SHA-256 baseline. Keep commands copyable, outputs separate and internal links valid. Run `npm run docs:check` after editing documentation.
+Public documents serve one reader and one question. English README is the source of truth; the Chinese mirror follows the same heading structure. Keep commands copyable, outputs separate and internal links valid. Run `npm run docs:check` after editing documentation.

@@ -49,14 +49,14 @@ To verify the repository, run `npm run verify`. For a step-by-step first run, us
 
 - Offline L1 checks, application security cases and browser journeys run with local fixtures. `npm run verify` covers unit, smoke, end-to-end, offline evaluation, docs and packaged boot.
 - Live L2/L3 admission requires human-reviewed calibration, a separate reviewed dataset, bound baseline receipts and complete cost evidence. The shipped templates do not satisfy those gates.
-- A historical Go generated-redteam baseline passed **33/50** cases. It is a failed model-quality baseline, recorded in the [release evidence](docs/plans/release-acceptance.md); it is not a production A/B result.
+- A historical Go generated-redteam baseline passed **33/50** cases. It is a failed model-quality baseline, recorded in [CHANGELOG.md](CHANGELOG.md); it is not a production A/B result.
 - The current upload and evaluation path accepts text references. Native execution, PostgreSQL, Langfuse and Go require operator configuration.
 
 ## Documentation
 
 | Start here | Purpose |
 | --- | --- |
-| [Documentation map](docs/index.md) | Find tutorials, guides, architecture and historical records |
+| [Documentation map](docs/index.md) | Find tutorials, guides, architecture and references |
 | [Feedback loop](docs/getting-started/03-first-flywheel-loop.md) | Turn a reported issue into a reviewed assertion |
 | [Console guide](docs/guides/use-the-consoles.md) | Use the three views |
 | [Architecture](docs/concepts/architecture-overview.md) | Understand trust and execution boundaries |
