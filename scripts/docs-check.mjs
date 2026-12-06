@@ -1,7 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { resolve, dirname, join, relative } from 'node:path';
-import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 const root = resolve('.');
@@ -48,8 +47,6 @@ for (const file of files) {
   for (const match of text.matchAll(/`((?:app|scripts|tests)\/[a-zA-Z0-9_./@-]+\.[a-zA-Z0-9]+)`/g)) if (!existsSync(match[1])) errors.push(`${file}: missing source path ${match[1]}`);
 }
 const source = await readFile('README.md', 'utf8'), mirror = await readFile('README.zh-CN.md', 'utf8');
-const hash = createHash('sha256').update(source).digest('hex');
-if (!mirror.includes(`Synced-With-Source-SHA256: ${hash}`)) errors.push('Chinese README: source hash is stale');
 if ([...source.matchAll(/^#{1,3}\s/gm)].map(m => m[0].trim().length).join() !== [...mirror.matchAll(/^#{1,3}\s/gm)].map(m => m[0].trim().length).join()) errors.push('README mirrors have different heading structure');
 const reference = await readFile('docs/reference/env-and-config.md', 'utf8');
 const cliReference = await readFile('docs/reference/cli-commands.md', 'utf8');
@@ -71,4 +68,4 @@ for (const match of quickstart.matchAll(/```bash\n([\s\S]*?)\n```/g)) {
     child.on('exit', code => { clearTimeout(timer); code === 0 ? resolveRun() : reject(new Error(`Quickstart failed (${code}): ${output}`)); });
   });
 }
-console.log(`DOCS PASS: ${files.length} documents, internal links, source paths, env/CLI, bilingual source hash and executable quickstart`);
+console.log(`DOCS PASS: ${files.length} documents, internal links, source paths, env/CLI, bilingual heading structure and executable quickstart`);

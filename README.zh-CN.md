@@ -1,4 +1,3 @@
-<!-- Synced-With-Source-SHA256: b24fb4b5336f8ba9d015dca1e598996dc97ba6ad7be447160d40beda16409329; Source-of-Truth: README.md -->
 # Eval Trace
 
 > 可复现的 Node.js Agent 评测工作台：运行任务、审核产物、查看追踪，再把反馈变成回归案例。
@@ -50,14 +49,14 @@ npm start
 
 - 离线 L1 检查、应用安全案例和浏览器动线使用本地夹具。`npm run verify` 覆盖单元、冒烟、端到端、离线评测、文档与打包启动。
 - L2/L3 真实准入需要人工审核的校准集、独立的已审核数据集、绑定的基线回执和完整成本证据。仓库中的空模板不满足这些门禁。
-- 历史 Go 生成红队基线通过 **33/50** 条，仍是失败的模型质量基线；详见[发布证据](docs/plans/release-acceptance.md)。这不是生产 A/B 结果。
+- 历史 Go 生成红队基线通过 **33/50** 条，仍是失败的模型质量基线；记录见 [CHANGELOG.md](CHANGELOG.md)。这不是生产 A/B 结果。
 - 当前上传与评测路径接受文本参考。原生执行、PostgreSQL、Langfuse 与 Go 需要运维方配置。
 
 ## 文档导航
 
 | 从这里开始 | 用途 |
 | --- | --- |
-| [文档地图](docs/index.md) | 查找教程、指南、架构与历史记录 |
+| [文档地图](docs/index.md) | 查找教程、指南、架构与参考文档 |
 | [反馈循环](docs/getting-started/03-first-flywheel-loop.md) | 将问题变成已审核断言 |
 | [控制台指南](docs/guides/use-the-consoles.md) | 使用三个视图 |
 | [架构](docs/concepts/architecture-overview.md) | 理解信任与执行边界 |

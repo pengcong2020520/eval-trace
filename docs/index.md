@@ -25,13 +25,10 @@ Choose the page that answers the question you have now.
 
 **Understand:** [Architecture](concepts/architecture-overview.md) → [Evaluation economics](concepts/eval-harness-economics.md).
 
-**Inspect:** [API](reference/ui-and-api-contracts.md) · [Configuration](reference/env-and-config.md) · [CLI](reference/cli-commands.md).
-
-**Review delivery:** [Integrated release acceptance](plans/release-acceptance.md) · [PR delivery map](plans/implementation-plan.md) · [Original MVP scope](plans/01-mvp.md) · [MVP acceptance](plans/01-mvp-acceptance.md).
+**Inspect:** [API](reference/ui-and-api-contracts.md) · [Configuration](reference/env-and-config.md) · [CLI](reference/cli-commands.md) · [Changelog](../CHANGELOG.md).
 
 ## Evaluation tasks
 
-- [Follow-up delivery and remaining acceptance](plans/post-v020-delivery.md)
 - [Run evaluation gates](guides/run-evaluation-gates.md)
 - [Calibrate a binary judge](guides/calibrate-binary-judge.md)
 - [Evaluation artifact contracts](reference/evaluation-artifacts.md)
@@ -42,8 +39,6 @@ Choose the page that answers the question you have now.
 - [Platform and console API](reference/platform-console-api.md)
 - [Persisted evaluation jobs](reference/evaluation-jobs.md)
 - [Native shadow contract](reference/native-shadow-contract.md)
-- [Platform acceptance](plans/platform-acceptance.md)
 - [Prepare human review](guides/prepare-human-review.md)
 - [Use the three consoles](guides/use-the-consoles.md)
 - [Console controls](reference/console-controls.md)
-- [Console acceptance](plans/console-acceptance.md)
