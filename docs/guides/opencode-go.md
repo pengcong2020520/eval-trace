@@ -45,7 +45,7 @@ Inference allows only `POST /v1/responses` and `POST /v1/chat/completions`. An a
 
 The configured model must match the request exactly. No fallback model is substituted. Missing output limits default to 8,192 tokens; explicit limits above 16,384 are rejected. Library request bodies default to 1 MiB, responses to 8 MiB, concurrency to eight and upstream duration to 60 seconds.
 
-For the vision profile, configure `GATEWAY_MAX_REQUEST_BYTES=33554432` and `GATEWAY_MAX_CONCURRENT=4`. Four 5 MiB images can expand to about 26.7 MiB of Base64 before JSON overhead. The 32 MiB request cap, four requests and the stack's memory limit bound that profile; it does not change the individual file-upload contract. The native Tap must use the same request cap.
+Keep gateway request and concurrency limits aligned with the text workload. The native Tap applies its own bounded request cap.
 
 The gateway sends `User-Agent: eval-trace/0.2.0`, preserves the trusted session hash and forwards only valid trace context and approved baggage keys. It never forwards caller cookies or credentials. Successful vendor JSON/SSE bytes pass through with backpressure; interrupted streams remain interrupted.
 

@@ -8,7 +8,7 @@ This reference is for developers connecting the three consoles. It defines paylo
 
 ## Workbench
 
-`GET /workbench` returns viewer, mode, storageMode, agent version/hash, selectedModel, modelSource, runtime `{activeOwners,limit,uid,isolationVerified}`, budget `{period,inputTokens,outputTokens,limitTokens,percent,downgraded,exceeded,cashCost,currency,listCost,reportedAllowance,subscriptionAllocation:null}` and capabilities `{images,proposals,previews,adoption}`. Costs and allowance have separate labels and source fields.
+`GET /workbench` returns viewer, mode, storageMode, agent version/hash, selectedModel, modelSource, runtime `{activeOwners,limit,uid,isolationVerified}`, budget `{period,inputTokens,outputTokens,limitTokens,percent,downgraded,exceeded,cashCost,currency,listCost,reportedAllowance,subscriptionAllocation:null}` and capabilities `{proposals,previews,adoption}`. Costs and allowance have separate labels and source fields.
 
 Existing session, task, event, upload, workspace and feedback endpoints remain compatible. Session search uses `GET /sessions?q=`. Latest task states include queued/running/waiting/completed/needs-review/failed/cancelled/unconfirmed. Controls act only on the current owner's task. Retry is available for failed, needs-review and unconfirmed tasks. Submission retries reuse the original clientMessageId.
 
@@ -16,7 +16,7 @@ Existing session, task, event, upload, workspace and feedback endpoints remain c
 
 `POST /previews` accepts `{path}` and returns `{url,sha256,expiresAt}`. A preview capability is short-lived and bound to the owner, path and current content hash. A changed/expired artifact returns 410. Preview content uses a restricted CSP. `POST /tasks/adopt` accepts `{threadId,taskId,path,sha256}` and returns `{adopted:true,sha256,editDistance,editDistanceMethod}`. Unknown or oversized edit distance is null; it is never recorded as zero.
 
-Images are at most 5 MiB each, with supported MIME/magic and dimensions. The model must advertise the corresponding image capability. Unsupported replay images are rejected explicitly. Text uploads remain at most 256 KiB; all requests preserve immutable original-byte hashes.
+Text uploads use `md`, `txt`, `json` or `csv`, remain at most 256 KiB each and preserve immutable original-byte hashes.
 
 ## Diagnostics and annotation
 
@@ -34,7 +34,7 @@ Images are at most 5 MiB each, with supported MIME/magic and dimensions. The mod
 
 `GET /admin/ab-metrics` returns `{status,canPromote,reasonCodes,arms,significance,provenance}`. A fresh installation has zero samples and canPromote=false. Insufficient data remains visible. `POST /admin/rollout/promote` accepts no client-supplied statistical report and recomputes persisted evidence on the server.
 
-`GET /admin/flywheel` returns known signal/filter/hydration/outbox/annotation counts with a source label. Saved regression cases and committed repository assertions are distinct counters. `GET /admin/audit` lists authenticated policy and adoption changes.
+`GET /admin/flywheel` returns known signal/filter/hydration/outbox/annotation counts with a source label. Saved regression cases and committed repository assertions are distinct counters.
 
 ## Browser expectations
 

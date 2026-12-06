@@ -341,7 +341,7 @@ async function refreshArtifacts() {
     const button = element('button', undefined, 'artifact-item');
     button.type = 'button';
     button.setAttribute('aria-label', `Open artifact ${file.name || path}`);
-    button.append(element('span', file.mime?.startsWith('image/') ? 'IMG' : 'FILE', 'file-icon'));
+    button.append(element('span', 'FILE', 'file-icon'));
     const details = element('span');
     details.append(element('strong', file.name || path), element('small', `${file.size ?? 0} bytes · SHA-256 verified on read`));
     button.append(details);
@@ -363,7 +363,7 @@ async function showArtifact(path) {
   if (!app.token) return;
   app.artifact = { ...artifact, path };
   $('artifact-name').textContent = path.split('/').at(-1);
-  $('artifact-content').textContent = typeof artifact.content === 'string' ? artifact.content.slice(0, 262144) : `Binary reference: ${artifact.mime || 'content is not text'}. Its original-byte hash is retained.`;
+  $('artifact-content').textContent = artifact.content.slice(0, 262144);
   $('artifact-sha').textContent = artifact.sha256 || '';
   $('artifact-preview').hidden = false;
   $('download-artifact').disabled = typeof artifact.content !== 'string';
@@ -513,12 +513,10 @@ $('upload').addEventListener('change', async (event) => {
   const file = event.target.files?.[0];
   if (!file) return;
   await action(async () => {
-    const image = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type);
-    if (image && app.context.capabilities?.images !== true) throw new Error('The current model mode does not advertise image input support.');
-    if (file.size > (image ? 5 * 1024 * 1024 : 256 * 1024)) throw new Error(image ? 'Image exceeds 5 MiB.' : 'Text reference exceeds 256 KiB.');
-    if ((!image && !/\.(md|txt)$/i.test(file.name)) || !/^[^\x00-\x1f/\\:]{1,128}$/u.test(file.name) || file.name === '.' || file.name === '..') throw new Error('Choose a text/Markdown reference or a supported image with a simple filename.');
+    if (file.size > 256 * 1024) throw new Error('Text reference exceeds 256 KiB.');
+    if (!/\.(md|txt)$/i.test(file.name) || !/^[^\x00-\x1f/\\:]{1,128}$/u.test(file.name) || file.name === '.' || file.name === '..') throw new Error('Choose a text/Markdown reference with a simple filename.');
     if (app.attachments.length >= 4) throw new Error('At most four references per task.');
-    await uploadReference(`inputs/uploads/${file.name}`, await file.arrayBuffer(), image ? file.type : 'text/plain; charset=utf-8');
+    await uploadReference(`inputs/uploads/${file.name}`, await file.arrayBuffer());
     notice(app.context.mode === 'replay' ? 'Reference uploaded. A replay request must exactly match an included tape.' : 'Reference uploaded; its original byte hash matches the server receipt.');
   });
   event.target.value = '';

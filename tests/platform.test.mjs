@@ -22,7 +22,7 @@ test('platform binds previews/adoption to bytes and owner and persists task-leve
  assert.equal((await s.req('/tasks/adopt',{token,method:'POST',body:{threadId,taskId:second.id,path:artifact.path,sha256:'0'.repeat(64)}})).status,409);
  const adopted=await s.req('/tasks/adopt',{token,method:'POST',body:{threadId,taskId:second.id,...artifact}});assert.equal(adopted.data.editDistance,0);
  const traces=(await s.req(`/traces?threadId=${threadId}`,{token})).data.traces;assert.equal(traces.length,4);assert.equal(traces[0].source,'protocol-fixture');assert.equal((await s.req(`/traces?threadId=${threadId}`,{token:bob})).status,404);
- assert.equal((await s.req('/admin/ab-metrics',{token:admin})).data.canPromote,false);assert.equal((await s.req('/admin/audit',{token:admin})).data.items.filter(row=>row.action==='artifact_adopted').length,1);
+ assert.equal((await s.req('/admin/ab-metrics',{token:admin})).data.canPromote,false);
  const changedPath=path.join(s.dataDir,'workspaces',(await s.req('/auth/me',{token})).data.user.id,artifact.path);await rm(changedPath);await writeFile(changedPath,'changed');assert.equal((await fetch(s.app.baseUrl+preview.data.url)).status,410);
 });
 test('proposals require current-owner confirmation and only allowed workflows',async t=>{const s=await setup(t),token=await s.login('alice');const threadId=(await s.req('/sessions',{token,method:'POST',body:{}})).data.id;await finalTask(s,token,threadId,'source');

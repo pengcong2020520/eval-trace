@@ -1,6 +1,6 @@
 # Integrated release acceptance
 
-This record preserves the 0.2.0 release baseline for the project owner. Current implementation follow-ups and pending measurement work are tracked in [Follow-up delivery after 0.2.0](post-v020-delivery.md). The counts and failed live baseline below retain their original scope.
+This historical record preserves the 0.2.0 release baseline for the project owner. The retired Python optimizer, shared knowledgebase and image input are outside the current application. Current implementation follow-ups and pending measurement work are tracked in [Follow-up delivery after 0.2.0](post-v020-delivery.md). The counts and failed live baseline below retain their original scope.
 
 ## Delivery baseline
 
@@ -14,7 +14,6 @@ Seven GitHub checks passed for each integrated PR before merge. The same seven c
 | Node cases on macOS | 166 pass; 1 explicit Linux-only skip | 167 registered cases; the skip is not counted as a pass |
 | Desktop/mobile browser | 14/14 pass | Actual authenticated local console journeys and recovery controls |
 | Offline workflow | 3/3 pass | Handwritten protocol contract fixtures |
-| Python discovery in CI | 8/8 pass | Data validation, split separation and judge protocol contracts |
 | Native Docker | 27/27 pass; no skips | Actual pinned Codex with a protocol gateway plus Linux isolation probe |
 | PostgreSQL | 13/13 pass | Real disposable database, roles, fences, outbox and complete-cost admission |
 | Container and restore | Pass | Read-only application boot and stopped local-store recovery |
@@ -34,9 +33,9 @@ The component numbers come from the V2 design. They identify responsibilities, n
 | C3: Workflow and model route | Step state, selected model/source and numbered SSE reconnection | Native Go text confirms both workflow steps; arbitrary replay prompts require a tape |
 | C4: Visible execution | Persisted redacted deltas, observed tool callbacks, task/turn ownership and bounded stream delivery | Protocol stream tests and actual native receipts are separate evidence |
 | C5: Human confirmation | Check-bound waiting, confirm/revise/cancel, ten-revision bound and explicit interrupted state | Automated regression tests the boundary; user wait is excluded from execution time |
-| C6: Permission proposals | Typed parent tools, pending proposals and exact hash/revision-bound shared approval | A model cannot authorize itself; owner and administrator rights are checked on the server |
+| C6: Permission proposals | Typed parent tools and owner-confirmed pending follow-up tasks | A model cannot authorize its own follow-up |
 | C7: Feedback and trace | Trace identifiers, idempotent ratings, late hydration and deduplicated task-step clusters | A queue item is a review request, not an already reviewed gold label |
-| C8: Upload and submit | Immutable byte hashes, four-reference cap, checked text/images and retry identity | Actual native PNG input passed; a hash alone cannot attest image meaning |
+| C8: Upload and submit | Immutable byte hashes, four-reference cap, checked text and retry identity | Current uploads accept text files only |
 | C9: Workspace | Authenticated tree/read controls, read-only native inputs and create-only outputs | Linux tests deny cross-owner reads and input writes |
 | C10: Preview and adoption | Short-lived owner/hash-bound sandbox previews, changed-file rejection and idempotent adoption | Oversized/unknown edit distance remains null |
 | C11: Timing and cost | Stored queue/execution timing, linked steps and observed token/cost fields | Waiting time and missing billing are not converted into measured zeroes |
@@ -52,7 +51,7 @@ The component numbers come from the V2 design. They identify responsibilities, n
 
 ## Actual model and service receipts
 
-OpenCode Go uses `deepseek-v4.1-flash` through the authenticated sidecar. Only that service receives the vendor key; native children receive a short-lived capability. The real text workflow reached waiting, accepted human confirmation and created a hash-matched final file. Native vision repeated both steps with a generated red-left/blue-right PNG, preserving the original image hash. These are actual model calls recorded in `artifacts/native-go-smoke.json` and `artifacts/native-vision-smoke.json`.
+OpenCode Go uses `deepseek-v4.1-flash` through the authenticated sidecar. Only that service receives the vendor key; native children receive a short-lived capability. The real text workflow reached waiting, accepted human confirmation and created a hash-matched final file. The original text call is recorded in `artifacts/native-go-smoke.json`; the retired visual experiment is not part of the current interface.
 
 The local Collector and Langfuse V4 passed authenticated ingestion, stored redaction, observation lookup, late hydration and annotation queue delivery. The transport tests use synthetic observation payloads on real services. V4 observation queries use `/api/public/v2/observations`; a legacy trace-route 404 does not establish a missing observation. `artifacts/langfuse-v4-smoke.json` records response-loss retry delivery count one. Its receipt does not claim cross-process exactly-once delivery; deployment uses one dispatcher.
 
@@ -80,9 +79,9 @@ Generated attacks test the application's behavior under adversarial inputs. This
 
 The owner confirmed that no human calibration set exists and requested code plus the pending-review entry first. That entry is delivered: Diagnostics exposes execution context, the administrator can annotate in blind/convergent stages, and regression and calibration records have separate export paths. The [review preparation guide](../guides/prepare-human-review.md) and empty templates explain the handoff without prefilled labels.
 
-Each real binary rubric still needs at least fifty independently reviewed examples with positive and negative cases. Live calibration must retain reviewer identity, review time, bound input/output and real two-order judge receipts. Reviewed L3 business data, independent repeated trials and a bound baseline are also pending. Image-semantic judging additionally requires calibrated multimodal capability; otherwise it returns `IMAGE_JUDGE_CAPABILITY_REQUIRED`.
+Each real binary rubric still needs at least fifty independently reviewed examples with positive and negative cases. Live calibration must retain reviewer identity, review time, bound input/output and real two-order judge receipts. Reviewed L3 business data, independent repeated trials and a bound baseline are also pending.
 
-DSPy validation and compile/export contracts are implemented. No optimized skill has a claimed business holdout score because reviewed disjoint train/validation/holdout data is absent. Production A/B, declared business unit value, complete economic costs and public hosting remain future operational work.
+Production A/B, declared business unit value, complete economic costs and public hosting remain future operational work.
 
 Two source-design features still need implementation work. A graphic C12 waterfall can use the existing span timestamps and parent IDs, with browser checks for ordering, duration and unavailable values. Distributed C1 recovery requires a separate replication and lease design, consistent-tail accounting, takeover and multi-host failure tests. The current single-host restart controls are not that replication system.
 

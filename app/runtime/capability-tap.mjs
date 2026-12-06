@@ -6,7 +6,7 @@ import { createRedactor } from '../observability/redaction.mjs';
 
 function safeEqual(a, b) { const left = Buffer.from(a || ''), right = Buffer.from(b || ''); return left.length === right.length && timingSafeEqual(left, right); }
 function responseError(res, status, code) { if (res.headersSent) return res.destroy(); res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { code, message: code } })); }
-const inputKinds = new Set(['function_call', 'function_call_output', 'reasoning', 'image', 'computer_call', 'computer_call_output']);
+const inputKinds = new Set(['function_call', 'function_call_output', 'reasoning', 'computer_call', 'computer_call_output']);
 const messageRoles = new Set(['system', 'developer', 'user', 'assistant', 'tool']);
 const characters = (value) => value == null ? 0 : typeof value === 'string' ? value.length : JSON.stringify(value).length;
 // Deliberately persist only sizes and fixed category labels. Input/tool text and

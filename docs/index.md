@@ -34,7 +34,6 @@ Choose the page that answers the question you have now.
 - [Follow-up delivery and remaining acceptance](plans/post-v020-delivery.md)
 - [Run evaluation gates](guides/run-evaluation-gates.md)
 - [Calibrate a binary judge](guides/calibrate-binary-judge.md)
-- [Validate and compile an offline skill](guides/optimize-skill-with-dspy.md)
 - [Evaluation artifact contracts](reference/evaluation-artifacts.md)
 
 ## Integrated operations
@@ -42,7 +41,6 @@ Choose the page that answers the question you have now.
 - [Run the full local stack](guides/run-local-stack.md)
 - [Platform and console API](reference/platform-console-api.md)
 - [Persisted evaluation jobs](reference/evaluation-jobs.md)
-- [Shared knowledgebase and proposals](reference/knowledgebase-and-proposals.md)
 - [Native shadow contract](reference/native-shadow-contract.md)
 - [Platform acceptance](plans/platform-acceptance.md)
 - [Prepare human review](guides/prepare-human-review.md)

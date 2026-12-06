@@ -21,9 +21,7 @@ The implementation PRs improve software behavior and the next measurement. They 
 | 1. Reproduce redteam failures | Configure native runtime and gateway; rerun all 50 generated cases on the merged image | Commit/image identity, immutable report and task ledger; investigate the 12 historical timeouts, four tool-contract failures and one format failure |
 | 2. Human calibration | Review at least 50 examples per binary rubric, including both classes; retain reviewer, time and exact input/output binding | Real two-order judge receipts, validated calibration artifact and explicit calibration quality |
 | 3. Business L2/L3 | Supply a separate reviewed release set and bound native baseline; run offline preflight, then fresh baseline/candidate trials | L2 semantic/joint quality, L3 repeated-trial stability, complete failure and accounting evidence |
-| 4. DSPy quality | Supply disjoint reviewed train, validation and holdout sets | Actual offline compilation, held-out score and an export that passed its configured gate |
-| 5. Multimodal judging | Supply image gold and an admitted multimodal judge implementation | Image-semantic calibration plus failure tests; image hashes alone remain integrity evidence |
-| 6. Production experiment | Deploy HTTPS and operator-owned credentials, declare business unit value and collect complete economic cost | Mature user cohorts, server-recomputed A/B evidence and tested rollback on the deployed environment |
+| 4. Production experiment | Deploy HTTPS and operator-owned credentials, declare business unit value and collect complete economic cost | Mature user cohorts, server-recomputed A/B evidence and tested rollback on the deployed environment |
 
 Current checkout inputs do not include model credentials, human gold, business holdout data, production cohorts or an operator-selected host/domain. These tasks remain pending until those actual inputs exist. No generated fixture is substituted for them. [Human review preparation](../guides/prepare-human-review.md), [evaluation jobs](../reference/evaluation-jobs.md) and the [local stack guide](../guides/run-local-stack.md) describe their existing entry points.
 

@@ -11,5 +11,5 @@ export async function loadGoModelMetadata({baseUrl,parentKey,model,fetchImpl=fet
  const entry=sanitizeGoModel(matches[0],model,[parentKey]);
  const inputs=entry.modalities?.input || [];if(!inputs.includes('text'))throw new Error('Configured Go model does not support text');
  const evidenceId=createHash('sha256').update(JSON.stringify(entry)).digest('hex');
- return {metadata:{[model]:{modelId:model,inputs:['text',...(inputs.some(value=>value.startsWith('image/'))?['image']:[])],verified:true,source:'official-provider-metadata',evidenceId}},supportsImages:inputs.some(value=>value.startsWith('image/')),entry,evidenceId};
+ return {entry,evidenceId};
 }

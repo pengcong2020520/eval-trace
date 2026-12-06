@@ -15,6 +15,6 @@ Use the [empty calibration template](../templates/human-calibration.template.jso
 
 Follow [binary judge calibration](calibrate-binary-judge.md) for the exact record schema and command. A fixture or generated attack is useful for a software test; it cannot supply missing human gold.
 
-Configure the approved rubric, calibration, reviewed dataset and bound baseline paths using the [live evaluation job reference](../reference/evaluation-jobs.md). The console then rechecks admission before making model calls. A missing or changed artifact keeps the stage closed. Image-semantic judging additionally requires a calibrated multimodal judge; hashes alone are not image evidence.
+Configure the approved rubric, calibration, reviewed dataset and bound baseline paths using the [live evaluation job reference](../reference/evaluation-jobs.md). The console then rechecks admission before making model calls. A missing or changed artifact keeps the stage closed.
 
 After configuring those files and judge identity, run `npm run eval:preflight`. It checks local admission without spending model quota and exits 1 while a prerequisite is absent or invalid. The JSON report names the current blocking reason for L2 and L3. An admitted artifact set still needs actual live trials and independent review of its provenance before release.

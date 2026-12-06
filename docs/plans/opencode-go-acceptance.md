@@ -33,4 +33,4 @@ The complete local verification also covers the existing replay application, HTT
 
 The app uses `http://go-gateway:18080/v1` on an internal network. It holds only the parent virtual key, and the native child holds only its runtime capability. The sidecar alone holds the real Go key and has Internet egress.
 
-The image profile requires a configured 32 MiB request cap, four active requests and a matching native Tap limit. Image magic, individual 5 MiB file limits and actual native vision input need the host's own smoke test. A larger proxy request cap is not evidence that those checks already passed.
+The historical image profile and its proposed smoke gate were retired from the current text-only application.

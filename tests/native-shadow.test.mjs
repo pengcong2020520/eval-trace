@@ -12,7 +12,6 @@ import { createServices } from '../app/data/services.mjs';
 import { RuntimeCapacity } from '../app/rollout/shadow.mjs';
 import { sha256 } from '../app/data/contracts.mjs';
 import { nativeGateway } from './fixtures/native-gateway.mjs';
-import { imageAttachment,visionMetadata } from './fixtures/media.mjs';
 
 const shadowOwnerId='shadow-owner',pricing={inputPerMillion:3,cachedInputPerMillion:0.3,outputPerMillion:12,currency:'CNY'};
 async function setup(t,{capacity=new RuntimeCapacity(),providerOptions={},gatewayOptions={}}={}) {
@@ -49,20 +48,18 @@ test('queued primary work and reserved capacity prevent shadow dispatch without 
  releases.forEach(release=>release());assert.equal(s.gateway.requests.length,0);assert.equal(s.services.store.rows('SELECT data FROM tasks').length,0);
 });
 
-test('native shadow rejects mixed owners, hashes, corrupt text and binary images before dispatch',{timeout:60000},async t=>{
+test('native shadow rejects mixed owners, hashes, corrupt text before dispatch',{timeout:60000},async t=>{
  const s=await setup(t);
  await assert.rejects(s.executor.run({...s.input,sourceOwnerId:shadowOwnerId}),{code:'SHADOW_IDENTITY_NOT_DEDICATED'});
  await assert.rejects(s.executor.run({...s.input,canaryHash:s.catalogue.hashFor(s.catalogue.stable)}),{code:'SHADOW_CANARY_BINDING_REJECTED'});
  const file=s.input.inputSnapshot.files[0];await assert.rejects(s.executor.run({...s.input,inputSnapshot:{...s.input.inputSnapshot,files:[{...file,content:'tampered'}]}}),{code:'ATTACHMENT_CHANGED'});
  await assert.rejects(s.executor.run({...s.input,inputSnapshot:{...s.input.inputSnapshot,files:[{...file,path:'inputs/uploads/../escape.md'}]}}),{code:'ATTACHMENT_PATH_REJECTED'});
- await assert.rejects(s.executor.run({...s.input,inputSnapshot:{...s.input.inputSnapshot,files:[imageAttachment()]}}),{code:'SHADOW_IMAGE_UNSUPPORTED'});
  assert.equal(s.gateway.requests.length,0);assert.equal(s.services.capacity.active.size,0);assert.equal(s.services.store.rows('SELECT data FROM tasks').length,0);
 });
 
-test('bootstrap owner restriction cannot be forged by a primary turn or image-capable model',{timeout:60000},async t=>{
- const s=await setup(t,{providerOptions:{supportsImages:true,modelMetadata:visionMetadata('native-shadow-model')}});
+test('bootstrap owner restriction cannot be forged by a primary turn',{timeout:60000},async t=>{
+ const s=await setup(t);
  await assert.rejects(s.provider.generate({ownerId:'alice',threadId:'t',taskId:'x',step:'outline',attachments:[],prompt:'test',isShadow:true}),{code:'SHADOW_IDENTITY_NOT_DEDICATED'});
- await assert.rejects(s.provider.generate({ownerId:shadowOwnerId,threadId:'t',taskId:'x',step:'outline',attachments:[imageAttachment()],prompt:'test'}),{code:'SHADOW_IMAGE_UNSUPPORTED'});
  assert.equal(s.gateway.requests.length,0);
  assert.throws(()=>createNativeShadowExecutor({provider:{...s.provider,shadowReadOnly:false},services:s.services,shadowOwnerId}),{code:'SHADOW_NATIVE_BOUNDARY_REQUIRED'});
 });

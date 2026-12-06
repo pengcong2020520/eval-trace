@@ -20,7 +20,7 @@ The MVP merged first. Runtime, evaluation and data/rollout then developed in iso
 | [4](https://github.com/pengcong2020520/eval-trace/pull/4) | Pinned native Codex, capability Tap and observability | Merged |
 | [5](https://github.com/pengcong2020520/eval-trace/pull/5) | Authenticated OpenCode Go sidecar and real text smoke | Merged |
 | [6](https://github.com/pengcong2020520/eval-trace/pull/6) | Native images, durable streaming and version catalogue | Merged |
-| [7](https://github.com/pengcong2020520/eval-trace/pull/7) | Strict evaluation, judge admission and offline DSPy | Merged |
+| [7](https://github.com/pengcong2020520/eval-trace/pull/7) | Strict evaluation and judge admission; retired optimizer omitted from current build | Merged |
 | [8](https://github.com/pengcong2020520/eval-trace/pull/8) | Complete backend integration and local service stack | Merged |
 | [9](https://github.com/pengcong2020520/eval-trace/pull/9) | Workbench, Diagnostics, Evaluation & rollout, native login | Merged |
 | Release evidence | Current capability map and reproducible delivery record | Final documentation gate |
@@ -43,9 +43,9 @@ Validate all statistics and dataset entries before computing a result. A pass^k 
 
 Lease fixed evaluation slots; never reset an active trial. Record cost per task with currency and source. Reject missing baseline, NaN, absent cost or unknown provenance in Pareto and regression decisions.
 
-Provide fifty executable application security cases, alongside a distinct opt-in live prompt-injection suite. Keep Python DSPy offline; validate-only cannot emit a compiled skill. Train, validation and holdout sets must be disjoint by ID and content. Export only after a real held-out quality gate.
+Provide fifty executable application security cases, alongside a distinct opt-in live prompt-injection suite.
 
-**Merge evidence:** malformed/empty suite failures, lease exclusion under parallel load, calibration provenance rejection, invalid-number gates, judge-order disagreement, fifty denied application cases, Python dataset validation and missing-live-config exit 1. Fixture math is never presented as measured judge quality.
+**Merge evidence:** malformed/empty suite failures, lease exclusion under parallel load, calibration provenance rejection, invalid-number gates, judge-order disagreement, fifty denied application cases and missing-live-config exit 1. Fixture math is never presented as measured judge quality.
 
 ## Data, rollout and flywheel PR
 
@@ -95,4 +95,4 @@ All original inputs and project documents stay inside the project directory. The
 
 Code plus protocol tests, real local infrastructure tests, and live model/production receipts are different evidence levels. The configured Go text/image workflow and Langfuse V4 transport have real local receipts. The fifty-case generated-redteam baseline passed 33 cases and failed 17; it remains a failed live gate.
 
-The owner confirmed that no human calibration data exists and elected to finish code and the pending-review entry. The [review preparation guide](../guides/prepare-human-review.md), empty templates, administrator annotation and dataset export are available. Human L2 calibration, reviewed L3 business baselines, multimodal judge calibration, DSPy holdout quality and production A/B remain pending. No labels, baseline scores or ROI are invented to close those gates.
+The owner confirmed that no human calibration data exists and elected to finish code and the pending-review entry. The [review preparation guide](../guides/prepare-human-review.md), empty templates, administrator annotation and dataset export are available. Human L2 calibration, reviewed L3 business baselines, production A/B remain pending. No labels, baseline scores or ROI are invented to close those gates.

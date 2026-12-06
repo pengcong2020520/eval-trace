@@ -46,7 +46,7 @@ if (mode === 'native') {
   const otelToken = process.env.OTEL_INGEST_TOKEN || null;
   const observability = createObservability({snapshotCapBytes:12000, endpoint: process.env.OTEL_TRACES_URL || null, headers: otelToken ? { authorization: `Bearer ${otelToken}` } : {}, secrets: [gatewayApiKey, ...(otelToken ? [otelToken] : [])] });
   goCapabilities=process.env.MODEL_BILLING_PROVIDER==='opencode-go' ? await loadGoModelMetadata({baseUrl:upstreamBaseUrl,parentKey:gatewayApiKey,model}) : null;
-  provider = createNativeProvider({extraTools:nativeToolSpecs,onToolCall:createParentToolHandler(()=>app),supportsImages:goCapabilities?.supportsImages || false,modelMetadata:goCapabilities?.metadata || null,shadowOwnerId:process.env.SHADOW_OWNER_ID || null,dataDir, gatewayApiKey, upstreamBaseUrl, model, fastModel: process.env.CODEX_FAST_MODEL || null, billingProvider: process.env.MODEL_BILLING_PROVIDER || null, pricing, observability });
+  provider = createNativeProvider({extraTools:nativeToolSpecs,onToolCall:createParentToolHandler(()=>app),shadowOwnerId:process.env.SHADOW_OWNER_ID || null,dataDir, gatewayApiKey, upstreamBaseUrl, model, fastModel: process.env.CODEX_FAST_MODEL || null, billingProvider: process.env.MODEL_BILLING_PROVIDER || null, pricing, observability });
 } else provider = await createReplayProvider();
 if(process.env.APP_STORAGE==='postgres'){
   const databaseUrl=process.env.DATABASE_URL;

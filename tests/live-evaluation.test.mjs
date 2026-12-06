@@ -11,7 +11,6 @@ import { runEvaluation } from '../app/eval/runner.mjs';
 import { validateDataset } from '../app/eval/dataset.mjs';
 import { calibrateJudge, judgeFingerprint } from '../app/eval/calibration.mjs';
 import { digest } from '../app/eval/validation.mjs';
-import { imageAttachment } from './fixtures/media.mjs';
 
 // These identities, labels, receipts and HTTP responses are synthetic protocol data.
 // No artifact from this test is human gold, a live model result, or release acceptance evidence.
@@ -185,16 +184,4 @@ test('live jobs persist actual progress and do not publish a copied green report
   for(let i=0;i<100;i++){result=jobs.list().runs.find(r=>r.id===started.id);if(!['queued','running'].includes(result.status))break;await new Promise(r=>setTimeout(r,10));}
   assert.equal(result.status,'failed');assert.deepEqual(result.reasonCodes,['JUDGE_HTTP_FAILED']);assert.equal(result.judgeApiCalls,1);
   assert.equal(result.reports.candidate.sampleCount,2);assert.equal(result.reports.baseline.sampleCount,2);assert.equal(result.judgments.length,0);assert.equal(result.modelApiCalls,null);
-});
-
-test('image semantic judging remains unavailable without multimodal calibration evidence',async(t)=>{
-  const{config}=await configuration(t);const rows=cases.map((c,i)=>({...c,attachments:i===0?[imageAttachment()]:[]}));
-  await writeFile(config.datasetPath,JSON.stringify(rows));
-  // Bind the synthetic admission receipt to the changed input to reach the image gate.
-  const baseline=JSON.parse(await readFile(config.baselinePath)),normalized=validateDataset(rows,{mode:'live'});
-  baseline.datasetSha256=digest(normalized);baseline.report.datasetSha256=baseline.datasetSha256;
-  normalized.forEach(sc=>{baseline.report.results.find(r=>r.id===sc.id).trials.forEach(trial=>{trial.inputBindingSha256=digest({prompt:sc.prompt,revision:sc.revision,attachments:sc.attachments});});});
-  await writeFile(config.baselinePath,JSON.stringify(baseline));
-  const runner=createLiveEvaluationRunner({config,fetchImpl:async()=>assert.fail('image admission must not invoke a judge')});
-  assert.deepEqual(runner.preflight('L3').reasonCodes,['IMAGE_JUDGE_CAPABILITY_REQUIRED']);
 });

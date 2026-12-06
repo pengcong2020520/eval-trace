@@ -2,7 +2,7 @@
 
 > **Audience**: Developers and release engineers  
 > **Time**: About 5 minutes for local checks; live duration depends on the suite  
-> **Prerequisites**: Node.js 24 and Python 3; native trials require a configured application  
+> **Prerequisites**: Node.js 24; native trials require a configured application<br>
 > **Result**: Explicit contract, security or live-model results with an honest source label
 
 ## Run the free checks

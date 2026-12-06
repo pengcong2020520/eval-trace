@@ -40,4 +40,4 @@ The handwritten gateway does not measure a live model's quality, judge calibrati
 
 The runtime test image is a local Linux acceptance harness. A production topology still needs its own app/internal-network/egress-proxy and remote telemetry acceptance. No user credential is embedded in this package, its fixtures or its CI configuration.
 
-The standard native tools are `skill_read` and authenticated `read_file`. Business proposals, knowledge-base writes, budget policy and the expanded consoles belong to the platform integration package and must keep the same frozen-identity boundary.
+The standard native tools are `skill_read` and authenticated `read_file`. Business proposals, budget policy and the expanded consoles belong to the platform integration package and must keep the same frozen-identity boundary.
