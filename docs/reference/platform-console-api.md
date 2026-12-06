@@ -28,7 +28,7 @@ Images are at most 5 MiB each, with supported MIME/magic and dimensions. The mod
 
 ## Evaluation and rollout
 
-`GET /admin/evals` returns `{runs,capabilities}`. Runs carry real status, stage, source, sampleCount, passed, failed, cost basis and available calibration/version provenance. `POST /admin/evals` accepts `{stage:"L1"|"security"|"L2"|"L3"}`. L1 and application-security use key-free isolated runs; missing live calibration or reviewed cases returns 409 with a specific reason and does not invoke a paid model.
+`GET /admin/evals` returns `{runs,capabilities,pareto}`. Runs carry real status, stage, source, sampleCount, passed, failed, cost basis and available calibration/version provenance. The latest admitted live result is exposed as `pareto:{available,source,candidates,reasonCodes,runId?}`; each frontier entry is a candidate metric object with `id`, `accuracy`, `coverage`, `p95LatencyMs` and `costPerValid` in the run currency. When no admitted evidence exists, `available` is false and `reasonCodes` explains why. `POST /admin/evals` accepts `{stage:"L1"|"security"|"L2"|"L3"}`. L1 and application-security use key-free isolated runs; missing live calibration or reviewed cases returns 409 with a specific reason and does not invoke a paid model.
 
 `GET /admin/rollout` returns `{policy,versions,availableStages,guardrails}`. `POST /admin/rollout/advance` accepts `{stage,expectedRevision}`. `POST /admin/rollout/rollback` accepts `{reason}` and returns the memory-applied epoch, blocked hashes and persistence state. The endpoint must not wait on a failed database before blocking a candidate.
 

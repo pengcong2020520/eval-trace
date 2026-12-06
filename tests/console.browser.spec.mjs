@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApplication } from '../app/server/application.mjs';
+import { createEvaluationJobs } from '../app/server/evaluation-jobs.mjs';
+import { createReplayProvider } from '../app/runtime/replay-provider.mjs';
 
 async function login(page, username) {
   await page.goto('/');
@@ -135,6 +137,8 @@ test('real console APIs provide traces, hash-bound preview/adoption, exports and
     await expect(admin.locator('#eval-runs')).toContainText('passed');
     const row = admin.locator('#eval-runs tbody tr').filter({ hasText: run.id });
     await expect(row.locator('td')).toHaveCount(5);
+    await expect(admin.locator('#pareto-evidence')).toContainText('Pareto unavailable');
+    await expect(admin.locator('#pareto-evidence')).toContainText('LIVE_PARETO_EVIDENCE_REQUIRED');
     if (admin.viewportSize().width < 650) await expect.poll(() => row.locator('td').evaluateAll(cells => ({
       count: cells.length,
       withinViewport: cells.every(cell => { const box = cell.getBoundingClientRect(); return cell.isConnected && box.width > 0 && box.x >= 0 && box.right <= innerWidth + 1; }),
@@ -146,6 +150,55 @@ test('real console APIs provide traces, hash-bound preview/adoption, exports and
     await admin.screenshot({ path: testInfo.outputPath('evaluation-rollout.png'), fullPage: true });
   } finally { await adminContext.close(); }
   expect(errors).toEqual([]);
+});
+
+test('evaluation console renders admitted Pareto candidates as a table', async ({ page, context }, testInfo) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'eval-trace-pareto-browser-'));
+  const candidates = [
+    { id: 'stable', accuracy: .91, coverage: .8, p95LatencyMs: 100, costPerValid: .02, currency: 'CNY' },
+    { id: 'candidate', accuracy: .89, coverage: .9, p95LatencyMs: 80, costPerValid: .015, currency: 'CNY' },
+  ];
+  const liveRunner = {
+    preflight: () => ({ available: true, source: 'live-model', reasonCodes: [], configDigest: 'synthetic-pareto-browser-digest' }),
+    async execute(stage, { onProgress }) {
+      const result = { source: 'live-model', sampleCount: 2, passed: 2, failed: 0, modelApiCalls: null,
+        qualityGate: { passed: true, reasonCodes: [] }, releaseGate: { passed: true, reasonCodes: [] },
+        pareto: { available: true, source: 'live-model', candidates, reasonCodes: [] } };
+      if (onProgress) onProgress(result);
+      return result;
+    },
+  };
+  const jobs = createEvaluationJobs({ dataDir: path.join(dataDir, 'jobs'), listCases: () => [], liveRunner });
+  const app = createApplication({ dataDir: path.join(dataDir, 'primary'), provider: createReplayProvider(), evaluationJobs: jobs });
+  try {
+    await app.listen();
+    const login = await context.request.post(app.baseUrl + '/auth/login', { data: { username: 'admin', password: 'local-demo' } });
+    expect(login.status()).toBe(200);
+    const auth = (await login.json()).token;
+    const started = await (await context.request.post(app.baseUrl + '/admin/evals', { headers: { authorization: `Bearer ${auth}` }, data: { stage: 'L2' } })).json();
+    await expect.poll(async () => {
+      const listing = await (await context.request.get(app.baseUrl + '/admin/evals', { headers: { authorization: `Bearer ${auth}` } })).json();
+      return listing.runs.find((entry) => entry.id === started.run.id)?.status;
+    }, { timeout: 10000 }).toBe('passed');
+    await page.goto(app.baseUrl);
+    await page.getByLabel('Account', { exact: true }).fill('admin');
+    await page.getByLabel('Password', { exact: true }).fill('local-demo');
+    await page.getByRole('button', { name: 'Open workbench' }).click();
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    await page.getByRole('button', { name: 'Evaluation & rollout', exact: true }).click();
+    const evidence = page.locator('#pareto-evidence');
+    await expect(evidence.locator('table')).toHaveCount(1);
+    await expect(evidence.locator('thead th')).toHaveText(['Candidate', 'Accuracy', 'Coverage', 'P95', 'Cost basis']);
+    const stable = evidence.locator('tbody tr').filter({ hasText: 'stable' });
+    await expect(stable.locator('td')).toHaveText(['stable', '0.91', '0.8', '100 ms', '0.02']);
+    const candidate = evidence.locator('tbody tr').filter({ hasText: 'candidate' });
+    await expect(candidate.locator('td')).toHaveText(['candidate', '0.89', '0.9', '80 ms', '0.015']);
+    await expect(evidence).not.toContainText('Pareto unavailable');
+    await page.screenshot({ path: testInfo.outputPath('evaluation-pareto.png'), fullPage: true });
+  } finally {
+    await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
 });
 
 test('feedback waits for the pending action refresh and sends one acknowledged request', async ({ page }) => {

@@ -69,6 +69,51 @@ test('live stages fail before model execution, and active jobs cannot overlap', 
   release([]); const result = await finished(jobs, first.id); assert.equal(result.status, 'passed'); assert.equal(result.sampleCount, 3);
 });
 
+test('admin evaluation endpoint returns the canonical Pareto candidate contract', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'evaluation-jobs-pareto-'));
+  const candidates = [
+    { id: 'stable', accuracy: .91, coverage: .8, p95LatencyMs: 100, costPerValid: .02, currency: 'CNY' },
+    { id: 'candidate', accuracy: .89, coverage: .9, p95LatencyMs: 80, costPerValid: .015, currency: 'CNY' },
+  ];
+  const liveRunner = {
+    preflight: () => ({ available: true, source: 'live-model', reasonCodes: [], configDigest: 'synthetic-pareto-digest' }),
+    async execute(stage, { onProgress }) {
+      assert.equal(stage, 'L2');
+      const result = { source: 'live-model', sampleCount: 2, passed: 2, failed: 0, modelApiCalls: null,
+        qualityGate: { passed: true, reasonCodes: [] }, releaseGate: { passed: true, reasonCodes: [] },
+        pareto: { available: true, source: 'live-model', candidates, reasonCodes: [] } };
+      if (onProgress) onProgress(result);
+      return result;
+    },
+  };
+  const jobs = createEvaluationJobs({ dataDir: path.join(dir, 'jobs'), listCases: () => [], liveRunner });
+  const app = createApplication({ dataDir: path.join(dir, 'primary'), provider: createReplayProvider(), evaluationJobs: jobs });
+  await app.listen();
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
+  async function api(route, { token, method = 'GET', body } = {}) {
+    const res = await fetch(app.baseUrl + route, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+    const data = await res.json(); assert.ok(res.ok, `${route}: ${res.status} ${data.code || data.error?.code || ''}`); return data;
+  }
+  const { token } = await api('/auth/login', { method: 'POST', body: { username: 'admin', password: 'local-demo' } });
+  const started = await api('/admin/evals', { token, method: 'POST', body: { stage: 'L2' } });
+  let run;
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    run = (await api('/admin/evals', { token })).runs.find((item) => item.id === started.run.id);
+    if (run?.status === 'passed') break;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(run.status, 'passed');
+  assert.equal(run.pareto.available, true);
+  assert.deepEqual(run.pareto.candidates, candidates);
+  assert.equal('points' in run.pareto, false);
+  const listing = await api('/admin/evals', { token });
+  assert.equal(listing.pareto.available, true);
+  assert.equal(listing.pareto.runId, run.id);
+  assert.equal(listing.pareto.source, 'live-model');
+  assert.deepEqual(listing.pareto.candidates, candidates);
+});
+
 test('closing an interrupted job persists unconfirmed and restart does not rerun it', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'evaluation-jobs-restart-'));
   try {

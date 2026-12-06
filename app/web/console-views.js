@@ -182,8 +182,10 @@ export function createConsoleViews({ $, app, api, element, notice }) {
       table('eval-runs', ['Stage / ID', 'Status / source', 'Samples', 'Passed', 'Failed'], runs.map((run) => [`${run.stage} · ${run.id}`, `${run.status} · ${scalar(run.source)}`, run.sampleCount, run.passed, run.failed]));
       for (const run of runs) { const detail = element('details', undefined, 'run-detail'); detail.append(element('summary', `Reported provenance and cost: ${run.id}`), element('pre', jsonText({ costBasis: run.costBasis, calibration: run.calibration, versionProvenance: run.versionProvenance, reasonCodes: run.reasonCodes }))); $('eval-runs').append(detail); }
     }
-    if (data.pareto?.available === true && Array.isArray(data.pareto.points)) {
-      table('pareto-evidence', ['Candidate', 'Accuracy', 'Coverage', 'P95', 'Cost basis'], data.pareto.points.map((point) => [point.id, point.accuracy, point.coverage, point.p95LatencySec === undefined ? point.p95LatencyMs === undefined ? null : `${point.p95LatencyMs} ms` : `${point.p95LatencySec} s`, point.costPerValidCny === undefined ? point.costPerValidUsd === undefined ? point.costPerValid : `USD ${point.costPerValidUsd}` : `CNY ${point.costPerValidCny}`]));
+    // The live runner emits `candidates`. Older persisted runs may still carry `points`, so read that as a legacy alias.
+    const paretoPoints = Array.isArray(data.pareto?.candidates) ? data.pareto.candidates : Array.isArray(data.pareto?.points) ? data.pareto.points : null;
+    if (data.pareto?.available === true && paretoPoints) {
+      table('pareto-evidence', ['Candidate', 'Accuracy', 'Coverage', 'P95', 'Cost basis'], paretoPoints.map((point) => [point.id, point.accuracy, point.coverage, point.p95LatencySec === undefined ? point.p95LatencyMs === undefined ? null : `${point.p95LatencyMs} ms` : `${point.p95LatencySec} s`, point.costPerValidCny === undefined ? point.costPerValidUsd === undefined ? point.costPerValid : `USD ${point.costPerValidUsd}` : `CNY ${point.costPerValidCny}`]));
     } else empty('pareto-evidence', `Pareto unavailable: ${reasons(data.pareto?.reasonCodes)}`);
   }
   function renderRollout(data) {

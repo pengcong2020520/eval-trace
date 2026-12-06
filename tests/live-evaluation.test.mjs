@@ -116,6 +116,10 @@ test('synthetic HTTP L2/L3 integration reruns both variants and executes two-ord
     assert.equal(result.judgeApiCalls,4*repeat);assert.equal(http.judgeCalls-before,4*repeat);
     assert.equal(http.calls.filter(c=>c.route==='/messages').length,4*repeat);
     assert.equal(result.modelApiCalls,null);assert.equal(result.nativeModelApiCalls,null);assert.equal(result.pareto.available,true);
+    assert.equal(result.pareto.source,'live-model');assert.ok(Array.isArray(result.pareto.candidates));assert.equal(result.pareto.candidates.length,2);
+    assert.deepEqual(result.pareto.candidates.map(c=>c.id).sort(),[config.baselineVariant,config.candidateVariant].sort());
+    for(const candidate of result.pareto.candidates){assert.equal(typeof candidate.accuracy,'number');assert.equal(typeof candidate.coverage,'number');assert.equal(typeof candidate.p95LatencyMs,'number');assert.equal(typeof candidate.costPerValid,'number');assert.equal(candidate.currency,'CNY');}
+    assert.equal('points'in result.pareto,false);
     assert.equal(result.judgments.length,2*repeat);assert.ok(result.totalCost>.04);assert.ok(result.totalEconomicCost>0);
     if(stage==='L3')assert.equal(result.metrics.candidate.passHatK,1);
     assert.equal(JSON.stringify(result).includes(config.judge.apiKey),false);assert.equal(JSON.stringify(result).includes(config.app.slotPassword),false);
@@ -142,6 +146,7 @@ test('missing judge accounting keeps cost and Pareto unavailable even if synthet
   const result=await runner.execute('L2',{expectedConfigDigest:runner.preflight('L2').configDigest});
   assert.equal(result.qualityGate.passed,true);assert.equal(result.releaseGate.passed,false);assert.deepEqual(result.releaseGate.reasonCodes,['LIVE_ECONOMIC_COST_UNAVAILABLE']);
   assert.equal(result.totalCost,null);assert.equal(result.totalEconomicCost,null);assert.equal(result.pareto.available,false);
+  assert.equal(result.pareto.candidates,undefined);assert.deepEqual(result.pareto.reasonCodes,['LIVE_ECONOMIC_COST_UNAVAILABLE']);
 });
 
 test('release cases cannot reuse calibration-targeted inputs',async(t)=>{
