@@ -8,7 +8,7 @@ This reference is for developers connecting the three consoles. It defines paylo
 
 ## Workbench
 
-`GET /workbench` returns viewer, mode, storageMode, agent version/hash, selectedModel, modelSource, runtime `{activeOwners,limit,uid,isolationVerified}`, budget `{period,inputTokens,outputTokens,limitTokens,percent,downgraded,exceeded,cashCost,currency,listCost,reportedAllowance,subscriptionAllocation:null}` and capabilities `{proposals,previews,adoption}`. Costs and allowance have separate labels and source fields.
+`GET /workbench` returns viewer, mode, storageMode, agent version/hash, workflow `{id,steps}`, selectedModel, modelSource, runtime `{activeOwners,limit,uid,isolationVerified}`, budget `{period,inputTokens,outputTokens,limitTokens,percent,downgraded,exceeded,cashCost,currency,listCost,reportedAllowance,subscriptionAllocation:null}` and capabilities `{proposals,previews,adoption}`. Costs and allowance have separate labels and source fields.
 
 Existing session, task, event, upload, workspace and feedback endpoints remain compatible. Session search uses `GET /sessions?q=`. Latest task states include queued/running/waiting/completed/needs-review/failed/cancelled/unconfirmed. Controls act only on the current owner's task. Retry is available for failed, needs-review and unconfirmed tasks. Submission retries reuse the original clientMessageId.
 

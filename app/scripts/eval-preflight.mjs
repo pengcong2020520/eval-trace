@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadVersionedCatalogue } from '../agents/catalogue.mjs';
 import { createLiveEvaluationRunner } from '../server/live-evaluation.mjs';
@@ -5,8 +6,15 @@ import { liveEvaluationConfig } from '../server/live-evaluation-config.mjs';
 import { report, cliFailure } from '../eval/cli.mjs';
 
 try {
-  const { values } = parseArgs({ options: { report: { type: 'string', default: 'artifacts/evaluation-preflight.json' } } });
-  const config = liveEvaluationConfig({ catalogue: loadVersionedCatalogue() });
+  const { values } = parseArgs({
+    options: {
+      report: { type: 'string', default: 'artifacts/evaluation-preflight.json' },
+      'agent-dir': { type: 'string' },
+    },
+  });
+  const agentDir = values['agent-dir'] || process.env.APP_AGENT_DIR || null;
+  const catalogue = loadVersionedCatalogue(agentDir ? { root: path.resolve(agentDir) } : {});
+  const config = liveEvaluationConfig({ catalogue });
   // No execute call, model catalog lookup, login, or bootstrap of the native runtime.
   const runner = createLiveEvaluationRunner({ config, fetchImpl() { throw new Error('Preflight cannot use the network'); } });
   const stages = Object.fromEntries(['L2', 'L3'].map(stage => [stage, runner.preflight(stage)]));

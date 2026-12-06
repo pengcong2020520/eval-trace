@@ -4,25 +4,66 @@ import { createHash } from 'node:crypto';
 export const skillFile = new URL('../eval/fixtures/spec-writer.md', import.meta.url);
 export const defaultTapeDir = new URL('../eval/fixtures/replay-tapes/', import.meta.url);
 
-export async function buildReplayRequest({ prompt, step, revision = '', attachments = [] }) {
-  const normalizedStep = step === 0 ? 'outline' : step === 1 ? 'final' : step;
-  if (typeof prompt !== 'string' || !prompt.trim() || !['outline', 'final'].includes(normalizedStep)
-      || typeof revision !== 'string' || !Array.isArray(attachments)) {
+function buildSkillReadTools(skills) {
+  if (!skills.length) {
+    return [];
+  }
+  const skillNameSchema = skills.length === 1 ? { const: skills[0] } : { enum: skills };
+  return [
+    {
+      type: 'function',
+      name: 'skill_read',
+      parameters: {
+        type: 'object',
+        properties: { skillName: skillNameSchema },
+        required: ['skillName'],
+        additionalProperties: false,
+      },
+    },
+  ];
+}
+
+export async function buildReplayRequest({
+  prompt,
+  step,
+  revision = '',
+  attachments = [],
+  allowedSteps = null,
+  instructions = null,
+  skills = null,
+}) {
+  const validSteps = Array.isArray(allowedSteps) && allowedSteps.length ? allowedSteps : ['outline', 'final'];
+  const normalizedStep = typeof step === 'number' ? validSteps[step] : step;
+  if (
+    typeof prompt !== 'string' ||
+    !prompt.trim() ||
+    typeof normalizedStep !== 'string' ||
+    !validSteps.includes(normalizedStep) ||
+    typeof revision !== 'string' ||
+    !Array.isArray(attachments)
+  ) {
     throw Object.assign(new Error('Invalid replay scenario input'), { code: 'REPLAY_REQUEST_INVALID' });
   }
-  const skill = await readFile(skillFile, 'utf8');
-  const references = attachments.map((a) => {
-    if (typeof a?.path !== 'string' || typeof a.content !== 'string' || typeof a.sha256 !== 'string'
-        || createHash('sha256').update(a.content).digest('hex') !== a.sha256) {
+  const resolvedInstructions = typeof instructions === 'string' ? instructions : await readFile(skillFile, 'utf8');
+  const resolvedSkills = Array.isArray(skills) ? skills : ['spec-writer'];
+  const references = attachments.map((attachment) => {
+    if (
+      typeof attachment?.path !== 'string' ||
+      typeof attachment.content !== 'string' ||
+      typeof attachment.sha256 !== 'string' ||
+      createHash('sha256').update(attachment.content).digest('hex') !== attachment.sha256
+    ) {
       throw Object.assign(new Error('Attachment hash does not match its content'), { code: 'ATTACHMENT_INTEGRITY_FAILED' });
     }
-    return { path: a.path, content: a.content, sha256: a.sha256 };
+    return { path: attachment.path, content: attachment.content, sha256: attachment.sha256 };
   });
   return {
-    model: 'handwritten-protocol-fixture', stream: true,
-    instructions: skill,
+    model: 'handwritten-protocol-fixture',
+    stream: true,
+    instructions: resolvedInstructions,
     input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: prompt }] }],
-    workflow: { step: normalizedStep, revision }, references,
-    tools: [{ type: 'function', name: 'skill_read', parameters: { type: 'object', properties: { skillName: { const: 'spec-writer' } }, required: ['skillName'], additionalProperties: false } }],
+    workflow: { step: normalizedStep, revision },
+    references,
+    tools: buildSkillReadTools(resolvedSkills),
   };
 }

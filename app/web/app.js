@@ -31,7 +31,7 @@ async function api(url, { method = 'GET', body, textBody, rawBody, mime, authent
   return data;
 }
 function storageKey(kind) { return `eval-trace-${kind}-${app.user?.username || ''}`; }
-const consoles = createConsoleViews({ $, app, api, element, notice });
+const consoles = createConsoleViews({ $, app, api, element, notice, onContextUpdated: () => renderWorkflowSteps(app.task, app.turns.filter((turn) => !app.taskId || turn.taskId === app.taskId).at(-1)) });
 let loginHealth = null;
 function configureLoginFields() {
   const demo = loginHealth?.mode === 'replay' && loginHealth?.authMode === 'demo';
@@ -234,6 +234,33 @@ function renderProposals(proposals) {
     card.append(controls); $('proposal-list').append(card);
   }
 }
+const DEFAULT_WORKFLOW_STEPS = [
+  { id: 'outline', label: 'Outline & review', confirm: true },
+  { id: 'final', label: 'Final artifact', confirm: false },
+];
+function renderWorkflowSteps(task, latest) {
+  const list = $('workflow-steps');
+  if (!list) return;
+  const steps = Array.isArray(app.context?.workflow?.steps) && app.context.workflow.steps.length
+    ? app.context.workflow.steps
+    : DEFAULT_WORKFLOW_STEPS;
+  const rawIndex = Number(task?.stepIndex ?? latest?.stepIndex ?? 0);
+  const activeIndex = Number.isInteger(rawIndex) ? Math.max(0, Math.min(steps.length - 1, rawIndex)) : 0;
+  list.replaceChildren();
+  steps.forEach((step, index) => {
+    const item = element('li');
+    if (step.id === 'outline') item.id = 'outline-step';
+    else if (step.id === 'final') item.id = 'deliver-step';
+    item.dataset.stepId = step.id;
+    item.classList.toggle('current', index === activeIndex);
+    item.append(element('span', String(index + 1).padStart(2, '0')), document.createTextNode(` ${step.label || step.id}`));
+    list.append(item);
+  });
+  const currentStep = steps[activeIndex] || steps[0];
+  const nextIsFinal = activeIndex + 1 >= steps.length - 1;
+  $('confirm-task').textContent = nextIsFinal ? 'Confirm & finish' : 'Confirm & continue';
+  $('revise-task').textContent = currentStep?.id === 'outline' ? 'Revise outline' : `Revise ${currentStep?.id || 'step'}`;
+}
 function renderTask(task, turns) {
   app.task = task;
   app.turns = turns;
@@ -253,9 +280,7 @@ function renderTask(task, turns) {
   $('current-reply').hidden = !reply && !task?.error;
   const error = task?.error ? `Execution stopped: ${typeof task.error === 'string' ? task.error : JSON.stringify(task.error)}` : '';
   $('current-reply').textContent = interrupted && app.liveReply ? `Incomplete output · ${labels[task.status]}\n\n${reply}${error ? `\n\n${error}` : ''}` : error || reply;
-  const activeFinal = Number(task?.stepIndex ?? latest?.stepIndex ?? 0) > 0;
-  $('outline-step').classList.toggle('current', !activeFinal);
-  $('deliver-step').classList.toggle('current', activeFinal);
+  renderWorkflowSteps(task, latest);
   $('review-controls').hidden = task?.status !== 'waiting';
   $('feedback-controls').hidden = !['waiting', 'completed', 'failed', 'needs-review'].includes(task?.status);
   $('recovery-controls').hidden = !['failed', 'needs-review', 'unconfirmed'].includes(task?.status);

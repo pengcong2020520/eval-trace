@@ -41,7 +41,7 @@ export function spanTimeline(spans) {
   return { rows, startMs, endMs, extentMs };
 }
 
-export function createConsoleViews({ $, app, api, element, notice }) {
+export function createConsoleViews({ $, app, api, element, notice, onContextUpdated = null }) {
   let traces = [], selectedTrace = null, evaluationBusy = false;
   const scalar = (value) => value === null || value === undefined ? 'Unavailable' : typeof value === 'number' ? Number.isFinite(value) ? String(value) : 'Unavailable' : typeof value === 'boolean' ? value ? 'Yes' : 'No' : String(value);
   const money = (value, currency) => typeof value === 'number' && Number.isFinite(value) && currency ? `${currency} ${value}` : 'Unavailable';
@@ -81,6 +81,7 @@ export function createConsoleViews({ $, app, api, element, notice }) {
     if (workbench.agent?.hash) { const hash = element('span', `Hash: ${workbench.agent.hash.slice(0, 12)}`); hash.title = workbench.agent.hash; $('model-routing').append(hash); }
     $('budget-alert').hidden = !(budget.exceeded || budget.downgraded);
     $('budget-alert').textContent = budget.exceeded ? 'Budget exhausted. Queued work remains saved; in-flight work is not presented as a new dispatch.' : 'Budget downgrade active. The server selects the lower-cost route.';
+    onContextUpdated?.(workbench);
   }
   async function refreshContext() {
     const token = app.token;
