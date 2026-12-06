@@ -10,17 +10,17 @@
 
 ## What it does
 
-Eval Trace connects authenticated task execution, human review, trace diagnostics, executable evaluation and controlled rollout. The included `doc-architect` is a replaceable example; versioned agents declare their own skills in `agent.json`. The default replay uses handwritten protocol fixtures and needs no model key.
+Eval Trace connects authenticated task execution, human review, trace diagnostics, executable evaluation and a durable feedback loop. The included `doc-architect` is a replaceable example; versioned agents declare their own skills in `agent.json`. The default replay uses handwritten protocol fixtures and needs no model key.
 
 ```mermaid
 flowchart LR
   U[Task and text references] --> W[Workbench: outline → review → artifact]
   W --> D[Diagnostics: traces and feedback]
-  D --> E[Evaluation & rollout: regression gates]
-  E --> V[Version decision]
+  D --> E[Evaluation: regression gates and Pareto evidence]
+  E --> F[Flywheel: reviewed cases and outbox]
 ```
 
-The native option runs a pinned Codex binary with owner isolation and an authenticated model gateway. PostgreSQL facts, Langfuse delivery and Go billing are optional integration paths. Replay fixtures are contract evidence, not live model samples or calibrated quality scores.
+The native option runs a pinned Codex binary with owner isolation and an authenticated model gateway. Local durable state uses built-in SQLite; OTLP/Langfuse delivery and Go billing remain optional integrations. Replay fixtures are contract evidence, not live model samples or calibrated quality scores.
 
 ## What it looks like
 
@@ -28,7 +28,7 @@ The native option runs a pinned Codex binary with owner isolation and an authent
 | --- | --- |
 | Workbench | Sessions, task state, review controls and hashed artifacts in a three-column layout |
 | Diagnostics | Timed traces, feedback queue, human annotations and reviewed cases |
-| Evaluation & rollout | Gate results, version routing, A/B evidence and emergency halt |
+| Evaluation | Gate results, admitted Pareto evidence and flywheel/outbox counters |
 
 Text and Markdown references are bound by SHA-256. A task pauses after its outline; confirmation produces a final Markdown artifact. Failed or malformed provider output produces no successful artifact.
 
@@ -43,14 +43,14 @@ npm start
 
 Open [localhost:4317](http://127.0.0.1:4317). Sign in as `alice` with password `local-demo`, upload the included example reference, run the prefilled scenario, review the outline, then confirm it. Unknown replay requests fail with `REPLAY_TAPE_MISSING`; the browser labels the mode **Deterministic replay**.
 
-To verify the repository, run `npm run verify`. For a step-by-step first run, use the [zero-key tutorial](docs/getting-started/01-zero-key-quickstart.md). For an authenticated native model run, follow the [local stack guide](docs/guides/run-local-stack.md); it uses model quota.
+To verify the repository, run `npm run verify`. For a step-by-step first run, use the [zero-key tutorial](docs/getting-started/01-zero-key-quickstart.md). For an authenticated native model run, follow the [native runtime guide](docs/guides/native-runtime.md); it uses model quota.
 
 ## Current evidence and limits
 
 - Offline L1 checks, application security cases and browser journeys run with local fixtures. `npm run verify` covers unit, smoke, end-to-end, offline evaluation, docs and packaged boot.
 - Live L2/L3 admission requires human-reviewed calibration, a separate reviewed dataset, bound baseline receipts and complete cost evidence. The shipped templates do not satisfy those gates.
 - A historical Go generated-redteam baseline passed **33/50** cases. It is a failed model-quality baseline, recorded in [CHANGELOG.md](CHANGELOG.md); it is not a production A/B result.
-- The current upload and evaluation path accepts text references. Native execution, PostgreSQL, Langfuse and Go require operator configuration.
+- The current upload and evaluation path accepts text references. Native execution, Langfuse and Go require operator configuration.
 
 ## Documentation
 

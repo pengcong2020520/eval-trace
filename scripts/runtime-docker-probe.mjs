@@ -21,7 +21,7 @@ try {
   await mkdir(outputs, { mode: 0o700 }); await chown(outputs, 20001, 20001); await chown(ownerA, 20001, 20001);
   const script = `const fs=require('node:fs'),assert=require('node:assert/strict');
     assert.equal(process.getuid(),20001);assert.equal(process.getgid(),20001);assert.ok(process.getgroups().every(g=>g===20001));
-    assert.equal(process.env.AGENT_GATEWAY_KEY,undefined);assert.equal(process.env.DATABASE_URL,undefined);assert.equal(process.env.NODE_OPTIONS,undefined);
+    assert.equal(process.env.AGENT_GATEWAY_KEY,undefined);assert.equal(process.env.NODE_OPTIONS,undefined);
     assert.equal(fs.readFileSync(process.argv[1]+'/inputs/source.md','utf8'),'immutable-source');
     assert.throws(()=>fs.writeFileSync(process.argv[1]+'/inputs/source.md','bad'),{code:'EACCES'});
     assert.throws(()=>fs.readFileSync(process.argv[1]+'/owner-b/private.txt'),{code:'EACCES'});

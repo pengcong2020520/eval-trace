@@ -26,3 +26,5 @@ All data routes require a Bearer token. The server derives the owner from that t
 The workflow has two steps. Outline generation ends in waiting. A revision repeats the outline, at most ten times. Confirmation starts final generation. A completed task must have a real create-only artifact.
 
 The replay catalogue is exposed by `GET /demo-scenario`. It contains the supplied request and revision. Unsupported semantic requests fail; they are never presented as a model answer.
+
+The three browser views are Workbench, Diagnostics and Evaluation. Admin evaluation routes are `GET/POST /admin/evals` and `GET /admin/flywheel`; the [console API reference](platform-console-api.md) details their evidence fields. An evaluation-only variant override must match a trusted catalogue version and carry the evaluation reset capability.

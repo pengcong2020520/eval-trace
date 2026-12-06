@@ -1,6 +1,6 @@
 # Follow a result through the three consoles
 
-> **Audience**: Developers trying the workbench and administrators reviewing a release  
+> **Audience**: Developers trying the workbench and administrators reviewing evidence<br>
 > **Time**: About 10 minutes with the local replay application  
 > **Prerequisites**: Node.js 24; the application running; no model key for replay  
 > **Result**: A reviewed artifact, an inspectable trace and an executable regression case
@@ -41,12 +41,10 @@ Write the first failure and one reasonable corrected answer. The answer is not t
 
 Export the executable dataset through the authenticated download. Saved review cases and assertions committed to the repository remain separate counters.
 
-## Read evaluation and release evidence
+## Read evaluation and flywheel evidence
 
-Open **Evaluation & rollout**. Start an available L1 or application-security run. Run status, sample counts and costs come from the backend. Missing calibration, reviewed data or version provenance leaves L2/L3 disabled with a reason.
+Open **Evaluation**. Start an available L1 or application-security run. Run status, sample counts and costs come from the backend. Missing calibration, reviewed data or version provenance leaves L2/L3 disabled with a reason.
 
-Pareto, A/B and flywheel panels keep unavailable values visible. They do not fill gaps with prototype percentages. Full promotion stays locked until the server supplies sufficient evidence, and promotion recomputes that evidence again.
-
-An administrator can send an emergency halt with a reason. The console distinguishes memory blocking from durable persistence. Audit entries retain the server-resolved actor and action.
+Pareto evidence remains unavailable until an admitted live run supplies candidate metrics. Flywheel and outbox counters come from SQLite facts and optional delivery receipts. The view never invents a release decision or model-quality score.
 
 See the [control reference](../reference/console-controls.md) for the exact browser behaviors. The browser journeys are in [console tests](../../tests/console.browser.spec.mjs); they must run against integrated endpoints, not mocked business responses.

@@ -1,6 +1,6 @@
 # Integrated console contracts
 
-Status: implemented server contracts. HTTP acceptance covers owner checks, durable state, previews, adoption, annotations, evaluation jobs and release locks. The console package adds the corresponding views.
+Status: implemented server contracts. HTTP acceptance covers owner checks, durable state, previews, adoption, annotations, evaluation jobs and flywheel delivery. The console package adds the corresponding views.
 
 ## Reader and purpose
 
@@ -26,16 +26,12 @@ Text uploads use `md`, `txt`, `json` or `csv`, remain at most 256 KiB each and p
 
 `GET /admin/dataset` returns reviewed cases. `POST /admin/dataset/export` creates an authenticated downloadable dataset with executable assertions and provenance. Exported cases must be evaluated by the regression run; they are not a decorative counter.
 
-## Evaluation and rollout
+## Evaluation
 
 `GET /admin/evals` returns `{runs,capabilities,pareto}`. Runs carry real status, stage, source, sampleCount, passed, failed, cost basis and available calibration/version provenance. The latest admitted live result is exposed as `pareto:{available,source,candidates,reasonCodes,runId?}`; each frontier entry is a candidate metric object with `id`, `accuracy`, `coverage`, `p95LatencyMs` and `costPerValid` in the run currency. When no admitted evidence exists, `available` is false and `reasonCodes` explains why. `POST /admin/evals` accepts `{stage:"L1"|"security"|"L2"|"L3"}`. L1 and application-security use key-free isolated runs; missing live calibration or reviewed cases returns 409 with a specific reason and does not invoke a paid model.
-
-`GET /admin/rollout` returns `{policy,versions,availableStages,guardrails}`. `POST /admin/rollout/advance` accepts `{stage,expectedRevision}`. `POST /admin/rollout/rollback` accepts `{reason}` and returns the memory-applied epoch, blocked hashes and persistence state. The endpoint must not wait on a failed database before blocking a candidate.
-
-`GET /admin/ab-metrics` returns `{status,canPromote,reasonCodes,arms,significance,provenance}`. A fresh installation has zero samples and canPromote=false. Insufficient data remains visible. `POST /admin/rollout/promote` accepts no client-supplied statistical report and recomputes persisted evidence on the server.
 
 `GET /admin/flywheel` returns known signal/filter/hydration/outbox/annotation counts with a source label. Saved regression cases and committed repository assertions are distinct counters.
 
 ## Browser expectations
 
-Keep the existing main journey, mobile width and safe text rendering. A real default replay run can exercise diagnostics, feedback, export, L1/security reports and insufficient-evidence rollout locks. Live Go/native modes show their actual model, billing, isolation and telemetry state. No panel fills missing data with the design mockup's numbers.
+Keep the existing main journey, mobile width and safe text rendering. A real default replay run can exercise diagnostics, feedback, export, L1/security reports and unavailable Pareto evidence. Live Go/native modes show their actual model, billing, isolation and telemetry state. No panel fills missing data with the design mockup's numbers.

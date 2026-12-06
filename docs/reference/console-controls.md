@@ -1,6 +1,6 @@
 # Console controls and evidence boundaries
 
-Implementation: [workbench controller](../../app/web/app.js) and [diagnostic/release views](../../app/web/console-views.js).
+Implementation: [workbench controller](../../app/web/app.js) and [diagnostic/evaluation views](../../app/web/console-views.js).
 
 ## Views
 
@@ -8,7 +8,7 @@ Implementation: [workbench controller](../../app/web/app.js) and [diagnostic/rel
 | --- | --- | --- | --- |
 | Workbench | Authenticated owner | Workbench, sessions, state, files | Message, review, feedback, adoption |
 | Diagnostics | Owner; admin queue | Traces and redacted queue context | Admin annotation and export |
-| Evaluation & rollout | Administrator | Eval, rollout, A/B, flywheel, audit | Run, eligible advance, halt, promote |
+| Evaluation | Administrator | Eval, Pareto, flywheel and outbox | Run eligible evaluation gates; refresh evidence |
 
 The feedback shortcut opens the Diagnostics review section. It is not a fourth execution plane.
 
@@ -20,13 +20,13 @@ The browser opens authenticated fetch-based SSE. Numbered state/snapshot events 
 
 The server's `partialReply` and `partialTurnId` restore saved text after a refresh. Partial text is rendered through `textContent`. Cancelled, failed or interrupted work shows an explicit incomplete-output label; saved fragments do not become successful artifacts.
 
-Session search uses the server's query endpoint and discards older responses. Searching does not silently replace a selected session. Replica-tail warnings remain visible for the selected session.
+Session search uses the server's query endpoint and discards older responses. Searching does not silently replace a selected session. Durable partial-state warnings remain visible for the selected session.
 
 Failed, needs-review and unconfirmed tasks expose recovery controls. Unconfirmed work is not automatically dispatched after a restart. The server authorizes all task actions; a local role flag does not grant access.
 
 ## File and delivery integrity
 
-Uploads send original bytes and compare the server's SHA-256 receipt. Text is limited to 256 KiB; an advertised supported image is limited to 5 MiB; a task has at most four references. The backend checks MIME, magic, dimensions and immutable storage.
+Uploads send original bytes and compare the server's SHA-256 receipt. Text is limited to 256 KiB and a task has at most four references. The backend checks upload type and immutable storage.
 
 An unchanged message retry preserves its ID and request fingerprint. The browser persists only the pending ID/fingerprint, not a second copy of prompt or attachment contents.
 
@@ -44,7 +44,7 @@ Exports use an authenticated fetch and a local Blob download. Model keys are nev
 
 Missing or nonfinite numbers display as unavailable. Cash and list costs carry their reported currency. Provider allowance is not reinterpreted as dollars; subscription allocation can stay unknown.
 
-Reported samples and user counts are not interchangeable. The release button uses the backend's `canPromote` value and never sends a client statistical report. A failed evidence refresh disables promotion.
+Reported sample counts come from the server. A failed evaluation refresh leaves Pareto evidence unavailable and disables gate controls.
 
 Trace timing comes from stored execution records. Reasoning mode remains raw, summary or unavailable; attributes are displayed as text. The viewer does not generate substitute model explanations or traces.
 
@@ -54,7 +54,7 @@ Missing, negative, nonfinite or reversed timestamps have no bar and no inferred 
 
 ## Verification scope
 
-[Browser cases](../../tests/console.browser.spec.mjs) cover actual trace APIs, signed preview/adoption, convergent annotation, executable export, L1 runs, insufficient-evidence release locks, session search and waiting feedback. The existing desktop/mobile main journey remains a separate regression.
+[Browser cases](../../tests/console.browser.spec.mjs) cover actual trace APIs, signed preview/adoption, convergent annotation, executable export, L1 runs, unavailable Pareto evidence, session search and waiting feedback. The existing desktop/mobile main journey remains a separate regression.
 
 The waterfall browser case supplies an explicitly labeled trace protocol fixture to check ordering, geometry, keyboard payload selection, unavailable values, safe text and mobile bounds. [Timeline unit cases](../../tests/trace-timeline.test.mjs) also cover cyclic and ambiguous parents, zero durations and children outside their parent interval. These visualization checks do not measure model quality.
 

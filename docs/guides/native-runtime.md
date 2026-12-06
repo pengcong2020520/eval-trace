@@ -25,7 +25,7 @@ On macOS, the Linux-specific test is explicitly skipped by `node --test`. Its Do
 
 ✅ **Out-of-the-Box**: The offline native protocol fixtures, exact-turn capability Tap, deep/streaming redaction and bounded observation export are implemented and tested.
 
-🔌 **Bring-Your-Own-Infra**: A live Bifrost gateway, its upstream model key, model pricing and remote telemetry must be supplied and verified separately.
+🔌 **Bring-Your-Own-Infra**: A compatible authenticated model gateway, model pricing and remote telemetry must be supplied and verified separately.
 
 🗺️ **Reference Pattern**: The test image demonstrates the Linux boundary. Application deployment, gateway egress topology and public-domain operations use the platform's deployment configuration.
 
@@ -43,14 +43,13 @@ Use a separately provisioned data directory. Native startup rejects every existi
 
 The protected parent requires Linux, `no-new-privileges`, and only `CHOWN`, `SETUID`, `SETGID` capabilities. `DAC_READ_SEARCH` is allowed when a deployment needs it. `DAC_OVERRIDE`, `KILL`, `SYS_ADMIN` and `NET_ADMIN` are rejected.
 
-The application container belongs to an internal network. The Bifrost gateway joins that network and a separate egress network. Only the parent receives its gateway key. Codex receives a short-lived runtime key and a loopback URL instead.
+The operator supplies an authenticated gateway reachable by the parent. Only the parent receives its gateway key. Codex receives a short-lived runtime key and a loopback URL instead.
 
 Set `APP_PROVIDER=native`, `AGENT_GATEWAY_URL`, `AGENT_GATEWAY_KEY`, `CODEX_MODEL` and `APP_ADMIN_PASSWORD`. The administrator password must contain 16–512 characters. When fixed evaluation slots are enabled, set a distinct `APP_EVAL_PASSWORD` and `AGENT_EVAL_RESET_SECRET`.
 
-Bifrost's OpenAI-compatible base path is `/openai/v1`; use a provider-prefixed model such as `openai/gpt-4.1-mini`. A bare model name is not sufficient for this gateway. Configuration syntax is listed in the [runtime reference](../reference/runtime-observability.md).
+Use the gateway's supported OpenAI-compatible base URL and a model ID it accepts. Configuration details are in the [runtime reference](../reference/runtime-observability.md).
 
-> [!IMPORTANT]
-> `APP_HOST=0.0.0.0` binds inside a container. Publish the application port on host `127.0.0.1` for local use. A container bind address is not a public deployment receipt.
+By default, `APP_HOST=127.0.0.1` keeps the local server on loopback. Set a different bind address only for a deliberately protected deployment.
 
 Costs remain `null` until complete model rates are configured. A fallback to another model also leaves cost unpriced. Missing usage never becomes a zero-cost live result.
 

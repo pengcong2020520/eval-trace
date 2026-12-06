@@ -2,18 +2,16 @@
 
 This page is for architects assessing the local application boundary.
 
-A task can sound complete while its output file is missing. Eval Trace therefore treats execution, artifact checks, human review and final delivery as separate states. The model provider supplies observations; the application decides whether a task may advance.
+A task can sound complete while its output file is missing. Eval Trace treats execution, artifact checks, human review and final delivery as separate states. The provider supplies observations; the application decides whether a task may advance.
 
-Application bootstrap first acquires an exclusive local data-directory lock. It holds an OS-backed SQLite transaction in `application-lock.sqlite` before initializing providers, services or task recovery. A second application receives `APP_DATA_DIR_BUSY` before it can change a running task. Canonical paths also prevent a symbolic-link alias from creating another instance. Clean shutdown stops background drains before releasing ownership; process death releases the OS lock automatically. The lock file stays in place.
+Application bootstrap acquires an exclusive local data-directory lock before provider or task recovery. A second process receives `APP_DATA_DIR_BUSY`. Process death releases the OS lock; the lock file remains in place.
 
-The local runtime serializes work for one owner and limits concurrent owners to four. SQLite stores durable task facts. Real workspace files remain separated into inputs, drafts and outputs. The API checks ownership before exposing either records or files.
+The local runtime serializes work for each owner and limits concurrent owners to four. Built-in `node:sqlite` stores application state, task facts and a durable outbox. Inputs, drafts and outputs live in owner workspaces. The API checks ownership before exposing records or files.
 
-The first step ends in `waiting`. A revision creates another execution attempt; confirmation starts the final step. This preserves a useful timeline without counting minutes spent reading as machine execution time.
+The first step ends in `waiting`. Revision creates another attempt; confirmation starts the final step. Human reading time stays outside machine execution time.
 
-The replay provider exercises the same HTTP and workspace path using a known Responses SSE sequence. Its full semantic fingerprint includes the prompt and instructions. A changed safety rule cannot quietly reuse an old response.
+The replay provider exercises the same HTTP and workspace path with handwritten Responses fixtures. Its semantic fingerprint includes prompt and instructions. A changed request cannot quietly reuse an old response.
 
-Feedback is a second plane. A negative rating creates one cluster keyed by session and workflow step. An administrator records a diagnostic note and executable assertion. The dataset then feeds the offline gate.
+Negative feedback creates one review cluster per session and workflow step. An administrator records a diagnostic note and executable assertion; the reviewed case can then feed an offline gate. Optional OTLP/Langfuse delivery uses the SQLite outbox, with lease and retry semantics described in [the flywheel concept](evaluation-math-and-flywheel.md).
 
-Production adapters must strengthen the physical boundaries: Linux uid and filesystem isolation, native Codex App Server, short-lived loopback capabilities, PostgreSQL ownership fences and bounded OTLP export. None of those properties follows merely from passing a local fixture test.
-
-The data directory requires a local filesystem and a single application process. Known Linux NFS/SMB mounts are rejected; other shared filesystems are unsupported. PostgreSQL epochs fence published facts, while the application lock protects local tasks and dispatch. Neither mechanism replicates native history, artifacts or the application journal across hosts. Multi-host takeover still requires a replication protocol, a consistent committed tail and dispatch fencing across lease loss.
+Native mode uses a pinned Codex App Server, Linux UID/file boundaries and short-lived loopback capabilities. The [native guide](../guides/native-runtime.md) separates protocol-fixture checks from a live model run. The application directory requires a local filesystem and one serving process; no multi-host takeover or distributed database mode is provided.

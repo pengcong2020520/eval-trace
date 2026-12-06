@@ -78,7 +78,7 @@ test('evaluation run detail displays request count and cache evidence', async ({
       capabilities: {}, pareto: { available: false, reasonCodes: ['FIXTURE_ONLY'] }, runs: [{ id: 'telemetry-fixture', stage: 'L2', status: 'passed',
         source: 'synthetic-protocol-fixture', sampleCount: 1, passed: 1, failed: 0, modelApiCalls: 7, nativeModelApiCalls: 5, judgeApiCalls: 2,
         tokenEfficiency: { cacheHitRate: .25 }, costBasis: 'fixture' }] }) }) : route.continue());
-  await page.getByRole('button', { name: 'Evaluation & rollout', exact: true }).click();
+  await page.getByRole('button', { name: 'Evaluation', exact: true }).click();
   await page.getByRole('button', { name: 'Refresh evidence', exact: true }).click();
   const detail = page.locator('#eval-runs details').filter({ hasText: 'telemetry-fixture' });
   await expect(detail).toHaveCount(1);
@@ -88,7 +88,7 @@ test('evaluation run detail displays request count and cache evidence', async ({
   await expect(detail.locator('pre')).toContainText('"Cache hit rate": "25.0%"');
 });
 
-test('real console APIs provide traces, hash-bound preview/adoption, exports and zero-evidence release locks', async ({ page, context, baseURL }, testInfo) => {
+test('real console APIs provide traces, hash-bound preview/adoption, exports and evaluation evidence', async ({ page, context, baseURL }, testInfo) => {
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   await login(page, 'alice');
   const taskId = await runTask(page);
@@ -134,11 +134,13 @@ test('real console APIs provide traces, hash-bound preview/adoption, exports and
     const file = await download, exported = JSON.parse(await readFile(await file.path(), 'utf8'));
     expect(exported.schemaVersion).toBe(1); expect(exported.cases.length).toBeGreaterThan(0);
     expect(exported.cases.every((entry) => entry.assertions && typeof entry.assertions === 'object' && Object.keys(entry.assertions).length > 0 || entry.assertionSpec)).toBeTruthy();
-    await admin.getByRole('button', { name: 'Evaluation & rollout', exact: true }).click();
+    await admin.getByRole('button', { name: 'Evaluation', exact: true }).click();
     await expect(admin.getByRole('button', { name: 'Run L1', exact: true })).toBeEnabled();
     await expect(admin.getByRole('button', { name: 'Run L2', exact: true })).toBeDisabled();
     await expect(admin.getByRole('button', { name: 'Run L3', exact: true })).toBeDisabled();
-    await expect(admin.getByRole('button', { name: 'Promote to full', exact: true })).toBeDisabled();
+    await expect(admin.getByRole('heading', { name: 'Pareto evidence' })).toBeVisible();
+    await expect(admin.getByRole('heading', { name: 'Flywheel & outbox' })).toBeVisible();
+    await expect(admin.getByRole('heading', { name: 'Release policy' })).toHaveCount(0);
     const launch = admin.waitForResponse((response) => new URL(response.url()).pathname === '/admin/evals' && response.request().method() === 'POST');
     await admin.getByRole('button', { name: 'Run L1', exact: true }).click();
     const run = (await (await launch).json()).run; expect(run.stage).toBe('L1');
@@ -160,11 +162,10 @@ test('real console APIs provide traces, hash-bound preview/adoption, exports and
       count: cells.length,
       withinViewport: cells.every(cell => { const box = cell.getBoundingClientRect(); return cell.isConnected && box.width > 0 && box.x >= 0 && box.right <= innerWidth + 1; }),
     }))).toEqual({ count: 5, withinViewport: true });
-    const denied = await adminContext.request.post('/admin/rollout/promote', { headers: { authorization: `Bearer ${auth}` }, data: {} }); expect(denied.status()).toBe(409);
     const paid = await adminContext.request.post('/admin/evals', { headers: { authorization: `Bearer ${auth}` }, data: { stage: 'L2' } }); expect(paid.status()).toBe(409);
-    await expect(admin.locator('#promotion-reasons')).not.toHaveText('');
+    await expect(admin.locator('#flywheel-facts')).toContainText('signals');
     expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
-    await admin.screenshot({ path: testInfo.outputPath('evaluation-rollout.png'), fullPage: true });
+    await admin.screenshot({ path: testInfo.outputPath('evaluation.png'), fullPage: true });
   } finally { await adminContext.close(); }
   expect(errors).toEqual([]);
 });
@@ -202,7 +203,7 @@ test('evaluation console renders admitted Pareto candidates as a table', async (
     await page.getByLabel('Password', { exact: true }).fill('local-demo');
     await page.getByRole('button', { name: 'Open workbench' }).click();
     await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
-    await page.getByRole('button', { name: 'Evaluation & rollout', exact: true }).click();
+    await page.getByRole('button', { name: 'Evaluation', exact: true }).click();
     const evidence = page.locator('#pareto-evidence');
     await expect(evidence.locator('table')).toHaveCount(1);
     await expect(evidence.locator('thead th')).toHaveText(['Candidate', 'Accuracy', 'Coverage', 'P95', 'Cost basis']);
@@ -266,7 +267,7 @@ test('session search and waiting feedback use server state', async ({ page, cont
   await expect(page.locator('#session-list')).toContainText(named);
   await expect(page.locator('#upload')).toHaveAttribute('accept', '.md,.txt');
   const denied = await context.request.get('/admin/evals', { headers: { authorization: `Bearer ${auth}` } }); expect(denied.status()).toBe(403);
-  await expect(page.getByRole('button', { name: 'Evaluation & rollout', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Evaluation', exact: true })).toBeHidden();
   await expect(page.locator('#connection-status')).toContainText('connected');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
@@ -332,7 +333,7 @@ test('native preprovisioned login accepts an actual runtime-user username withou
     const submitted = page.waitForResponse(response => response.url() === app.baseUrl + '/auth/login' && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Open workbench' }).click(); const loginResponse = await submitted; expect(loginResponse.status()).toBe(200); expect((await loginResponse.json()).user.username).toBe(member);
     await expect(page.locator('#viewer-name')).toContainText(member); await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Evaluation & rollout', exact: true })).toBeHidden(); await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
+    await expect(page.getByRole('button', { name: 'Evaluation', exact: true })).toBeHidden(); await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
     const auth = await token(page), me = await context.request.get(app.baseUrl + '/auth/me', { headers: { authorization: `Bearer ${auth}` } }); expect(me.status()).toBe(200); expect((await me.json()).user.username).toBe(member); expect(generations).toBe(0);
     await page.getByRole('button', { name: 'Sign out' }).click(); await expect(page.getByLabel('Password', { exact: true })).toHaveValue(''); await expect(page.locator('#login-mode-hint')).not.toContainText('local-demo');
   } finally { await app.close(); await rm(dataDir, { recursive: true, force: true }); }

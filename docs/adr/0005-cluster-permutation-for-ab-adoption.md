@@ -1,20 +1,20 @@
-# ADR 0005: Decide experiments by independent users
+# ADR 0005: Analyze experiments by independent users
 
-- **Status**: Accepted design; live A/B implementation pending
-- **Modules**: production rollout adapter planned
+- **Status**: Accepted for the reusable analysis library
+- **Modules**: `app/eval/ab-statistics.mjs`, `app/eval/guardrails.mjs`
 
 ## Context
 
-One heavy user can submit thirty tasks a day. Counting those thirty rows as thirty independent people understates uncertainty and can produce a false experiment win.
+One heavy user may submit many tasks. Treating those rows as independent people understates uncertainty.
 
 ## Alternatives
 
-A row-level significance test ignores repeated-user correlation. A displayed p-value supplied by the browser is also not an authorization decision.
+A row-level significance test ignores repeated-user correlation. A p-value supplied by a browser cannot establish provenance.
 
 ## Decision
 
-Randomize by user, freeze an experiment window, exclude seed/evaluation/shadow traffic, and recompute the two-sided permutation test from disjoint user clusters on the server. Report task counts and unique-user counts separately. Use power requirements appropriate to the actual clustering.
+The library computes each user's adopted-task proportion and shuffles disjoint user clusters between frozen arms. It reports tasks and unique users separately, validates complete live cost provenance, and labels fixture-only analysis. Planning sample size and task-level Wilson intervals are descriptive helpers.
 
 ## Consequences
 
-Small samples, overlapping users, unknown cost currency, invalid numbers and a deteriorating candidate block full rollout. Promotion must bind the experiment, hashes and rollback epoch in a transaction. The design package's example of 392 independent tasks per arm is not a universal clustered-user power guarantee.
+The helper rejects small or overlapping samples, duplicate or immature tasks, unknown prices and invalid numbers. It returns a bound evidence digest; it does not route traffic or promote a version. External release decisions require separate live evidence and authorization.

@@ -67,11 +67,10 @@ test('unrelated workflow runs in one thread remain distinct from revisions of on
   await store.enqueue(owner, { ...item, taskId: 'task-next', traceId: 'd'.repeat(32) });
   const rows = await store.outbox(owner); assert.equal(rows.length, 2); assert.notEqual(rows[0].idempotencyKey, rows[1].idempotencyKey);
 });
-test('shadow usage cannot attach to a real task and remains outside budget totals', async (t) => {
+test('removed shadow facts are rejected and ordinary usage counts toward the SQLite budget', async (t) => {
   const { store, owner } = await setup(t);
-  await assert.rejects(store.recordUsage(owner, { taskId: 'task', cost: 0.1, currency: 'CNY', source: 'fixture', isShadow: true }), /SHADOW_BINDING/);
-  await store.recordTask(owner, { taskId: 'shadow-task', threadId: 'thread', agentHash: sha256('stable'), variant: 'stable', isShadow: true });
-  await store.recordUsage(owner, { taskId: 'shadow-task', cost: 5, currency: 'CNY', source: 'fixture', isShadow: true });
+  await assert.rejects(store.recordUsage(owner, { taskId: 'task', cost: 0.1, currency: 'CNY', source: 'fixture', isShadow: true }), /SHADOW_USAGE_UNSUPPORTED/);
+  await assert.rejects(store.recordTask(owner, { taskId: 'shadow-task', threadId: 'thread', agentHash: sha256('stable'), variant: 'stable', isShadow: true }), /SHADOW_TASK_UNSUPPORTED/);
   await store.recordUsage(owner, { taskId: 'task', cost: 0.1, currency: 'CNY', source: 'fixture' });
   assert.deepEqual((await store.budgetUsage(owner)).byCurrency, { CNY: 0.1 });
 });
@@ -118,6 +117,24 @@ test('a hydrated trace remains counted when annotation delivery fails then retri
 test('service identity persists across a restart and missing transport stays unconfigured', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'eval-trace-services-')); t.after(() => rm(dir, { recursive: true, force: true }));
   const first = createServices({ dataDir: dir }), id = first.instanceId;
-  assert.equal((await first.ready()).mode, 'sqlite-demo'); assert.deepEqual(await first.sweep([]), { configured: false, code: 'TELEMETRY_NOT_CONFIGURED' });
+  assert.equal((await first.ready()).mode, 'sqlite'); assert.deepEqual(await first.sweep([]), { configured: false, code: 'TELEMETRY_NOT_CONFIGURED' });
   await first.close(); const second = createServices({ dataDir: dir }); assert.equal(second.instanceId, id); await second.close();
+});
+
+test('optional transport drains the SQLite outbox through createServices', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'eval-trace-delivery-'));
+  const delivered = [];
+  const services = createServices({ dataDir: dir, transport: {
+    async traceExists() { return true; },
+    async deliver(item) { delivered.push(item.idempotencyKey); return true; },
+  } });
+  t.after(async () => { await services.close(); await rm(dir, { recursive: true, force: true }); });
+  await services.recordSession('alice', { id: 'thread' });
+  await services.recordTask('alice', { taskId: 'task', threadId: 'thread', agentHash: sha256('stable'), variant: 'stable' });
+  await services.recordTurn('alice', { id: 'turn', taskId: 'task', traceId: 'a'.repeat(32), snapshot: { reply: 'safe' } });
+  await services.enqueueBadcase('alice', { threadId: 'thread', taskId: 'task', traceId: 'a'.repeat(32), stepIndex: 0, queueId: 'review', snapshot: { reply: 'safe' } });
+  const [result] = await services.sweep(['alice']);
+  assert.equal(result.delivered, true);
+  assert.equal(delivered.length, 1);
+  assert.equal((await services.store.outbox('alice'))[0].status, 'completed');
 });

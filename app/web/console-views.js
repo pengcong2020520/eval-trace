@@ -61,8 +61,7 @@ export function createConsoleViews({ $, app, api, element, notice }) {
   }
   function reset() {
     traces = []; selectedTrace = null;
-    for (const id of ['runtime-facts', 'usage-facts', 'model-routing', 'trace-list', 'eval-runs', 'eval-stage-controls', 'rollout-facts', 'rollout-versions', 'rollout-stage-controls', 'ab-arms', 'ab-evidence', 'flywheel-facts', 'guardrail-evidence', 'pareto-evidence']) $(id).replaceChildren();
-    $('promote-candidate').disabled = true; $('rollback-candidate').disabled = true;
+    for (const id of ['runtime-facts', 'usage-facts', 'model-routing', 'trace-list', 'eval-runs', 'eval-stage-controls', 'flywheel-facts', 'pareto-evidence']) $(id).replaceChildren();
     $('signed-preview-panel').hidden = true; $('preview-frame').src = 'about:blank';
   }
   function renderContext(workbench, usage = {}) {
@@ -196,32 +195,6 @@ export function createConsoleViews({ $, app, api, element, notice }) {
       table('pareto-evidence', ['Candidate', 'Accuracy', 'Coverage', 'P95', 'Cost basis'], paretoPoints.map((point) => [point.id, point.accuracy, point.coverage, point.p95LatencySec === undefined ? point.p95LatencyMs === undefined ? null : `${point.p95LatencyMs} ms` : `${point.p95LatencySec} s`, point.costPerValidCny === undefined ? point.costPerValidUsd === undefined ? point.costPerValid : `USD ${point.costPerValidUsd}` : `CNY ${point.costPerValidCny}`]));
     } else empty('pareto-evidence', `Pareto unavailable: ${reasons(data.pareto?.reasonCodes)}`);
   }
-  function renderRollout(data) {
-    app.rollout = data; const policy = data.policy;
-    $('rollout-mode').textContent = scalar(policy?.mode);
-    $('rollback-candidate').disabled = !policy;
-    facts('rollout-facts', [['Weight, percent', policy?.weight], ['Policy revision', policy?.revision], ['Rollback epoch', policy?.rollbackEpoch], ['Experiment', policy?.experimentId], ['Window start', policy?.windowStart], ['Window end', policy?.windowEnd]]);
-    $('rollout-versions').replaceChildren();
-    for (const version of data.versions || []) { const card = element('div', undefined, 'version-card'); card.append(element('strong', version.version || version.id || 'Registered version'), element('code', version.hash)); $('rollout-versions').append(card); }
-    $('rollout-stage-controls').replaceChildren();
-    for (const raw of data.availableStages || []) {
-      const stage = typeof raw === 'string' ? { stage: raw, label: raw, available: true } : raw;
-      const group = element('div', undefined, 'stage-control'), button = element('button', `Advance ${stage.label || stage.stage}`, 'button secondary'); button.type = 'button';
-      button.disabled = stage.available !== true || !Number.isSafeInteger(policy?.revision);
-      group.append(button, element('p', stage.available === true ? 'The server rechecks eligibility.' : reasons(stage.reasonCodes)));
-      button.addEventListener('click', async () => { button.disabled = true; try { await api('/admin/rollout/advance', { method: 'POST', body: { stage: stage.stage, expectedRevision: policy.revision } }); await refreshEvaluation(); } catch (error) { notice(error.message, true); } }); $('rollout-stage-controls').append(group);
-    }
-    $('guardrail-evidence').replaceChildren(element('pre', jsonText(data.guardrails)));
-  }
-  function renderAB(data) {
-    app.ab = data; $('ab-status').textContent = scalar(data.status);
-    const arms = data.arms || [];
-    if (arms.length) table('ab-arms', ['Variant', 'Tasks', 'Users', 'Adopted', 'Cost'], arms.map((arm) => [arm.variant || arm.agent_variant, arm.tasks ?? arm.tasksTotal, arm.users ?? arm.uniqueUsers, arm.adopted ?? arm.adoptedCount, money(arm.cost, arm.currency)]));
-    else empty('ab-arms', 'No eligible arms have been reported.');
-    facts('ab-evidence', [['Decision provenance', data.provenance], ['User-cluster p-value', data.significance?.pValue], ['User-mean difference', data.significance?.difference], ['Minimum users per arm', data.minUsersPerArm], ['Can promote', data.canPromote]]);
-    $('promotion-reasons').textContent = data.canPromote === true ? 'Fresh evidence is required again at promotion time.' : reasons(data.reasonCodes);
-    $('promote-candidate').disabled = data.canPromote !== true;
-  }
   function renderFlywheel(data) {
     $('flywheel-source').textContent = scalar(data.source);
     const rows = [];
@@ -232,25 +205,25 @@ export function createConsoleViews({ $, app, api, element, notice }) {
     if (app.user?.role !== 'admin' || evaluationBusy) return;
     const token = app.token; evaluationBusy = true;
     try {
-      const routes = ['/admin/evals', '/admin/rollout', '/admin/ab-metrics', '/admin/flywheel'];
+      const routes = ['/admin/evals', '/admin/flywheel'];
       const results = await Promise.allSettled(routes.map((route) => api(route)));
       if (token !== app.token) return;
-      const renderers = [renderEvaluation, renderRollout, renderAB, renderFlywheel];
-      const targets = ['eval-runs', 'rollout-facts', 'ab-evidence', 'flywheel-facts'];
+      const renderers = [renderEvaluation, renderFlywheel];
+      const targets = ['eval-runs', 'flywheel-facts'];
       results.forEach((result, index) => {
         if (result.status === 'fulfilled') renderers[index](result.value);
         else {
           empty(targets[index], `${routes[index]} unavailable: ${result.reason.message}`);
-          if (index === 0) { $('eval-source').textContent = 'Unavailable'; for (const button of $('eval-stage-controls').querySelectorAll('button')) button.disabled = true; }
-          if (index === 1) { $('rollout-mode').textContent = 'Refresh unavailable'; $('rollback-candidate').disabled = !app.rollout?.policy; }
-          if (index === 2) { $('ab-status').textContent = 'Unavailable'; $('ab-arms').replaceChildren(); $('promote-candidate').disabled = true; }
+          if (index === 0) {
+            $('eval-source').textContent = 'Unavailable';
+            empty('pareto-evidence', 'Pareto unavailable: evaluation data could not be loaded.');
+            for (const button of $('eval-stage-controls').querySelectorAll('button')) button.disabled = true;
+          } else $('flywheel-source').textContent = 'Unavailable';
         }
       });
     } finally { evaluationBusy = false; }
   }
   $('refresh-traces').addEventListener('click', refreshTraces);
   $('refresh-evaluation').addEventListener('click', refreshEvaluation);
-  $('rollback-candidate').addEventListener('click', async () => { const button = $('rollback-candidate'); button.disabled = true; try { if (!$('rollback-reason').value.trim()) throw new Error('A halt reason is required.'); const result = await api('/admin/rollout/rollback', { method: 'POST', body: { reason: $('rollback-reason').value } }); $('rollback-result').textContent = result.localApplied === true ? `Local halt applied. Epoch ${scalar(result.rollbackEpoch)}. Persistence: ${scalar(result.persistence?.persisted ?? result.persistence)}.` : 'The server did not confirm a local halt.'; await refreshEvaluation(); } catch (error) { $('rollback-result').textContent = error.message; } });
-  $('promote-candidate').addEventListener('click', async () => { const button = $('promote-candidate'); button.disabled = true; try { await api('/admin/rollout/promote', { method: 'POST', body: {} }); $('promotion-result').textContent = 'The server accepted promotion with fresh evidence.'; await refreshEvaluation(); } catch (error) { $('promotion-result').textContent = error.message; } });
   return { reset, refreshContext, refreshTraces, refreshEvaluation, queueContext, jsonText, scalar };
 }

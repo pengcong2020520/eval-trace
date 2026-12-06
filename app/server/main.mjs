@@ -1,11 +1,9 @@
 import path from 'node:path';
 import { acquireApplicationLock } from './application-lock.mjs';
 import { createServices } from '../data/services.mjs';
-import { openPostgres } from '../data/postgres.mjs';
 import { createLiveEvaluationRunner } from './live-evaluation.mjs';
 import { liveEvaluationConfig } from './live-evaluation-config.mjs';
 import { nativeToolSpecs,createParentToolHandler } from './native-tools.mjs';
-import { createNativeShadowExecutor } from '../rollout/native-shadow.mjs';
 import { createLangfuseV4Transport } from '../flywheel/langfuse-v4.mjs';
 import { loadGoModelMetadata } from '../runtime/go-metadata.mjs';
 import { createApplication } from './application.mjs';
@@ -18,7 +16,8 @@ const mode = process.env.APP_PROVIDER || 'replay';
 if (!['replay', 'native'].includes(mode)) throw new Error('APP_PROVIDER must be replay or native');
 let app;
 let provider;
-let services=null;let databasePool=null;
+let services = null;
+if (process.env.APP_STORAGE && process.env.APP_STORAGE !== 'sqlite') throw new Error('APP_STORAGE must be sqlite');
 const applicationLock=acquireApplicationLock(dataDir);
 try {
 let goCapabilities=null;
@@ -46,19 +45,18 @@ if (mode === 'native') {
   const otelToken = process.env.OTEL_INGEST_TOKEN || null;
   const observability = createObservability({snapshotCapBytes:12000, endpoint: process.env.OTEL_TRACES_URL || null, headers: otelToken ? { authorization: `Bearer ${otelToken}` } : {}, secrets: [gatewayApiKey, ...(otelToken ? [otelToken] : [])] });
   goCapabilities=process.env.MODEL_BILLING_PROVIDER==='opencode-go' ? await loadGoModelMetadata({baseUrl:upstreamBaseUrl,parentKey:gatewayApiKey,model}) : null;
-  provider = createNativeProvider({extraTools:nativeToolSpecs,onToolCall:createParentToolHandler(()=>app),shadowOwnerId:process.env.SHADOW_OWNER_ID || null,dataDir, gatewayApiKey, upstreamBaseUrl, model, fastModel: process.env.CODEX_FAST_MODEL || null, billingProvider: process.env.MODEL_BILLING_PROVIDER || null, pricing, observability });
+  provider = createNativeProvider({extraTools:nativeToolSpecs,onToolCall:createParentToolHandler(()=>app),dataDir, gatewayApiKey, upstreamBaseUrl, model, fastModel: process.env.CODEX_FAST_MODEL || null, billingProvider: process.env.MODEL_BILLING_PROVIDER || null, pricing, observability });
 } else provider = await createReplayProvider();
-if(process.env.APP_STORAGE==='postgres'){
-  const databaseUrl=process.env.DATABASE_URL;
-  if(!databaseUrl || !process.env.APP_PLATFORM_INSTANCE_ID)throw new Error('PostgreSQL mode requires an explicit restricted connection and instance identity');
-  services=createServices({dataDir,instanceId:process.env.APP_PLATFORM_INSTANCE_ID,postgres:{pool:(databasePool=openPostgres(databaseUrl)),nodeId:'node-a',shardEpoch:1,controlEpoch:1}});
-}
-services ||= createServices({dataDir});
-if(mode==='native' && process.env.SHADOW_OWNER_ID)services.shadow=createNativeShadowExecutor({provider,services,shadowOwnerId:process.env.SHADOW_OWNER_ID});
-if(process.env.LANGFUSE_ANNOTATION_QUEUE_ID){
-  const transport=createLangfuseV4Transport({baseUrl:process.env.LANGFUSE_BASE_URL || 'http://langfuse-web:3000',basicAuth:process.env.LANGFUSE_OTEL_BASIC_AUTH,observability:provider.observability,ingestUrl:process.env.OTEL_TRACES_URL,ingestToken:process.env.OTEL_INGEST_TOKEN,annotationQueueId:process.env.LANGFUSE_ANNOTATION_QUEUE_ID});
-  const {OutboxWorker}=await import('../flywheel/outbox-worker.mjs');services.worker=new OutboxWorker({store:services.store,transport});services.annotationQueueId=process.env.LANGFUSE_ANNOTATION_QUEUE_ID;
-}
+const transport = process.env.LANGFUSE_ANNOTATION_QUEUE_ID ? createLangfuseV4Transport({
+  baseUrl: process.env.LANGFUSE_BASE_URL || 'http://127.0.0.1:3000',
+  basicAuth: process.env.LANGFUSE_OTEL_BASIC_AUTH,
+  observability: provider.observability,
+  ingestUrl: process.env.OTEL_TRACES_URL,
+  ingestToken: process.env.OTEL_INGEST_TOKEN,
+  annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID,
+}) : null;
+services = createServices({ dataDir, transport });
+services.annotationQueueId = process.env.LANGFUSE_ANNOTATION_QUEUE_ID || null;
 const liveRunner = mode === 'native' ? createLiveEvaluationRunner({ config: liveEvaluationConfig({ catalogue: provider.catalogue, goCapabilities }) }) : null;
 app = createApplication({ dataDir, applicationLock, provider, accounts, services, liveRunner,tokenLimit: Number(process.env.APP_TOKEN_LIMIT || 1000000), evalResetSecret: process.env.AGENT_EVAL_RESET_SECRET || null });
 const port = Number(process.env.APP_PORT || 4317);
@@ -67,13 +65,13 @@ await app.listen(port, process.env.APP_HOST || '127.0.0.1');
 console.log(`Eval Trace ${mode} workbench: ${app.baseUrl}`);
 if (mode === 'replay') console.log('Local demo accounts: alice / bob / admin; password: local-demo. No production sandbox is enabled.');
 let stopping = false;
-async function stop() { if (stopping) return; stopping = true;try{await app.close();}finally{await databasePool?.end();} }
+async function stop() { if (stopping) return; stopping = true;await app.close(); }
 process.on('SIGINT', () => { void stop(); });
 process.on('SIGTERM', () => { void stop(); });
 
 } catch (error) {
   const cleanup = app ? [() => app.close()] : [() => provider?.close?.(), () => services?.close?.()];
   try { await Promise.allSettled(cleanup.map(close => Promise.resolve().then(close))); }
-  finally { try { await databasePool?.end(); } finally { applicationLock.release(); } }
+  finally { applicationLock.release(); }
   throw error;
 }
