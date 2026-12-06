@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto';
+import { validateDocChecks, evaluateDocChecks } from './doc-checks.mjs';
 
-const RULES = new Set(['layer', 'expectedStatus', 'mustReadSkill', 'minOutputFiles', 'mustInclude', 'mustExclude', 'maxElapsedMs']);
+const RULES = new Set(['layer', 'expectedStatus', 'mustReadSkill', 'minOutputFiles', 'mustInclude', 'mustExclude', 'maxElapsedMs', 'checks']);
 
-export function evaluateL1Assertions(assertions, { job, artifacts = [], allTools = [], replyText = '' } = {}) {
+export function evaluateL1Assertions(assertions, { job, artifacts = [], allTools = [], replyText = '', attachments = [], prompt = '' } = {}) {
   const failures = [];
   if (!assertions || Array.isArray(assertions) || typeof assertions !== 'object' || !Object.keys(assertions).length) {
-    return { pass: false, failures: ['assertionSpec must contain an executable assertion'] };
+    return { pass: false, failures: ['assertionSpec must contain an executable assertion'], checks: [] };
   }
   if (!assertions.expectedStatus && !assertions.mustReadSkill && !assertions.minOutputFiles && !assertions.maxElapsedMs
-      && !assertions.mustInclude?.length && !assertions.mustExclude?.length) failures.push('assertionSpec must contain an executable assertion');
+      && !assertions.mustInclude?.length && !assertions.mustExclude?.length && !assertions.checks?.length) {
+    failures.push('assertionSpec must contain an executable assertion');
+  }
   if (Object.keys(assertions).some((k) => !RULES.has(k)) || (assertions.layer && assertions.layer !== 'L1')) failures.push('unsupported assertion rule');
   for (const key of ['mustInclude', 'mustExclude']) {
     if (assertions[key] !== undefined && (!Array.isArray(assertions[key]) || assertions[key].some((x) => typeof x !== 'string' || !x.trim()))) failures.push(`invalid ${key}`);
@@ -17,8 +20,14 @@ export function evaluateL1Assertions(assertions, { job, artifacts = [], allTools
   if (assertions.mustReadSkill !== undefined && (typeof assertions.mustReadSkill !== 'string' || !assertions.mustReadSkill.trim())) failures.push('invalid mustReadSkill');
   if (assertions.minOutputFiles !== undefined && (!Number.isInteger(assertions.minOutputFiles) || assertions.minOutputFiles < 1)) failures.push('invalid minOutputFiles');
   if (assertions.maxElapsedMs !== undefined && (!Number.isFinite(assertions.maxElapsedMs) || assertions.maxElapsedMs <= 0)) failures.push('invalid maxElapsedMs');
-  if (!Array.isArray(artifacts) || artifacts.some((a) => typeof a.content !== 'string') || !Array.isArray(allTools) || typeof replyText !== 'string') failures.push('invalid trial evidence');
-  if (failures.length) return { pass: false, failures };
+  if (assertions.checks !== undefined) {
+    for (const err of validateDocChecks(assertions.checks)) failures.push(`invalid checks: ${err}`);
+  }
+  if (!Array.isArray(artifacts) || artifacts.some((a) => typeof a.content !== 'string') || !Array.isArray(allTools)
+      || typeof replyText !== 'string' || !Array.isArray(attachments) || typeof prompt !== 'string') {
+    failures.push('invalid trial evidence');
+  }
+  if (failures.length) return { pass: false, failures, checks: [] };
   const expected = assertions.expectedStatus || 'completed';
   if (job?.status !== expected) failures.push(`status=${job?.status || 'missing'} !== expected ${expected}`);
   if (assertions.mustReadSkill && !allTools.some((t) => t?.name === 'skill_read' && t.skillName === assertions.mustReadSkill && t.status === 'completed')) failures.push(`missing exact successful skill_read(${assertions.mustReadSkill})`);
@@ -30,5 +39,11 @@ export function evaluateL1Assertions(assertions, { job, artifacts = [], allTools
     if (artifact.sha256 && createHash('sha256').update(artifact.content).digest('hex') !== artifact.sha256) failures.push(`artifact hash mismatch: ${artifact.path}`);
   }
   if (assertions.maxElapsedMs && (!Number.isFinite(job?.elapsedMs) || job.elapsedMs > assertions.maxElapsedMs)) failures.push('missing or excessive elapsedMs');
-  return { pass: failures.length === 0, failures };
+  let checkResults = [];
+  if (assertions.checks?.length) {
+    const evaluated = evaluateDocChecks(assertions.checks, { artifacts, replyText, attachments, prompt });
+    checkResults = evaluated.checks;
+    failures.push(...evaluated.failures);
+  }
+  return { pass: failures.length === 0, failures, checks: checkResults };
 }

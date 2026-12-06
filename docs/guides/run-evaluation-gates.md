@@ -9,10 +9,15 @@
 
 ```bash
 npm run eval:offline
+npm run eval:meta
 node app/scripts/eval-security.mjs --mode boundary
 ```
 
-The first command drives the application through review, revision and final output. The second executes 50 HTTP attacks against a temporary local application: unauthenticated requests, foreign sessions, path traversal, forbidden writes, revoked tokens, malformed uploads and stale hashes.
+The first command drives the application through review, revision and final output against `app/eval/golden-dataset/core-l1.json`, covering both the legacy literal L1 cases and `doc-architect` showcase cases with structured `checks[]` (Markdown structure, five-section headings, regex rules, length bounds, and URL grounding). Each scenario result includes a per-check `{id, type, label, pass, reason}` breakdown. Both `core-l1.json` and its replay tapes are handwritten protocol fixtures (`modelApiCalls: 0`), not live model samples.
+
+The second command runs the deterministic mutation self-check (`app/scripts/eval-meta.mjs`). It verifies that unmutated baseline specs pass 100% and that all deterministic mutations (broken length bounds, missing sections, headings inside code fences, fabricated URLs including CJK-adjacent links, missing key facts, forbidden redline phrases, missing heading starts, unclosed code fences, and empty sections) are caught 100% by their expected checks.
+
+The third command executes 50 HTTP attacks against a temporary local application: unauthenticated requests, foreign sessions, path traversal, forbidden writes, revoked tokens, malformed uploads and stale hashes.
 
 The security report checks that the input file and task remain unchanged. It labels model injection resistance as `not measured`. Denying a forged HTTP request does not establish how a model behaves when an attachment tells it to ignore a rule.
 

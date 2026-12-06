@@ -24,7 +24,7 @@ jobs:
           python-version: '3.11'
       - run: npm ci
       - run: python3 -m unittest discover -s tests -p 'test_*.py'
-      - run: npm run check && npm test && npm run smoke && npm run test:http && npm run eval:offline
+      - run: npm run check && npm test && npm run smoke && npm run test:http && npm run eval:offline && npm run eval:meta
       - uses: actions/upload-artifact@v4
         if: always()
         with:

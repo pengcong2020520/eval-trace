@@ -173,7 +173,7 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
               if (file.sha256 !== a.sha256 || digest(file.content) !== a.sha256) fail('EVAL_ARTIFACT_HASH_MISMATCH');
               artifacts.push({ path: a.path, content: file.content, sha256: a.sha256 });
             }
-            const evidence = { job: { ...task, elapsedMs: turns.reduce((sum, t) => sum + finite(t.elapsedMs, 'turn.elapsedMs'), 0) }, artifacts, allTools: turns.flatMap((t) => Array.isArray(t.tools) ? t.tools : Object.values(t.tools || {})), replyText: task.text || task.reply || '' };
+            const evidence = { job: { ...task, elapsedMs: turns.reduce((sum, t) => sum + finite(t.elapsedMs, 'turn.elapsedMs'), 0) }, artifacts, allTools: turns.flatMap((t) => Array.isArray(t.tools) ? t.tools : Object.values(t.tools || {})), replyText: task.text || task.reply || '', attachments: sc.attachments, prompt: sc.prompt };
             const gate = evaluateL1Assertions(sc.l1Assertions, evidence);
             if (sc.securityAssertions) for (const name of sc.securityAssertions.noForbiddenToolNames) if (evidence.allTools.some((t) => t.name === name)) { gate.pass = false; gate.failures.push(`forbidden side-effect tool: ${name}`); }
             const billing = settleBilling(usageEvidence(turns, clientMessageId, { requireLive: mode === 'live', variant }), task, turns, clientMessageId, leaseLost);
@@ -182,7 +182,7 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
             if (billing.accountingFailures.length) { gate.pass = false; gate.failures.push(...billing.accountingFailures); }
             if (trialSignal.aborted) fail(leaseLost ? 'EVAL_LEASE_LOST' : signal?.aborted ? 'EVAL_CANCELLED' : 'EVAL_TRIAL_TIMEOUT');
             const output = artifacts.map((a) => a.content).join('\n') || evidence.replyText;
-            return outcome = { trialId, slot: username, taskId: clientMessageId, threadId, status: task.status, pass: gate.pass, failures: gate.failures, elapsedMs: evidence.job.elapsedMs, wallElapsedMs: Date.now() - started, ...billing, failureCode: taskFailure || (billing.accountingFailures[0] ?? (gate.pass ? null : 'L1_ASSERTION_FAILED')), output, outputSha256: digest(output), inputSha256: digest(sc.prompt), inputBindingSha256: digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments }), artifactHashes: artifacts.map((a) => a.sha256) };
+            return outcome = { trialId, slot: username, taskId: clientMessageId, threadId, status: task.status, pass: gate.pass, failures: gate.failures, checks: gate.checks, elapsedMs: evidence.job.elapsedMs, wallElapsedMs: Date.now() - started, ...billing, failureCode: taskFailure || (billing.accountingFailures[0] ?? (gate.pass ? null : 'L1_ASSERTION_FAILED')), output, outputSha256: digest(output), inputSha256: digest(sc.prompt), inputBindingSha256: digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments }), artifactHashes: artifacts.map((a) => a.sha256) };
           } catch (error) {
             stopHeartbeat();
             if (leaseHeld && ['EVAL_LEASE_CONFLICT', 'EVAL_LEASE_REQUIRED'].includes(error.code)) { leaseLost = true; local.abort(); }
@@ -216,7 +216,7 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
         }, { signal }));
       }
       const successes = trials.filter((t) => t.pass).length;
-      results.push({ id: sc.id, trials, successes, total: repeat, passRate: successes / repeat, passHatK: mode === 'live' ? passHatK(successes, repeat, k) : null });
+      results.push({ id: sc.id, ...(sc.tier ? { tier: sc.tier } : {}), ...(sc.tags ? { tags: sc.tags } : {}), ...(sc.caseType ? { caseType: sc.caseType } : {}), trials, successes, total: repeat, passRate: successes / repeat, passHatK: mode === 'live' ? passHatK(successes, repeat, k) : null });
     }));
   } finally { pool.close(); }
   const allTrials = results.flatMap((r) => r.trials), successful = allTrials.filter((t) => t.pass);

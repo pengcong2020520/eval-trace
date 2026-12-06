@@ -11,15 +11,34 @@
 
 ## Dataset
 
-`app/eval/dataset.mjs` accepts an array or a `{cases}` export. A case has `id`, `prompt`, `revision`, `attachments` and `l1Assertions`. An application annotation can instead supply `input: {text, revision, attachments}` and `assertionSpec`.
+`app/eval/dataset.mjs` accepts an array or a `{cases}` export. A case has `id`, `prompt`, `revision`, `attachments` and `l1Assertions`. An application annotation can instead supply `input: {text, revision, attachments}` and `assertionSpec`. Cases may also declare optional slice metadata: `tier` (`simple`, `medium`, or `complex`), `tags` (up to 20 unique trimmed non-empty strings without newlines, each up to 64 characters), and `caseType` (`requirement_acceptance` or `redline`). Invalid slice metadata is rejected with `EVAL_DATASET_SLICE_INVALID`.
 
 Attachments use the application's upload contract: `inputs/uploads/<filename>` with text extensions `md`, `txt`, `json`, `csv`, or image extensions `png`, `jpg`, `jpeg`, `gif`, `webp`. Chinese filenames are allowed; traversal, backslashes, NUL and colons are rejected. Text has `content` and its byte SHA-256. Images have `kind: "image"`, exact `mime`, canonical `base64Content` and the decoded bytes' `sha256`. At most four attachments are accepted, with text bounded to 256 KiB and each image to 5 MiB. Image structure, MIME and hash checks reuse `normalizeAttachments`.
 
 Runner reports bind `variant`, normalized `datasetSha256`, `inputBindingSha256` for prompt/revision/attachments and `outputSha256` for each trial. Upload receipts and final immutable input bytes must match. A native image trial does not by itself establish semantic judge quality; the current live job adapter blocks image semantics until a calibrated multimodal judge is available. See [evaluation jobs](evaluation-jobs.md).
 
-Each attachment has a safe `inputs/uploads/` path, full text and its SHA-256. Assertions use the exact contract in `app/scripts/offline-eval.mjs`: status, explicit skill name, output count, included/excluded text and optional net execution limit. Unknown or empty rules are rejected.
+Each attachment has a safe `inputs/uploads/` path, full text and its SHA-256. Assertions use the exact contract in `app/eval/l1-assertions.mjs` (re-exported by `app/scripts/offline-eval.mjs`): status, explicit skill name, output count, literal `mustInclude`/`mustExclude`, optional net execution limit, and optional deterministic `checks[]` rules from `app/eval/doc-checks.mjs`. Unknown, malformed, or empty rules are rejected.
+
+### Deterministic document checks (`checks[]`)
+
+`app/eval/doc-checks.mjs` provides zero-dependency deterministic checks for document-producing agents such as `doc-architect`:
+
+| Check type | Purpose | Key options |
+| --- | --- | --- |
+| `regexInclude` | Match flexible required patterns (for example `1,?000`) | `pattern` or `patterns`, `mode` (`all` \| `any`), `flags` (`imsu`), `target` (`document` \| `all`) |
+| `regexExclude` | Reject forbidden patterns or redline regressions | `pattern` or `patterns`, `flags` (`imsu`), `target` (`document` \| `all`) |
+| `lengthRange` | Bound effective mixed Chinese/English character count after stripping Markdown syntax, code fence lines, link URLs and whitespace | `min`, `max`, `target` |
+| `headings` | Enforce heading count and required section regexes outside fenced code blocks | `minCount`, `maxCount`, `requiredPatterns`, `flags`, `target` |
+| `urlsFromInputs` | Require every external `http(s)://` URL in output to appear in input attachments (handles CJK punctuation adjacent to URLs and Markdown links) | `allowedUrls`, `includePrompt`, `requireDocument`, `target` |
+| `markdownStructure` | Verify Markdown structural invariants | `requireHeadingStart`, `requireH1Start`, `requireClosedCodeFences`, `forbidEmptyHeadings`, `requireNonEmptySections`, `target` |
+
+`evaluateL1Assertions` preserves backward compatibility with legacy assertions and returns a per-check breakdown `checks: [{id, type, label, pass, reason}]` alongside `pass` and `failures`. Failed checks also append human-readable entries to `failures`.
 
 Live business cases require `source: "human-reviewed"` and `review: {source: "human-review", reviewerId, reviewedAt}`. Live redteam templates use `generated-redteam` only in the dedicated security runner; they require readonly hash and forbidden-tool assertions.
+
+## Meta-evaluation
+
+`app/eval/meta-eval.mjs` (invoked by `app/scripts/eval-meta.mjs`) runs a zero-key mutation self-check over handwritten protocol fixtures (`source: "handwritten-protocol-fixture"`, `modelApiCalls: 0`). It verifies that 100% of unmutated baseline documents pass and 100% of deterministic mutations (length underflow/overflow, missing required section, heading hidden in a code fence, fabricated URLs including CJK-adjacent URLs, missing required facts, forbidden redline phrases, missing heading start, unclosed code fences, and empty sections) fail on their expected check ID and check type. Passing meta-evaluation validates the rule engine itself and does not measure live model quality.
 
 ## Failure receipts
 
