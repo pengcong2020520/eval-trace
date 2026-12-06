@@ -32,6 +32,20 @@ Text uploads use `md`, `txt`, `json` or `csv`, remain at most 256 KiB each and p
 
 `GET /admin/dataset` returns reviewed cases (including `tddStatus`). `POST /admin/dataset/export` creates an authenticated downloadable dataset with executable assertions and provenance. Exported cases must be evaluated by the regression run; they are not a decorative counter.
 
+## Lightweight rollout and A/B adoption
+
+The Canary/Shadow/A-B funnel lives in `app/server/rollout.mjs` over the same `eval-trace.sqlite` file. A single `rollout_policies` row per agent adds no new environment variable or CLI flag. With no active policy (`mode:"off"`) session creation and task dispatch keep the previous stable binding, so replay behaviour is unchanged.
+
+`POST /admin/rollout` (administrator only) accepts `{experimentId,mode:"off"|"shadow"|"canary"|"ab_50_50"|"full",canaryWeightPct,stableVersion,canaryVersion,whitelistUsers,currency,unitAdoptedValue,windowStart,windowEnd,thresholds:{minSamples,maxErrorRate,maxReviewRate,maxP95Ms,maxAvgCost},minUsersPerArm,minTasksPerArm,baselineRate,mde}`. Rollout configuration is local/replay friendly and does not impose a wall-clock dwell lock; blocked hashes remain enforced. `GET /admin/rollout` returns the policy, verified `versions`, `guardrails` and `cohort {stable,canary,whitelistExcluded}`.
+
+`POST /sessions` resolves a variant as `SHA-256(instanceId + ':' + experimentId + ':' + ownerId) mod 100`, persists `agent_variant`, `agent_hash`, `experiment_id` and `is_whitelist`, and stays sticky for the session. Whitelisted owners always receive the canary variant and are marked so A/B statistics exclude them. `GET /sessions` exposes those fields for inspection.
+
+Before any new turn (`POST /messages`, `/tasks/revise`, `/tasks/confirm`) the cached `blocked_hashes` are consulted in memory. A bound session whose hash was halted receives `409 {error:"CANARY_ROLLED_BACK",stableVersion}`. `POST /admin/rollout/rollback` sets `mode:"off"`, clears `canary_weight_pct`, increments `rollback_epoch`, appends the canary hash to `blocked_hashes` and invalidates the cache; the halt path performs no I/O and stays below one millisecond.
+
+A `shadow` policy may launch the canary variant in an ephemeral temporary directory with `isShadow:true` when spare owner capacity exists. Shadow work never writes the user workspace, never enters user task/usage ledgers and never charges the token budget.
+
+`GET /admin/ab-metrics` aggregates terminal cohort tasks inside `[windowStart,windowEnd)`, excludes whitelist, shadow and evaluation-trial accounts, and feeds `summarizeGuardrails` (`app/eval/guardrails.mjs`) plus `computeABEvidence` (`app/eval/ab-statistics.mjs`). It returns `{status:"measured"|"insufficient"|"unavailable",guardrails,evidence,reasonCodes}`. Guardrail breaches trigger an automatic rollback before the next dispatch. `POST /admin/ab-metrics/simulate` accepts an optional supplied `tasks` array or synthetic knobs such as `{stableUsers,canaryUsers,stableAdoptionRate,canaryAdoptionRate,tasksPerUser,unitValue,cost}` and runs `computeABEvidence` with `allowFixtures:true`. Simulation always reports `provenance:"fixture-analysis-only"` and `canPromote:false`; it can exercise Wilson intervals, cluster-permutation p-values and True Token ROI at zero model spend but never promotes a candidate.
+
 ## Evaluation
 
 `GET /admin/evals` returns `{runs,capabilities,pareto}`. Runs carry real status, stage, source, sampleCount, passed, failed, cost basis and available calibration/version provenance. The latest admitted live result is exposed as `pareto:{available,source,candidates,reasonCodes,runId?}`; each frontier entry is a candidate metric object with `id`, `accuracy`, `coverage`, `p95LatencyMs` and `costPerValid` in the run currency. When no admitted evidence exists, `available` is false and `reasonCodes` explains why. `POST /admin/evals` accepts `{stage:"L1"|"security"|"L2"|"L3"}`. L1 and application-security use key-free isolated runs; missing live calibration or reviewed cases returns 409 with a specific reason and does not invoke a paid model.
