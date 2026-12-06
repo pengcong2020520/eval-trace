@@ -17,6 +17,15 @@ Choose the page for the task at hand. The [README](../README.md) has the shortes
 - [Evaluation economics](concepts/eval-harness-economics.md)
 - [Architecture decisions](adr/0001-owner-serialized-native-runtime.md): [loopback Tap](adr/0002-loopback-tap-and-ephemeral-token.md), [review boundary](adr/0003-hitl-span-cut-and-late-hydration.md), [user-cluster math](adr/0005-cluster-permutation-for-ab-adoption.md)
 
+## Evaluation playbook
+
+- [1. Error analysis and theoretical saturation](playbook/01-error-analysis-and-saturation.md)
+- [2. Four-layer context and trace diagnosis](playbook/02-four-layer-context-and-trace-diagnosis.md)
+- [3. L1 code gates, Red→Green TDD, and mutation meta-evaluation](playbook/03-l1-code-gates-tdd-and-mutation-meta-eval.md)
+- [4. L2 binary judging and Rogan–Gladen calibration](playbook/04-l2-binary-judge-and-rogan-gladen-calibration.md)
+- [5. L3 multi-turn revisions, pass^k, Pareto, and skill optimization](playbook/05-l3-multi-turn-revise-pass-k-and-skill-optimizer.md)
+- [6. Lightweight rollout and A/B statistics](playbook/06-lightweight-rollout-and-ab.md)
+
 ## Run and review
 
 - [Use the three consoles](guides/use-the-consoles.md)
@@ -26,7 +35,9 @@ Choose the page for the task at hand. The [README](../README.md) has the shortes
 - [Deliver badcases reliably](guides/deliver-badcases-reliably.md)
 - [Validate the native runtime](guides/native-runtime.md)
 - [Connect an external agent](guides/external-agent.md)
+- [Upgrade your own Agent or Role Pack](guides/byo-agent-and-pack-upgrade.md)
 - [Compare Agent Pack upgrades](guides/upgrade-agent-pack.md)
+- [Optimize one Agent Pack skill](guides/optimize-agent-skill.md)
 
 ## Look up a contract
 

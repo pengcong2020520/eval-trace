@@ -99,6 +99,24 @@ export const I18N = {
     'review.subtitle': 'A reviewer-approved assertion makes the lesson executable.',
     'review.refreshQueue': 'Refresh queue',
     'review.queueHeading': 'Review queue',
+    'review.sortLabel': 'Queue sort',
+    'review.sortPriority': 'Priority',
+    'review.sortFifo': 'Oldest first',
+    'review.saturationLegend': 'Taxonomy saturation change',
+    'review.addedNewCategory': 'Added new failure category (resets saturation streak)',
+    'review.modifiedCategoryBoundary': 'Modified category boundary (resets saturation streak)',
+    'review.feedbackSavedQueued': 'Feedback saved. One review item is queued.',
+    'review.feedbackSaved': 'Feedback saved.',
+    'review.artifactAdopted': 'Artifact adopted. Edit distance: {distance} · {method}.',
+    'review.methodNotSupplied': 'method not supplied',
+    'review.exportDownloaded': 'Executable dataset downloaded with server provenance.',
+    'review.calibrationSaved': 'Calibration case saved with a human binary verdict and rubric.',
+    'review.regressionSaved': 'Regression case saved with an executable L1 assertion.',
+    'review.revisionRequired': 'Add revision instructions before revising.',
+    'review.verdictRequired': 'Choose a binary verdict.',
+    'review.primaryFailureRequired': 'Choose one first failure.',
+    'review.rubricRequired': 'A rubric ID, version and instruction are required.',
+    'review.assertionRequired': 'Add a required phrase, excluded phrase, or required skill to make this regression specific.',
     'review.noteEyebrow': "REVIEWER'S NOTE",
     'review.selectItem': 'Select a review item',
     'review.modeLabel': 'Review mode',
@@ -314,6 +332,24 @@ export const I18N = {
     'review.subtitle': '经评审确认的断言可进入自动化回归门禁。',
     'review.refreshQueue': '刷新队列',
     'review.queueHeading': '待审队列',
+    'review.sortLabel': '队列排序',
+    'review.sortPriority': '优先级排序',
+    'review.sortFifo': '按时间先后',
+    'review.saturationLegend': '分类法饱和度变更',
+    'review.addedNewCategory': '新增了失效类别（将重置连续零新增计数）',
+    'review.modifiedCategoryBoundary': '调整了现有类别边界（将重置连续零新增计数）',
+    'review.feedbackSavedQueued': '反馈已保存，已生成一条待审记录。',
+    'review.feedbackSaved': '反馈已保存。',
+    'review.artifactAdopted': '产物已采纳。编辑距离：{distance} · {method}。',
+    'review.methodNotSupplied': '未提供计算方式',
+    'review.exportDownloaded': '已下载带服务端溯源的可执行数据集。',
+    'review.calibrationSaved': '校准用例已保存（含人工二元判定与裁判量表）。',
+    'review.regressionSaved': '回归用例已保存（含可执行 L1 断言）。',
+    'review.revisionRequired': '提交修订前请先填写修订说明。',
+    'review.verdictRequired': '请选择二元判定结果。',
+    'review.primaryFailureRequired': '请选择一个首个失效归因。',
+    'review.rubricRequired': '请完整填写量表 ID、版本与判定指令。',
+    'review.assertionRequired': '请至少填写一个必需短语、排除短语或必读技能以构成具体回归断言。',
     'review.noteEyebrow': '评审记录',
     'review.selectItem': '请选择一条待审记录',
     'review.modeLabel': '评审模式',
@@ -616,10 +652,8 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     facts('runtime-facts', [
       [isZh() ? '模式' : 'Mode', workbench.mode],
       [isZh() ? '存储' : 'Storage', workbench.storageMode],
-      [isZh() ? '活跃账号数' : 'Active owners', runtime.activeOwners],
-      [isZh() ? '并发上限' : 'Runtime limit', runtime.limit],
-      [isZh() ? '运行 UID' : 'Runtime uid', runtime.uid],
-      [isZh() ? 'OS 隔离已验证' : 'OS isolation verified', runtime.isolationVerified],
+      [isZh() ? '活跃账号 / 并发上限' : 'Active owners / limit', runtime.activeOwners !== undefined && runtime.limit !== undefined ? `${runtime.activeOwners} / ${runtime.limit}` : runtime.activeOwners],
+      [isZh() ? '运行隔离' : 'Isolation', runtime.isolation],
     ]);
     facts('usage-facts', [
       [isZh() ? '输入 Token' : 'Input tokens', budget.inputTokens ?? total.inputTokens],
@@ -1026,7 +1060,7 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
       if (mode !== 'off') {
         if (!experimentId) { experimentId = 'exp-canary-01'; $('rollout-experiment').value = experimentId; }
         if (!stableVersion) { stableVersion = versions[0]?.variant || 'doc-architect@1.0.0'; $('rollout-stable').value = stableVersion; }
-        if (!canaryVersion) { canaryVersion = versions[1]?.variant || 'doc-architect@1.1.0'; $('rollout-canary').value = canaryVersion; }
+        if (!canaryVersion) { canaryVersion = versions[1]?.variant || 'doc-architect@2.0.0'; $('rollout-canary').value = canaryVersion; }
       }
       const payload = { mode, canaryWeightPct: weight };
       if (experimentId) payload.experimentId = experimentId;

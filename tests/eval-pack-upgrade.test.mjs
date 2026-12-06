@@ -63,3 +63,28 @@ test('pack-upgrade rejects an empty dataset before starting providers', async (t
   const datasetFile = path.join(root, 'empty.json'); await writeFile(datasetFile, '[]');
   await assert.rejects(upgradePacks({ baselineDir: root, candidateDir: root, datasetFile }), { code: 'EVAL_DATASET_EMPTY' });
 });
+
+test('pack-upgrade accepts JSONL datasets including showcase-v1-to-v2.jsonl', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-upgrade-jsonl-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const output = path.join(root, 'showcase-upgrade.json');
+  const result = spawnSync(
+    process.execPath,
+    [
+      'app/scripts/eval-pack-upgrade.mjs',
+      '--baseline-dir', 'app/agents/doc-architect@1.0.0',
+      '--candidate-dir', 'app/agents/doc-architect@2.0.0',
+      '--dataset', 'app/eval/datasets/showcase-v1-to-v2.jsonl',
+      '--provider', 'replay',
+      '--repeat', '1',
+      '--output', output,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
+  const report = JSON.parse(await readFile(output, 'utf8'));
+  assert.equal(report.gate.passed, true);
+  assert.equal(report.baseline.sampleCount, 4);
+  assert.equal(report.candidate.sampleCount, 4);
+  assert.equal(report.baseline.passed, 1);
+  assert.equal(report.candidate.passed, 4);
+});

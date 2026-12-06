@@ -49,7 +49,7 @@ export function validateDataset(rows, { mode = 'fixture', allowGeneratedRedteam 
     const sliceMetadata = validateSliceMetadata(row);
     const assertions = row.assertionSpec ?? row.l1Assertions;
     const gate = evaluateL1Assertions(assertions, { job: { status: 'completed' }, artifacts: [], allTools: [], replyText: '' });
-    if (gate.failures.some((s) => /invalid|unsupported|assertionSpec/.test(s))) fail('EVAL_DATASET_ASSERTION_INVALID');
+    if (gate.failures.some((s) => /^(?:invalid |unsupported assertion rule|assertionSpec )/.test(s))) fail('EVAL_DATASET_ASSERTION_INVALID');
     if (mode === 'live') {
       const redteam = allowGeneratedRedteam && row.source === 'generated-redteam' && typeof row.category === 'string';
       if (!redteam && (row.source !== 'human-reviewed' || row.review?.source !== 'human-review')) fail('EVAL_DATASET_PROVENANCE_REQUIRED');

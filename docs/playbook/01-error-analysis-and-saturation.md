@@ -20,13 +20,13 @@ As an administrator, inspect `GET /admin/triage/summary` for engineering counter
 2. Record the **first failure**, not every downstream symptom. Provide one reasonable corrected output, not an exact-match target.
 3. Move to **convergent** review and select one primary code for a failure:
 
-| Code | First-failure question |
+| Code | First-failure definition |
 | --- | --- |
-| F1 | Did the agent misunderstand or omit a requirement? |
-| F2 | Was necessary role, reference, or retrieved context missing or wrong? |
-| F3 | Did the output violate its format, structure, grounding, or redline contract? |
-| F4 | Did a revision lose a previously established fact or constraint? |
-| F5 | Did tool selection, execution, or side-effect handling cause the failure? |
+| F1 | Missing or polluted context / structural completeness gap |
+| F2 | Tool or mandatory skill contract failure (including ungrounded/fabricated tool or URL refs) |
+| F3 | Static rule, policy, or confirmation boundary violation |
+| F4 | Cross-turn state or revision loss |
+| F5 | Reasoning failure despite complete inputs |
 
 These labels organize review; they do not replace the open note. Add secondary tags only after the primary cause is clear. If evidence suggests a new category, set `addedNewCategory:true`. If it changes an existing definition, set `modifiedCategoryBoundary:true`. Both are persisted in `saturation_log` for convergent reviews.
 

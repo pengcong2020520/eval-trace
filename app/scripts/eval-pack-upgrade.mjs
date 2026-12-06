@@ -13,6 +13,7 @@ import { checkRegression, paretoFrontier, roganGladen } from '../eval/metrics.mj
 import { createBinaryJudge } from '../eval/judge.mjs';
 import { validateRubric, validateCalibrationArtifact } from '../eval/calibration.mjs';
 import { digest, finite, fail } from '../eval/validation.mjs';
+import { parseJsonOrJsonlText } from './eval-calibrate.mjs';
 
 function nativePricing() {
   const keys = ['MODEL_INPUT_COST_PER_MILLION', 'MODEL_CACHED_INPUT_COST_PER_MILLION', 'MODEL_OUTPUT_COST_PER_MILLION'];
@@ -102,8 +103,9 @@ export async function upgradePacks({ baselineDir, candidateDir, datasetFile, pro
   timeoutMs = 180000, output = 'artifacts/pack-upgrade.json', calibrationFile = null, rubricFile = null } = {}) {
   if (!['replay', 'native', 'external'].includes(providerName)) fail('EVAL_PROVIDER_INVALID');
   finite(repeat, 'repeat', { min: 1, max: 100, integer: true });
-  const raw = JSON.parse(await readFile(datasetFile, 'utf8'));
-  const dataset = Array.isArray(raw) ? raw : raw.cases;
+  const rawText = await readFile(datasetFile, 'utf8');
+  if (!rawText.trim()) fail('EVAL_DATASET_EMPTY');
+  const dataset = parseJsonOrJsonlText(rawText, 'dataset');
   if (!Array.isArray(dataset) || !dataset.length) fail('EVAL_DATASET_EMPTY');
   const baseline = await runPack(baselineDir, dataset, { providerName, repeat, timeoutMs });
   const candidate = await runPack(candidateDir, dataset, { providerName, repeat, timeoutMs });

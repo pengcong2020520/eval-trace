@@ -29,7 +29,7 @@ test('three gateway variables boot native Codex as the current user and complete
   let baseUrl;
   for (let attempt = 0; attempt < 300; attempt++) {
     baseUrl = stdout.match(/Eval Trace native workbench: (http:\/\/[^\s]+)/)?.[1];
-    if (baseUrl) break;
+    if (baseUrl && /Local demo accounts: alice \/ bob \/ admin/.test(stdout)) break;
     if (child.exitCode !== null) assert.fail(`Native bootstrap exited: ${stderr}`);
     await sleep(20);
   }
