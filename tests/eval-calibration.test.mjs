@@ -19,7 +19,7 @@ test('live-shaped metadata fixtures require both quoted orders and unique receip
     review: { source: 'human-review', reviewerId: 'metadata-fixture-reviewer', reviewedAt: '2026-12-01T00:00:00Z' },
     judgment: { ...r.judgment, source: 'live-model', requestIds: [`metadata-${i}-A`, `metadata-${i}-B`],
       revisionEvidence: { kind: 'response-revision', model: exampleJudge.model, modelRevision: exampleJudge.modelRevision,
-        responses: ['A', 'B'].map((order) => ({ requestId: `metadata-${i}-${order}`, modelRevision: exampleJudge.modelRevision })) },
+        responses: ['A', 'B'].map((order) => ({ requestId: `metadata-${i}-${order}`, model: exampleJudge.model, modelRevision: exampleJudge.modelRevision })) },
       judgments: ['candidate-first', 'baseline-first'].map((order) => ({ order, candidate: { pass: r.judgment.pass, evidenceQuotes: [r.candidateOutput] } })) },
   }));
   const artifact = calibrateJudge(records(), { ...config, mode: 'live' });

@@ -11,13 +11,11 @@ export async function report(data, filename, consoleValue = data) {
   console.log(JSON.stringify(consoleValue, null, 2));
 }
 export function liveApplicationConfig() {
-  return { baseUrl: process.env.EVAL_APP_URL, slotPassword: process.env.EVAL_SLOT_PASSWORD,
-    resetSecret: process.env.AGENT_EVAL_RESET_SECRET, variant: process.env.EVAL_AGENT_VARIANT };
+  return { baseUrl: process.env.EVAL_APP_URL, adminPassword: process.env.APP_ADMIN_PASSWORD || 'local-demo', variant: process.env.EVAL_AGENT_VARIANT };
 }
 export function liveJudgeConfig() {
   return { baseUrl: process.env.EVAL_JUDGE_URL, apiKey: process.env.EVAL_JUDGE_API_KEY,
     model: process.env.EVAL_JUDGE_MODEL, modelRevision: process.env.EVAL_JUDGE_MODEL_REVISION,
-    revisionPolicy: process.env.EVAL_JUDGE_REVISION_POLICY || 'response-revision', catalogBaseUrl: process.env.EVAL_JUDGE_CATALOG_BASE_URL,
-    trustedGatewayBaseUrl: process.env.AGENT_GATEWAY_URL, billingProvider: process.env.MODEL_BILLING_PROVIDER };
+    revisionPolicy: process.env.EVAL_JUDGE_REVISION_POLICY || 'response-revision' };
 }
 export function cliFailure(error) { console.error(error.code || 'EVAL_COMMAND_FAILED'); process.exitCode = 1; }

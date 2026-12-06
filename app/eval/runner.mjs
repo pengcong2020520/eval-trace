@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { validateDataset } from './dataset.mjs';
-import { SlotPool } from './slot-pool.mjs';
 import { endpoint, nonempty, finite, digest, fail } from './validation.mjs';
 import { passHatK, percentile } from './metrics.mjs';
 import { evaluateL1Assertions } from './l1-assertions.mjs';
@@ -187,12 +186,6 @@ export function taskUsage(turns, taskId, { requireLive = false, variant = null }
   let inputTokens = 0;
   let outputTokens = 0;
   let currency = null;
-  let goCash = 0;
-  let goList = 0;
-  let goAllowance = 0;
-  let subscriptionAllocation = 0;
-  let hasGo = false;
-  let allocationKnown = true;
   const pricingSources = new Set();
   let generationCount = 0;
   let cachedInputTokens = 0;
@@ -218,35 +211,14 @@ export function taskUsage(turns, taskId, { requireLive = false, variant = null }
       requireLive &&
       (usage.source !== 'live-model' ||
         usage.priced !== true ||
-        !['configured-model-rates', 'provider-reported-go'].includes(usage.pricingSource))
+        usage.pricingSource !== 'configured-model-rates')
     ) {
       fail('EVAL_LIVE_USAGE_REQUIRED');
-    }
-    if (requireLive && usage.pricingSource === 'provider-reported-go') {
-      if (
-        usage.currency !== 'USD' ||
-        usage.allowanceUnit !== 'provider-defined' ||
-        usage.billedCashCostUsd !== usage.estimatedCost
-      ) {
-        fail('EVAL_GO_BILLING_INVALID');
-      }
-      finite(usage.billedCashCostUsd, 'reported cash');
-      finite(usage.listCostUsd, 'reported list cost');
-      finite(usage.reportedAllowance, 'reported allowance');
-      hasGo = true;
-      goCash += usage.billedCashCostUsd;
-      goList += usage.listCostUsd;
-      goAllowance += usage.reportedAllowance;
-      if (usage.subscriptionAllocation === null || usage.subscriptionAllocation === undefined) {
-        allocationKnown = false;
-      } else {
-        subscriptionAllocation += finite(usage.subscriptionAllocation, 'subscription allocation');
-      }
     }
 
     pricingSources.add(usage.pricingSource || usage.source);
     if (requireLive && variant && usage.variant !== variant) fail('EVAL_VARIANT_MISMATCH');
-    if (!requireLive && !['handwritten-protocol-fixture', 'native-protocol-fixture', 'live-model'].includes(usage.source)) {
+    if (!requireLive && !['handwritten-protocol-fixture', 'native-protocol-fixture', 'live-model', 'external-agent'].includes(usage.source)) {
       fail('EVAL_USAGE_SOURCE_INVALID');
     }
 
@@ -274,12 +246,10 @@ export function taskUsage(turns, taskId, { requireLive = false, variant = null }
     finite(outputTokens, 'summed outputTokens', { integer: true });
   }
 
-  for (const value of [goCash, goList, goAllowance, subscriptionAllocation]) {
-    finite(value, 'summed billing metadata');
-  }
-
-  const economicCost = hasGo && !allocationKnown ? null : cost + subscriptionAllocation;
+  const economicCost = cost;
   if (economicCost !== null) finite(economicCost, 'economic model cost');
+  const observedSource = new Set(actual.map((turn) => turn.usage.source));
+  const external = !requireLive && observedSource.size === 1 && observedSource.has('external-agent');
 
   return {
     estimatedCost: cost,
@@ -290,18 +260,9 @@ export function taskUsage(turns, taskId, { requireLive = false, variant = null }
     cachedInputTokens: tokensComplete ? cachedInputTokens : null,
     reasoningTokens: tokensComplete ? reasoningTokens : null,
     telemetry: telemetryComplete ? { requests } : null,
-    source: requireLive ? 'live-model' : 'fixture',
+    source: requireLive ? 'live-model' : external ? 'external-agent' : 'fixture',
     pricingSources: [...pricingSources],
-    costBasis: hasGo
-      ? 'reported-cash-excluding-unallocated-subscription'
-      : requireLive
-        ? 'configured-model-rate-estimate'
-        : 'fixture',
-    billedCashCostUsd: hasGo ? goCash : null,
-    listCostUsd: hasGo ? goList : null,
-    reportedAllowance: hasGo ? goAllowance : null,
-    allowanceUnit: hasGo ? 'provider-defined' : null,
-    subscriptionAllocation: hasGo && allocationKnown ? subscriptionAllocation : null,
+    costBasis: requireLive ? 'configured-model-rate-estimate' : external ? 'external-agent-reported' : 'fixture',
     economicCost,
     roiCostAvailable: requireLive && economicCost !== null && economicCost > 0,
   };
@@ -394,10 +355,10 @@ function usageEvidence(turns, taskId, options) {
   }
 }
 
-function settleBilling(billing, task, turns, taskId, leaseLost = false) {
+function settleBilling(billing, task, turns, taskId) {
   const lastTurn = turns.filter((turn) => turn.taskId === taskId).at(-1);
   const terminalAccounted = task?.status === 'completed' || (task?.status === 'failed' && lastTurn?.status === 'failed');
-  if (billing.usage && (leaseLost || !terminalAccounted)) {
+  if (billing.usage && !terminalAccounted) {
     billing.observedUsage = { ...billing.usage, accountingComplete: false };
     delete billing.usage;
     if (!billing.accountingFailures.includes('EVAL_COST_INCOMPLETE')) {
@@ -407,10 +368,16 @@ function settleBilling(billing, task, turns, taskId, leaseLost = false) {
   return billing;
 }
 
-function createApiClient({ baseUrl, fetchImpl, mode, resetSecret, variant, requestTimeoutMs }) {
+function trialBilling(turns, taskId, task, { requireLive, variant, requireBilling }) {
+  const billing = usageEvidence(turns, taskId, { requireLive, variant });
+  if (!requireBilling && billing.accountingFailures.length) return { accountingFailures: [] };
+  return settleBilling(billing, task, turns, taskId);
+}
+
+function createApiClient({ baseUrl, fetchImpl, variant, requestTimeoutMs }) {
   return async function request(
     route,
-    { token, method = 'GET', body, raw, rawMime = 'text/plain', reset = false, requestSignal, leaseId } = {},
+    { token, method = 'GET', body, raw, rawMime = 'text/plain', requestSignal } = {},
   ) {
     let response;
     try {
@@ -418,9 +385,7 @@ function createApiClient({ baseUrl, fetchImpl, mode, resetSecret, variant, reque
         method,
         headers: {
           ...(token ? { authorization: `Bearer ${token}` } : {}),
-          ...(reset || (token && mode === 'live') ? { 'x-eval-reset-secret': resetSecret } : {}),
           ...(token && variant ? { 'x-eval-agent-variant': variant } : {}),
-          ...(leaseId ? { 'x-eval-lease-id': leaseId } : {}),
           ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
           ...(raw !== undefined ? { 'content-type': rawMime } : {}),
         },
@@ -460,9 +425,8 @@ export async function executeTrial({
   baseUrl,
   scenario,
   username,
-  slotPassword,
+  password,
   mode = 'fixture',
-  resetSecret = '',
   variant = null,
   timeoutMs = 180000,
   fetchImpl = globalThis.fetch,
@@ -474,7 +438,7 @@ export async function executeTrial({
   stopOnWaiting = null,
 }) {
   const base = endpoint(baseUrl, 'application base URL');
-  const request = createApiClient({ baseUrl: base, fetchImpl, mode, resetSecret, variant, requestTimeoutMs });
+  const request = createApiClient({ baseUrl: base, fetchImpl, variant, requestTimeoutMs });
   const assertions = scenario.l1Assertions ?? scenario.assertions;
   const attachments = Array.isArray(scenario.attachments) ? scenario.attachments : [];
   const revision = scenario.revision || '';
@@ -485,80 +449,22 @@ export async function executeTrial({
   const local = new AbortController();
   const trialSignal = signal ? AbortSignal.any([signal, local.signal]) : local.signal;
   const timer = setTimeout(() => local.abort(), timeoutMs);
-  const leaseId = mode === 'live' ? randomUUID() : null;
-  const trialRequest = (route, options = {}) => request(route, { ...options, leaseId });
+  const trialRequest = request;
 
   let token;
   let threadId;
   let state;
   let task;
   let started = Date.now();
-  let leaseHeld = false;
-  let renewTimer;
-  let renewing;
   let outcome;
-  let leaseLost = false;
-  let stoppingHeartbeat = false;
-  const renewController = new AbortController();
-  const ttlMs = Math.min(300000, timeoutMs + 30000);
-  const stopHeartbeat = () => {
-    stoppingHeartbeat = true;
-    clearInterval(renewTimer);
-    renewController.abort();
-  };
 
   try {
     ({ token } = await trialRequest('/auth/login', {
       method: 'POST',
-      body: { username, password: slotPassword },
+      body: { username, password },
       requestSignal: trialSignal,
     }));
     nonempty(token, 'authentication token');
-
-    if (mode === 'live') {
-      const claim = await trialRequest('/eval/lease', {
-        token,
-        method: 'POST',
-        body: { leaseId, ttlMs },
-        requestSignal: trialSignal,
-      });
-      if (claim.leaseId !== leaseId || !Number.isFinite(claim.expiresAt) || claim.expiresAt <= Date.now()) {
-        fail('EVAL_LEASE_INVALID');
-      }
-      leaseHeld = true;
-      renewTimer = setInterval(() => {
-        if (stoppingHeartbeat || renewing || trialSignal.aborted) return;
-        renewing = trialRequest('/eval/lease', {
-          token,
-          method: 'POST',
-          body: { leaseId, ttlMs },
-          requestSignal: AbortSignal.any([trialSignal, renewController.signal]),
-        })
-          .then((renewed) => {
-            if (renewed.leaseId !== leaseId || !Number.isFinite(renewed.expiresAt) || renewed.expiresAt <= Date.now()) {
-              fail('EVAL_LEASE_INVALID');
-            }
-          })
-          .catch(() => {
-            if (!stoppingHeartbeat && !trialSignal.aborted) {
-              leaseLost = true;
-              local.abort();
-            }
-          })
-          .finally(() => {
-            renewing = null;
-          });
-      }, 60000);
-      renewTimer.unref?.();
-
-      await trialRequest('/eval/reset-workspace', {
-        token,
-        method: 'POST',
-        body: {},
-        reset: true,
-        requestSignal: trialSignal,
-      });
-    }
 
     ({ id: threadId } = await trialRequest('/sessions', {
       token,
@@ -694,9 +600,7 @@ export async function executeTrial({
       }
     }
 
-    const billing = requireBilling
-      ? settleBilling(usageEvidence(turns, clientMessageId, { requireLive: mode === 'live', variant }), task, turns, clientMessageId, leaseLost)
-      : { accountingFailures: [] };
+    const billing = trialBilling(turns, clientMessageId, task, { requireLive: mode === 'live', variant, requireBilling });
     const taskFailure = task.error ? errorCode(task.error.code) : null;
     if (taskFailure && failOnTaskError) {
       gate.pass = false;
@@ -707,13 +611,13 @@ export async function executeTrial({
       gate.failures.push(...billing.accountingFailures);
     }
     if (trialSignal.aborted) {
-      fail(leaseLost ? 'EVAL_LEASE_LOST' : signal?.aborted ? 'EVAL_CANCELLED' : 'EVAL_TRIAL_TIMEOUT');
+      fail(signal?.aborted ? 'EVAL_CANCELLED' : 'EVAL_TRIAL_TIMEOUT');
     }
 
     const output = artifacts.map((artifact) => artifact.content).join('\n') || evidence.replyText;
     outcome = {
       trialId,
-      slot: username,
+      trialAccount: username,
       taskId: clientMessageId,
       threadId,
       status: task.status,
@@ -734,20 +638,9 @@ export async function executeTrial({
     };
     return outcome;
   } catch (error) {
-    stopHeartbeat();
-    if (leaseHeld && ['EVAL_LEASE_CONFLICT', 'EVAL_LEASE_REQUIRED'].includes(error.code)) {
-      leaseLost = true;
-      local.abort();
-    }
-    const failureCode = leaseLost
-      ? 'EVAL_LEASE_LOST'
-      : trialSignal.aborted
-        ? signal?.aborted
-          ? 'EVAL_CANCELLED'
-          : 'EVAL_TRIAL_TIMEOUT'
-        : errorCode(error.code);
+    const failureCode = trialSignal.aborted ? (signal?.aborted ? 'EVAL_CANCELLED' : 'EVAL_TRIAL_TIMEOUT') : errorCode(error.code);
     if (token && threadId) {
-      if (leaseLost || !['completed', 'failed', 'cancelled', 'unconfirmed'].includes(task?.status)) {
+      if (!['completed', 'failed', 'cancelled', 'unconfirmed'].includes(task?.status)) {
         try {
           await trialRequest('/tasks/cancel', {
             token,
@@ -757,25 +650,17 @@ export async function executeTrial({
           });
         } catch {}
       }
-      // Cleanup reads use the original lease, never a newly claimed slot.
-      if (!leaseLost) {
-        try {
-          state = await trialRequest(`/state?threadId=${encodeURIComponent(threadId)}`, {
-            token,
-            requestSignal: AbortSignal.timeout(2000),
-          });
-          task = state.queue?.jobs?.find((row) => row.id === clientMessageId);
-        } catch {}
-      }
+      try {
+        state = await trialRequest(`/state?threadId=${encodeURIComponent(threadId)}`, { token, requestSignal: AbortSignal.timeout(2000) });
+        task = state.queue?.jobs?.find((row) => row.id === clientMessageId);
+      } catch {}
     }
     const turns = Array.isArray(state?.session?.turns) ? state.session.turns : [];
-    const billing = requireBilling
-      ? settleBilling(usageEvidence(turns, clientMessageId, { requireLive: mode === 'live', variant }), task, turns, clientMessageId, leaseLost)
-      : { accountingFailures: [] };
+    const billing = trialBilling(turns, clientMessageId, task, { requireLive: mode === 'live', variant, requireBilling });
     const taskFailure = task?.error ? errorCode(task.error.code) : null;
     outcome = {
       trialId,
-      slot: username,
+      trialAccount: username,
       taskId: clientMessageId,
       ...(threadId ? { threadId } : {}),
       pass: false,
@@ -796,29 +681,6 @@ export async function executeTrial({
     return outcome;
   } finally {
     clearTimeout(timer);
-    stopHeartbeat();
-    if (renewing) await renewing;
-    if (leaseHeld) {
-      const releaseDeadline = Date.now() + 5000;
-      let released = false;
-      while (Date.now() < releaseDeadline) {
-        try {
-          await trialRequest('/eval/lease', { token, method: 'DELETE' });
-          released = true;
-          break;
-        } catch (error) {
-          if (error.status !== 409 || ['EVAL_LEASE_CONFLICT', 'EVAL_LEASE_REQUIRED'].includes(error.code)) {
-            break;
-          }
-          await sleep(50);
-        }
-      }
-      if (!released && outcome) {
-        outcome.pass = false;
-        outcome.failures.push('EVAL_LEASE_RELEASE_UNCONFIRMED');
-        outcome.failureCode ||= 'EVAL_LEASE_RELEASE_UNCONFIRMED';
-      }
-    }
     if (token) {
       try {
         await trialRequest('/auth/logout', { token, method: 'POST', body: {} });
@@ -831,63 +693,57 @@ export async function runEvaluation({
   baseUrl,
   dataset,
   mode = 'fixture',
-  slotPassword,
-  resetSecret = '',
+  adminPassword = 'local-demo',
   variant = null,
   repeat = 1,
   k = 1,
   timeoutMs = 180000,
-  slots,
   fetchImpl = globalThis.fetch,
   signal,
   allowGeneratedRedteam = false,
 }) {
   const base = endpoint(baseUrl, 'application base URL');
-  const cases = validateDataset(dataset, { mode, allowGeneratedRedteam });
-  nonempty(slotPassword, 'evaluation slot password', 512);
+  if (!['fixture', 'live', 'pack'].includes(mode)) fail('EVAL_MODE_INVALID');
+  const cases = validateDataset(dataset, { mode: mode === 'pack' ? 'fixture' : mode, allowGeneratedRedteam });
+  nonempty(adminPassword, 'administrator password', 512);
   finite(repeat, 'repeat', { min: 1, max: 100, integer: true });
   finite(k, 'k', { min: 1, max: repeat, integer: true });
   finite(timeoutMs, 'timeoutMs', { min: 1000, max: 600000, integer: true });
   if (mode === 'live') {
-    nonempty(resetSecret, 'evaluation reset secret', 2000);
     nonempty(variant, 'evaluation variant', 100);
   }
 
-  const request = createApiClient({ baseUrl: base, fetchImpl, mode, resetSecret, variant, requestTimeoutMs: 15000 });
+  const request = createApiClient({ baseUrl: base, fetchImpl, variant, requestTimeoutMs: 15000 });
   const health = await request('/health');
   if (mode === 'live' && health.mode !== 'native') fail('EVAL_LIVE_RUNTIME_REQUIRED');
-  if (mode === 'live' && (health.capabilities?.evalLease !== true || health.capabilities?.evalReset !== true)) {
-    fail('EVAL_LEASE_CAPABILITY_REQUIRED');
-  }
+  if (health.capabilities?.isolatedTrials !== true) fail('EVAL_ISOLATED_TRIALS_REQUIRED');
   if (mode === 'fixture' && health.mode !== 'replay') fail('EVAL_FIXTURE_RUNTIME_REQUIRED');
-
-  const pool = new SlotPool(slots);
-  const results = [];
+  const { token: adminToken } = await request('/auth/login', { method: 'POST', body: { username: 'admin', password: adminPassword } });
+  const results = new Array(cases.length);
+  let next = 0;
+  async function isolatedTrial(scenario) {
+    const account = await request('/admin/eval-trials', { token: adminToken, method: 'POST', body: {} });
+    try {
+      return await executeTrial({ baseUrl: base, scenario, username: account.username, password: account.password,
+        mode: mode === 'pack' && health.mode === 'native' ? 'live' : mode,
+        variant, timeoutMs, fetchImpl, signal, requireBilling: health.mode !== 'external' });
+    } finally {
+      let deleted = false;
+      for (let attempt = 0; attempt < 50 && !deleted; attempt++) {
+        try { await request(`/admin/eval-trials/${account.username}`, { token: adminToken, method: 'DELETE' }); deleted = true; }
+        catch (error) { if (error.code !== 'TRIAL_BUSY') throw error; await sleep(100); }
+      }
+      if (!deleted) fail('EVAL_TRIAL_CLEANUP_FAILED');
+    }
+  }
   try {
-    await Promise.all(
-      cases.map(async (scenario) => {
+    const workers = await Promise.allSettled(Array.from({ length: Math.min(4, cases.length) }, async () => {
+      while (next < cases.length) {
+        const index = next++, scenario = cases[index];
         const trials = [];
-        for (let index = 0; index < repeat; index++) {
-          const trial = await pool.withLease(
-            (username) =>
-              executeTrial({
-                baseUrl: base,
-                scenario,
-                username,
-                slotPassword,
-                mode,
-                resetSecret,
-                variant,
-                timeoutMs,
-                fetchImpl,
-                signal,
-              }),
-            { signal },
-          );
-          trials.push(trial);
-        }
+        for (let trialIndex = 0; trialIndex < repeat; trialIndex++) trials.push(await isolatedTrial(scenario));
         const successes = trials.filter((trial) => trial.pass).length;
-        results.push({
+        results[index] = {
           id: scenario.id,
           ...(scenario.tier ? { tier: scenario.tier } : {}),
           ...(scenario.tags ? { tags: scenario.tags } : {}),
@@ -896,12 +752,14 @@ export async function runEvaluation({
           successes,
           total: repeat,
           passRate: successes / repeat,
-          passHatK: mode === 'live' ? passHatK(successes, repeat, k) : null,
-        });
-      }),
-    );
+          passHatK: mode === 'fixture' ? null : passHatK(successes, repeat, k),
+        };
+      }
+    }));
+    const failedWorker = workers.find((worker) => worker.status === 'rejected');
+    if (failedWorker) throw failedWorker.reason;
   } finally {
-    pool.close();
+    try { await request('/auth/logout', { token: adminToken, method: 'POST', body: {} }); } catch {}
   }
 
   const allTrials = results.flatMap((row) => row.trials);
@@ -929,13 +787,11 @@ export async function runEvaluation({
 
   const runtimeEvidence = summarizeRuntimeEvidence(allTrials);
   return {
-    source: mode === 'live' ? 'live-model' : 'fixture',
+    source: health.mode === 'replay' ? 'fixture' : health.mode === 'native' ? 'live-model' : 'external-agent',
     layer: 'L1',
     variant,
     datasetSha256: digest(cases),
     executionTimeoutMs: timeoutMs,
-    leaseHeartbeatMs: mode === 'live' ? 60000 : null,
-    leaseTtlMs: mode === 'live' ? Math.min(300000, timeoutMs + 30000) : null,
     liveEvidenceComplete: mode === 'live' && usages.length === allTrials.length,
     sampleCount: allTrials.length,
     passed: successful.length,
@@ -960,8 +816,8 @@ export async function runEvaluation({
         : null,
     independence:
       mode === 'live'
-        ? 'fresh reset, session and native execution per trial; backend sampling independence is an operator assumption'
-        : 'not a model-stability measurement',
+        ? 'fresh account, workspace, session and native execution per trial; backend sampling independence is an operator assumption'
+        : mode === 'pack' ? 'fresh account and workspace per trial' : 'not a model-stability measurement',
     results,
   };
 }

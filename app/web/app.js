@@ -34,23 +34,25 @@ function storageKey(kind) { return `eval-trace-${kind}-${app.user?.username || '
 const consoles = createConsoleViews({ $, app, api, element, notice, onContextUpdated: () => renderWorkflowSteps(app.task, app.turns.filter((turn) => !app.taskId || turn.taskId === app.taskId).at(-1)) });
 let loginHealth = null;
 function configureLoginFields() {
-  const demo = loginHealth?.mode === 'replay' && loginHealth?.authMode === 'demo';
-  const native = loginHealth?.mode === 'native' || loginHealth?.authMode === 'preprovisioned';
-  $('login-workspace-mode').textContent = demo ? 'LOCAL REPLAY' : native ? 'NATIVE WORKSPACE' : 'WORKSPACE';
-  if (!$('username').value) $('username').value = demo ? 'alice' : native ? 'admin' : '';
+  const demo = loginHealth?.authMode === 'demo';
+  const native = loginHealth?.mode === 'native';
+  const external = loginHealth?.mode === 'external';
+  $('login-workspace-mode').textContent = native ? 'NATIVE WORKSPACE' : external ? 'EXTERNAL AGENT' : demo ? 'LOCAL REPLAY' : 'WORKSPACE';
+  if (!$('username').value) $('username').value = demo ? 'alice' : loginHealth?.authMode === 'preprovisioned' ? 'admin' : '';
   if (demo) {
     $('username').setAttribute('list', 'demo-accounts');
     if (!$('password').value) $('password').value = 'local-demo';
-    $('login-mode-hint').replaceChildren(document.createTextNode('Replay demo password: '), element('code', 'local-demo'), document.createTextNode('. Choose a suggested account or enter a username.'));
+    $('login-mode-hint').replaceChildren(document.createTextNode('Local demo password: '), element('code', 'local-demo'), document.createTextNode('. Choose a suggested account or enter a username.'));
   } else {
     $('username').removeAttribute('list');
     if ($('password').value === 'local-demo') $('password').value = '';
-    $('login-mode-hint').textContent = native ? 'Enter the username provisioned by your operator and the password assigned to that account.' : 'The workspace mode could not be checked. Enter your assigned username and password.';
+    $('login-mode-hint').textContent = loginHealth?.authMode === 'preprovisioned' ? 'Enter the username provisioned by your operator and the password assigned to that account.' : 'The workspace mode could not be checked. Enter your assigned username and password.';
   }
 }
 async function initializeLogin() {
   try { loginHealth = await api('/health', { authenticated: false }); }
   catch { loginHealth = null; }
+  app.health = loginHealth;
   configureLoginFields(); $('login-submit').disabled = false;
 }
 function stopEvents() { app.stream?.abort(); app.stream = null; app.streamThread = null; clearTimeout(app.streamRetry); app.streamRetry = null; }

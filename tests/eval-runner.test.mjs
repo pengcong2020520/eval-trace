@@ -10,12 +10,12 @@ import { validateDataset } from '../app/eval/dataset.mjs';
 import { exampleCases } from '../app/eval/examples.mjs';
 import { digest } from '../app/eval/validation.mjs';
 
-test('runner drives actual application with exclusive slots and task-scoped evidence', async (t) => {
+test('runner drives actual application with isolated trial accounts and task-scoped evidence', async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'eval-runner-test-'));
   const app = createApplication({ dataDir, provider: createReplayProvider() }); await app.listen();
   t.after(async () => { await app.close(); await rm(dataDir, { recursive: true, force: true }); });
   const dataset = Array.from({ length: 5 }, (_, i) => ({ ...exampleCases[0], id: `case-${i}` }));
-  const result = await runEvaluation({ baseUrl: app.baseUrl, dataset, mode: 'fixture', slotPassword: 'local-demo', repeat: 2, k: 2 });
+  const result = await runEvaluation({ baseUrl: app.baseUrl, dataset, mode: 'fixture', repeat: 2, k: 2 });
   assert.equal(result.sampleCount, 10); assert.equal(result.passed, 10); assert.equal(result.failed, 0);
   assert.equal(result.totalCost, 0); assert.ok(result.p95LatencyMs >= 0);
   assert.equal(new Set(result.results.flatMap((r) => r.trials.map((t) => t.trialId))).size, 10);
@@ -33,8 +33,9 @@ test('fixture HTTP receipts populate native request and efficiency summaries fro
   const fetchImpl = async (url, options = {}) => {
     const route = new URL(url).pathname, body = options.body ? JSON.parse(options.body) : {};
     let data;
-    if (route === '/health') data = { mode: 'replay' };
+    if (route === '/health') data = { mode: 'replay', capabilities: { isolatedTrials: true } };
     else if (route === '/auth/login') data = { token: 'fixture-token' };
+    else if (route === '/admin/eval-trials') data = { username: 'eval_trial_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', password: 'fixture-password' };
     else if (route === '/sessions') data = { id: 'fixture-thread' };
     else if (route === '/messages') { taskId = body.clientMessageId; data = { taskId }; }
     else if (route === '/tasks/confirm') { confirmed = true; data = { accepted: true }; }
@@ -46,7 +47,7 @@ test('fixture HTTP receipts populate native request and efficiency summaries fro
     else data = { accepted: true };
     return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
   };
-  const report = await runEvaluation({ baseUrl: 'http://protocol-fixture.invalid', dataset: [{ ...exampleCases[0], prompt: hidden.prompt }], mode: 'fixture', slotPassword: 'local-demo', fetchImpl });
+  const report = await runEvaluation({ baseUrl: 'http://protocol-fixture.invalid', dataset: [{ ...exampleCases[0], prompt: hidden.prompt }], mode: 'fixture', fetchImpl });
   assert.equal(report.nativeModelApiCalls, 2);
   assert.equal(report.modelApiCalls, 2);
   assert.deepEqual(report.nativeModelApiCallsReasonCodes, []);
@@ -59,38 +60,33 @@ test('fixture HTTP receipts populate native request and efficiency summaries fro
   for (const text of Object.values(hidden)) assert.equal(JSON.stringify(report).includes(text), false);
 });
 
-test('live handshake claims/reset/releases a server lease and rejects protocol usage', async () => {
+test('live trials create and delete an account and reject protocol usage', async () => {
   const calls = [], output = '# Fixture\n500 SHA-256 二期 待确认';
   let taskId, confirmed = false;
   const fetchImpl = async (url, options = {}) => {
     const route = new URL(url).pathname, body = options.body ? JSON.parse(options.body) : {};
     calls.push({ route, method: options.method || 'GET', headers: options.headers, body });
     let data;
-    if (route === '/health') data = { mode: 'native', capabilities: { evalLease: true, evalReset: true } };
+    if (route === '/health') data = { mode: 'native', capabilities: { isolatedTrials: true } };
     else if (route === '/auth/login') data = { token: 'protocol-auth-token' };
-    else {
-      assert.equal(options.headers['x-eval-lease-id']?.length, 36);
-      assert.equal(options.headers['x-eval-reset-secret'], 'protocol-reset-secret');
-      assert.equal(options.headers['x-eval-agent-variant'], 'fixture-variant');
-      if (route === '/eval/lease') data = { leaseId: body.leaseId, expiresAt: Date.now() + 60000 };
-      else if (route === '/eval/reset-workspace') data = { reset: true };
-      else if (route === '/sessions') data = { id: 'protocol-thread' };
-      else if (route === '/messages') { taskId = body.clientMessageId; data = { taskId }; }
-      else if (route === '/tasks/confirm') { confirmed = true; data = { accepted: true }; }
-      else if (route === '/state') data = { session: { turns: [{ taskId, elapsedMs: 1, tools: [{ name: 'skill_read', skillName: 'spec-writer', status: 'completed' }],
-        usage: { inputTokens: 0, outputTokens: 0, estimatedCost: 0, currency: 'CNY', source: 'native-protocol-fixture', variant: 'fixture-variant' } }] },
-        queue: { jobs: [{ id: taskId, status: confirmed ? 'completed' : 'waiting', text: output, artifacts: confirmed ? [{ path: 'outputs/fixture.md', sha256: digest(output) }] : [] }] } };
-      else if (route === '/workspace/read') data = { content: output, sha256: digest(output) };
-      else data = { accepted: true };
-    }
+    else if (route === '/admin/eval-trials') data = { username: 'eval_trial_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', password: 'trial-password' };
+    else if (route === '/sessions') data = { id: 'protocol-thread' };
+    else if (route === '/messages') { taskId = body.clientMessageId; data = { taskId }; }
+    else if (route === '/tasks/confirm') { confirmed = true; data = { accepted: true }; }
+    else if (route === '/state') data = { session: { turns: [{ taskId, elapsedMs: 1, tools: [{ name: 'skill_read', skillName: 'spec-writer', status: 'completed' }],
+      usage: { inputTokens: 0, outputTokens: 0, estimatedCost: 0, currency: 'CNY', source: 'native-protocol-fixture', variant: 'fixture-variant' } }] },
+      queue: { jobs: [{ id: taskId, status: confirmed ? 'completed' : 'waiting', text: output, artifacts: confirmed ? [{ path: 'outputs/fixture.md', sha256: digest(output) }] : [] }] } };
+    else if (route === '/workspace/read') data = { content: output, sha256: digest(output) };
+    else data = { accepted: true };
     return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
   };
-  const dataset = exampleCases.map((r) => ({ ...r, source: 'human-reviewed', review: { source: 'human-review', reviewerId: 'protocol-review-fixture', reviewedAt: '2026-12-01T00:00:00Z' } }));
-  const result = await runEvaluation({ baseUrl: 'http://protocol-fixture.invalid', dataset, mode: 'live', slotPassword: 'test-password', resetSecret: 'protocol-reset-secret', variant: 'fixture-variant', fetchImpl });
+  const dataset = exampleCases.map((row) => ({ ...row, source: 'human-reviewed', review: { source: 'human-review', reviewerId: 'protocol-review-fixture', reviewedAt: '2026-12-01T00:00:00Z' } }));
+  const result = await runEvaluation({ baseUrl: 'http://protocol-fixture.invalid', dataset, mode: 'live', adminPassword: 'admin-password', variant: 'fixture-variant', fetchImpl });
   assert.equal(result.passed, 0); assert.equal(result.liveEvidenceComplete, false);
   assert.deepEqual(result.results[0].trials[0].failures, ['EVAL_LIVE_USAGE_REQUIRED']);
-  assert.ok(calls.find((c) => c.route === '/eval/lease' && c.method === 'POST'));
-  assert.ok(calls.find((c) => c.route === '/eval/lease' && c.method === 'DELETE'));
+  assert.ok(calls.some((call) => call.route === '/admin/eval-trials' && call.method === 'POST'));
+  assert.ok(calls.some((call) => call.route.startsWith('/admin/eval-trials/') && call.method === 'DELETE'));
+  assert.equal(calls.some((call) => call.headers?.['x-eval-reset-secret']), false);
 });
 test('usage ignores other tasks and refuses unpriced or mixed-currency trials', () => {
   const usage = (taskId, value, currency = 'CNY') => ({ taskId, usage: { estimatedCost: value, currency, inputTokens: 10, outputTokens: 20, source: 'handwritten-protocol-fixture' } });

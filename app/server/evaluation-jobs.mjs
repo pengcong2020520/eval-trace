@@ -66,8 +66,8 @@ async function runIsolatedReplayCase(scenario, signal) {
     const trial = await executeTrial({
       baseUrl: app.baseUrl,
       scenario,
-      username: 'eval_slot_01',
-      slotPassword: 'local-demo',
+      username: 'alice',
+      password: 'local-demo',
       mode: 'fixture',
       timeoutMs: 15000,
       requestTimeoutMs: 5000,

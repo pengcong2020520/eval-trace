@@ -122,9 +122,9 @@ test('capability Tap binds exact active turns, replaces spoofed context and boun
   const observation = { headers: () => ({ traceparent: 'trusted-traceparent', baggage: 'trusted-baggage' }), child: () => {} };
   const stale = tap.bind(slot.token, { threadId: 'thread', turnId: 'one', observation }); stale();
   const current = tap.bind(slot.token, { threadId: 'thread', turnId: 'two', observation }); stale();
-  const response = await post(undefined, { traceparent: 'spoofed', 'user-agent': 'spoofed', 'x-opencode-session': 'spoofed', authorization: `Bearer ${slot.apiKey}` }); assert.equal(response.status, 200); await response.text();
+  const response = await post(undefined, { traceparent: 'spoofed', 'user-agent': 'spoofed', 'x-custom-session': 'spoofed', authorization: `Bearer ${slot.apiKey}` }); assert.equal(response.status, 200); await response.text();
   assert.equal(forwarded[0].headers.authorization, 'Bearer parent-only-key'); assert.equal(forwarded[0].headers.traceparent, 'trusted-traceparent'); assert.equal(generations[0].turnId, 'two');
-  assert.equal(forwarded[0].headers['user-agent'], 'eval-trace/0.2.0'); assert.match(forwarded[0].headers['x-opencode-session'], /^[a-f0-9]{64}$/);
+  assert.equal(forwarded[0].headers['user-agent'], 'eval-trace/0.2.0'); assert.equal(forwarded[0].headers['x-custom-session'], undefined);
   assert.equal((await post('x'.repeat(300))).status, 413);
   assert.equal((await post(gzipSync(JSON.stringify({ model: 'fixture', stream: true })), { 'content-encoding': 'gzip' })).status, 200);
   current(); assert.equal((await post()).status, 403);
@@ -148,17 +148,16 @@ test('Tap marks missing terminal frames as errors and cancels a stalled upstream
   assert.equal(timeout.status, 504);
 });
 
-test('Go billing metadata is admitted only from its exact trusted HTTPS endpoint', async (t) => {
-  const body = `data: ${JSON.stringify({ type: 'response.completed', response: { status: 'completed', model: 'fixture', usage: { input_tokens: 50, output_tokens: 22, output_tokens_details: { reasoning_tokens: 15 }, cost: 0, opencode: { billing_source: 'go', list_cost: 0.0000207, allowance: 0.00001242 } } } })}\n\n`;
-  for (const origin of ['https://opencode.ai/inference/go/openai/v1', 'https://other.example/inference/go/openai/v1', 'http://go-gateway:18080/v1']) {
-    let record;
-    const tap = createCapabilityTap({ upstreamBaseUrl: origin, gatewayApiKey: 'fixture-only-key', billingProvider: origin.startsWith('http://go-gateway:') ? 'opencode-go' : null, fetchImpl: async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }), onGeneration: (result) => { record = result; } });
-    await tap.listen(); t.after(() => tap.close()); const slot = tap.issue('alice'); tap.bind(slot.token, { threadId: 'native-thread', turnId: 'turn' });
-    await (await fetch(slot.baseUrl + '/responses', { method: 'POST', headers: { authorization: `Bearer ${slot.apiKey}` }, body: '{"model":"fixture","stream":true}' })).text();
-    if (origin.startsWith('https://opencode.ai/') || origin.startsWith('http://go-gateway:')) { assert.equal(record.providerBilling.cashCostUsd, 0); assert.equal(record.providerBilling.source, 'opencode-go'); }
-    else assert.equal(record.providerBilling, undefined);
-  }
-  assert.throws(() => createCapabilityTap({ upstreamBaseUrl: 'https://other.example/v1', gatewayApiKey: 'fixture-only', billingProvider: 'opencode-go' }), /requires the exact/);
+test('generic gateway usage ignores vendor-specific billing fields', async (t) => {
+  const body = `data: ${JSON.stringify({ type: 'response.completed', response: { status: 'completed', model: 'fixture', usage: { input_tokens: 50, output_tokens: 22, vendor_metadata: { arbitrary_field: 1 } } } })}\n\n`;
+  let record;
+  const tap = createCapabilityTap({ upstreamBaseUrl: 'https://other.example/v1', gatewayApiKey: 'fixture-only-key',
+    fetchImpl: async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }), onGeneration: (value) => { record = value; } });
+  await tap.listen(); t.after(() => tap.close());
+  const slot = tap.issue('alice'); tap.bind(slot.token, { threadId: 'native-thread', turnId: 'turn' });
+  await (await fetch(slot.baseUrl + '/responses', { method: 'POST', headers: { authorization: `Bearer ${slot.apiKey}` }, body: '{"model":"fixture","stream":true}' })).text();
+  assert.equal(record.inputTokens, 50); assert.equal(record.outputTokens, 22);
+  assert.equal(record.providerBilling, undefined);
 });
 
 test('application check failure closes its outer observation as ERROR', async () => {
@@ -187,14 +186,16 @@ test('Tap preserves raw CRLF frames, records usage first and enforces the truste
   const response=await post({model:'fixture',stream:true,max_output_tokens:65536});assert.equal(await response.text(),raw);assert.equal(request.max_output_tokens,2048);assert.equal(record.outputTokens,1);
 });
 
-test('Go model mismatch is rejected before any terminal bytes or usage receipt are forwarded',async(t)=>{
-  let record,seen='';const errors=[];
-  const valid='data: {"type":"response.output_text.delta","delta":"partial"}\n\n';
-  const invalid=`data: ${JSON.stringify({type:'response.completed',response:{status:'completed',model:'unexpected',usage:{input_tokens:1,output_tokens:1}}})}\n\n`;
-  const tap=createCapabilityTap({upstreamBaseUrl:'http://go-gateway:18080/v1',billingProvider:'opencode-go',gatewayApiKey:'fixture-only',fetchImpl:async()=>new Response(new ReadableStream({start(controller){controller.enqueue(Buffer.from(valid));setTimeout(()=>{controller.enqueue(Buffer.from(invalid));controller.close();},15);}}),{headers:{'content-type':'text/event-stream'}}),onGeneration:r=>record=r});
-  await tap.listen();t.after(()=>tap.close());const slot=tap.issue('alice');tap.bind(slot.token,{threadId:'t',turnId:'turn',observation:{headers:()=>({}),child:r=>errors.push(r)}});
-  await assert.rejects(async()=>{const response=await fetch(slot.baseUrl+'/responses',{method:'POST',headers:{authorization:`Bearer ${slot.apiKey}`},body:'{"model":"fixture","stream":true}'});for await(const part of response.body)seen+=Buffer.from(part).toString();});
-  assert.equal(seen,valid);assert.equal(record,undefined);assert.ok(errors.some(r=>r.statusMessage==='MODEL_IDENTITY_MISMATCH'));
+test('gateway model mismatch is recorded as fallback usage', async (t) => {
+  let record;
+  const completed = `data: ${JSON.stringify({type:'response.completed',response:{status:'completed',model:'unexpected',usage:{input_tokens:1,output_tokens:1}}})}\n\n`;
+  const tap = createCapabilityTap({ upstreamBaseUrl: 'http://fixture/v1', gatewayApiKey: 'fixture-only',
+    fetchImpl: async () => new Response(completed, { headers: { 'content-type': 'text/event-stream' } }), onGeneration: (value) => { record = value; } });
+  await tap.listen(); t.after(() => tap.close());
+  const slot = tap.issue('alice'); tap.bind(slot.token, { threadId: 't', turnId: 'turn' });
+  await (await fetch(slot.baseUrl + '/responses', { method: 'POST', headers: { authorization: `Bearer ${slot.apiKey}` }, body: '{"model":"fixture","stream":true}' })).text();
+  assert.equal(record.fallback, true);
+  assert.equal(record.model, 'unexpected');
 });
 
 test('media Tap accepts bounded binary payloads and retains upstream HTTP rejection statuses',async(t)=>{

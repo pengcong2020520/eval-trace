@@ -15,7 +15,7 @@ Choose the page for the task at hand. The [README](../README.md) has the shortes
 - [Execution and feedback](concepts/architecture-overview.md)
 - [Evaluation math and durable delivery](concepts/evaluation-math-and-flywheel.md)
 - [Evaluation economics](concepts/eval-harness-economics.md)
-- [Architecture decisions](adr/0001-owner-serialized-native-runtime.md): [loopback Tap](adr/0002-loopback-tap-and-ephemeral-token.md), [review boundary](adr/0003-hitl-span-cut-and-late-hydration.md), [fixed eval slots](adr/0004-fixed-evaluation-slots.md), [user-cluster math](adr/0005-cluster-permutation-for-ab-adoption.md), [judge identity](adr/0006-go-catalog-attested-judge-identity.md)
+- [Architecture decisions](adr/0001-owner-serialized-native-runtime.md): [loopback Tap](adr/0002-loopback-tap-and-ephemeral-token.md), [review boundary](adr/0003-hitl-span-cut-and-late-hydration.md), [user-cluster math](adr/0005-cluster-permutation-for-ab-adoption.md)
 
 ## Run and review
 
@@ -25,7 +25,8 @@ Choose the page for the task at hand. The [README](../README.md) has the shortes
 - [Prepare human review](guides/prepare-human-review.md)
 - [Deliver badcases reliably](guides/deliver-badcases-reliably.md)
 - [Validate the native runtime](guides/native-runtime.md)
-- [Configure OpenCode Go](guides/opencode-go.md)
+- [Connect an external agent](guides/external-agent.md)
+- [Compare Agent Pack upgrades](guides/upgrade-agent-pack.md)
 
 ## Look up a contract
 

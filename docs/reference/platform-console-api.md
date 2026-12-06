@@ -8,7 +8,7 @@ This reference is for developers connecting the three consoles. It defines paylo
 
 ## Workbench
 
-`GET /workbench` returns viewer, mode, storageMode, agent version/hash, workflow `{id,steps}`, selectedModel, modelSource, runtime `{activeOwners,limit,uid,isolationVerified}`, budget `{period,inputTokens,outputTokens,limitTokens,percent,downgraded,exceeded,cashCost,currency,listCost,reportedAllowance,subscriptionAllocation:null}` and capabilities `{proposals,previews,adoption}`. Costs and allowance have separate labels and source fields.
+`GET /workbench` returns viewer, mode, storageMode, agent version/hash, workflow `{id,steps}`, selectedModel, modelSource, runtime `{activeOwners,limit}`, budget `{period,inputTokens,outputTokens,limitTokens,percent,downgraded,exceeded,cashCost,currency}` and capabilities `{proposals,previews,adoption}`. Costs retain their configured currency and source fields.
 
 Existing session, task, event, upload, workspace and feedback endpoints remain compatible. Session search uses `GET /sessions?q=`. Latest task states include queued/running/waiting/completed/needs-review/failed/cancelled/unconfirmed. Controls act only on the current owner's task. Retry is available for failed, needs-review and unconfirmed tasks. Submission retries reuse the original clientMessageId.
 
@@ -34,4 +34,4 @@ Text uploads use `md`, `txt`, `json` or `csv`, remain at most 256 KiB each and p
 
 ## Browser expectations
 
-Keep the existing main journey, mobile width and safe text rendering. A real default replay run can exercise diagnostics, feedback, export, L1/security reports and unavailable Pareto evidence. Live Go/native modes show their actual model, billing, isolation and telemetry state. No panel fills missing data with the design mockup's numbers.
+Keep the existing main journey, mobile width and safe text rendering. A real default replay run can exercise diagnostics, feedback, export, L1/security reports and unavailable Pareto evidence. Native and external modes show their actual provider, billing and telemetry state. No panel fills missing data with the design mockup's numbers.

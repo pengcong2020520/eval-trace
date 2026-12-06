@@ -4,78 +4,79 @@ import { loadVersionedCatalogue } from '../agents/catalogue.mjs';
 import { acquireApplicationLock } from './application-lock.mjs';
 import { createLiveEvaluationRunner } from './live-evaluation.mjs';
 import { liveEvaluationConfig } from './live-evaluation-config.mjs';
-import { nativeToolSpecs,createParentToolHandler } from './native-tools.mjs';
+import { nativeToolSpecs, createParentToolHandler } from './native-tools.mjs';
 import { createLangfuseV4Transport } from '../flywheel/langfuse-v4.mjs';
-import { loadGoModelMetadata } from '../runtime/go-metadata.mjs';
 import { createApplication } from './application.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
 import { createNativeProvider } from '../runtime/native-provider.mjs';
+import { createExternalAdapter } from '../runtime/external-adapter.mjs';
 import { createObservability } from '../observability/bridge.mjs';
 
-const { values: cliArgs } = parseArgs({
-  options: { 'agent-dir': { type: 'string' } },
-  strict: true,
-});
+const { values: cliArgs } = parseArgs({ options: { 'agent-dir': { type: 'string' } }, strict: true });
 const agentDir = cliArgs['agent-dir'] || process.env.APP_AGENT_DIR || null;
 const catalogue = agentDir ? loadVersionedCatalogue({ root: path.resolve(agentDir) }) : null;
 const dataDir = process.env.APP_DATA_DIR || path.resolve('.data');
-const mode = process.env.APP_PROVIDER || 'replay';
-if (!['replay', 'native'].includes(mode)) throw new Error('APP_PROVIDER must be replay or native');
-let app;
-let provider;
+const gatewayReady = ['AGENT_GATEWAY_URL', 'AGENT_GATEWAY_KEY', 'CODEX_MODEL'].every((key) => Boolean(process.env[key]));
+const mode = process.env.APP_PROVIDER || (gatewayReady ? 'native' : 'replay');
+if (!['replay', 'native', 'external'].includes(mode)) throw new Error('APP_PROVIDER must be replay, native or external');
 if (process.env.APP_STORAGE && process.env.APP_STORAGE !== 'sqlite') throw new Error('APP_STORAGE must be sqlite');
-const applicationLock=acquireApplicationLock(dataDir);
+const host = process.env.APP_HOST || '127.0.0.1';
+const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
+const adminPassword = process.env.APP_ADMIN_PASSWORD || null;
+if (!loopback && (mode === 'native' || mode === 'external') && (!adminPassword || adminPassword.length < 16 || adminPassword.length > 512))
+  throw new Error('Non-loopback APP_HOST requires APP_ADMIN_PASSWORD of 16..512 characters');
+if (adminPassword && (adminPassword.length < 16 || adminPassword.length > 512 || adminPassword === 'local-demo'))
+  throw new Error('APP_ADMIN_PASSWORD must contain 16..512 characters and differ from local-demo');
+const accounts = adminPassword && mode !== 'replay' ? [{ username: 'admin', role: 'admin', password: adminPassword }] : null;
+const allowDemoAccounts = !accounts;
+const applicationLock = acquireApplicationLock(dataDir);
+let app, provider;
 try {
-let goCapabilities=null;
-let accounts = null;
-if (mode === 'native') {
-  const adminPassword = process.env.APP_ADMIN_PASSWORD;
-  if (!adminPassword || adminPassword.length < 16 || adminPassword.length > 512) throw new Error('Native mode requires APP_ADMIN_PASSWORD of16..512 characters');
-  accounts = [{ username: 'admin', role: 'admin', password: adminPassword }];
-  if (process.env.AGENT_EVAL_RESET_SECRET) {
-    const evalPassword = process.env.APP_EVAL_PASSWORD;
-    if (!evalPassword || evalPassword.length < 16 || evalPassword.length > 512 || evalPassword === adminPassword) throw new Error('Fixed evaluation slots require a distinct APP_EVAL_PASSWORD of16..512 characters');
-    for (let index = 1; index <= 4; index++) accounts.push({ username: `eval_slot_0${index}`, role: 'user', password: evalPassword });
-  }
-  const gatewayApiKey = process.env.AGENT_GATEWAY_KEY;
-  const upstreamBaseUrl = process.env.AGENT_GATEWAY_URL;
-  const model = process.env.CODEX_MODEL;
-  if (!gatewayApiKey || !upstreamBaseUrl || !model) throw new Error('Native mode requires AGENT_GATEWAY_KEY, AGENT_GATEWAY_URL and CODEX_MODEL');
-  const rateValues = [process.env.MODEL_INPUT_COST_PER_MILLION, process.env.MODEL_CACHED_INPUT_COST_PER_MILLION, process.env.MODEL_OUTPUT_COST_PER_MILLION].map(value => value?.trim() ? value : undefined);
-  let pricing = null;
-  if (rateValues.some((value) => value !== undefined)) {
-    if (rateValues.some((value) => value === undefined || value.trim() === '' || !Number.isFinite(Number(value)) || Number(value) < 0)) throw new Error('All three model rates must be finite nonnegative numbers');
-    pricing = { inputPerMillion: Number(rateValues[0]), cachedInputPerMillion: Number(rateValues[1]), outputPerMillion: Number(rateValues[2]), currency: process.env.MODEL_PRICING_CURRENCY || 'CNY' };
-    if (!['CNY', 'USD'].includes(pricing.currency)) throw new Error('MODEL_PRICING_CURRENCY must be CNY or USD');
-  }
   const otelToken = process.env.OTEL_INGEST_TOKEN || null;
-  const observability = createObservability({snapshotCapBytes:12000, endpoint: process.env.OTEL_TRACES_URL || null, headers: otelToken ? { authorization: `Bearer ${otelToken}` } : {}, secrets: [gatewayApiKey, ...(otelToken ? [otelToken] : [])] });
-  goCapabilities=process.env.MODEL_BILLING_PROVIDER==='opencode-go' ? await loadGoModelMetadata({baseUrl:upstreamBaseUrl,parentKey:gatewayApiKey,model}) : null;
-  provider = createNativeProvider({extraTools:nativeToolSpecs,onToolCall:createParentToolHandler(()=>app),dataDir, gatewayApiKey, upstreamBaseUrl, model, fastModel: process.env.CODEX_FAST_MODEL || null, billingProvider: process.env.MODEL_BILLING_PROVIDER || null, pricing, observability, ...(catalogue ? { catalogue } : {}) });
-} else provider = await createReplayProvider(catalogue ? { catalogue, agentDir: path.resolve(agentDir) } : {});
-const transport = process.env.LANGFUSE_ANNOTATION_QUEUE_ID ? createLangfuseV4Transport({
-  baseUrl: process.env.LANGFUSE_BASE_URL || 'http://127.0.0.1:3000',
-  basicAuth: process.env.LANGFUSE_OTEL_BASIC_AUTH,
-  observability: provider.observability,
-  ingestUrl: process.env.OTEL_TRACES_URL,
-  ingestToken: process.env.OTEL_INGEST_TOKEN,
-  annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID,
-}) : null;
-const liveRunner = mode === 'native' ? createLiveEvaluationRunner({ config: liveEvaluationConfig({ catalogue: provider.catalogue, goCapabilities }) }) : null;
-app = createApplication({ dataDir, applicationLock, provider, accounts, transport, annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID || null, liveRunner,tokenLimit: Number(process.env.APP_TOKEN_LIMIT || 1000000), evalResetSecret: process.env.AGENT_EVAL_RESET_SECRET || null });
-const port = Number(process.env.APP_PORT || 4317);
-if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('APP_PORT must be an integer between 0 and 65535');
-await app.listen(port, process.env.APP_HOST || '127.0.0.1');
-console.log(`Eval Trace ${mode} workbench: ${app.baseUrl}`);
-if (mode === 'replay') console.log('Local demo accounts: alice / bob / admin; password: local-demo. No production sandbox is enabled.');
-let stopping = false;
-async function stop() { if (stopping) return; stopping = true;await app.close(); }
-process.on('SIGINT', () => { void stop(); });
-process.on('SIGTERM', () => { void stop(); });
-
+  const observability = mode === 'replay' ? null : createObservability({ snapshotCapBytes: 12000,
+    endpoint: process.env.OTEL_TRACES_URL || null, headers: otelToken ? { authorization: `Bearer ${otelToken}` } : {},
+    secrets: [process.env.AGENT_GATEWAY_KEY, otelToken].filter(Boolean) });
+  if (mode === 'native') {
+    if (!gatewayReady) throw new Error('Native mode requires AGENT_GATEWAY_URL, AGENT_GATEWAY_KEY and CODEX_MODEL');
+    const rates = ['MODEL_INPUT_COST_PER_MILLION', 'MODEL_CACHED_INPUT_COST_PER_MILLION', 'MODEL_OUTPUT_COST_PER_MILLION']
+      .map((key) => process.env[key]?.trim() || null);
+    let pricing = null;
+    if (rates.some(Boolean)) {
+      if (rates.some((value) => value === null || !Number.isFinite(Number(value)) || Number(value) < 0)) throw new Error('All three model rates must be finite nonnegative numbers');
+      pricing = { inputPerMillion: Number(rates[0]), cachedInputPerMillion: Number(rates[1]), outputPerMillion: Number(rates[2]),
+        currency: process.env.MODEL_PRICING_CURRENCY || 'CNY' };
+      if (!['CNY', 'USD'].includes(pricing.currency)) throw new Error('MODEL_PRICING_CURRENCY must be CNY or USD');
+    }
+    provider = createNativeProvider({ dataDir, gatewayApiKey: process.env.AGENT_GATEWAY_KEY,
+      upstreamBaseUrl: process.env.AGENT_GATEWAY_URL, model: process.env.CODEX_MODEL,
+      fastModel: process.env.CODEX_FAST_MODEL || null, pricing, observability, extraTools: nativeToolSpecs,
+      onToolCall: createParentToolHandler(() => app), ...(catalogue ? { catalogue } : {}) });
+  } else if (mode === 'external') {
+    provider = createExternalAdapter({ url: process.env.EXTERNAL_AGENT_URL || null,
+      command: process.env.EXTERNAL_AGENT_CMD || null, observability, ...(catalogue ? { catalogue } : {}) });
+  } else provider = createReplayProvider(catalogue ? { catalogue, agentDir: path.resolve(agentDir) } : {});
+  const transport = process.env.LANGFUSE_ANNOTATION_QUEUE_ID ? createLangfuseV4Transport({
+    baseUrl: process.env.LANGFUSE_BASE_URL || 'http://127.0.0.1:3000',
+    basicAuth: process.env.LANGFUSE_OTEL_BASIC_AUTH, observability: provider.observability,
+    ingestUrl: process.env.OTEL_TRACES_URL, ingestToken: process.env.OTEL_INGEST_TOKEN,
+    annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID,
+  }) : null;
+  const liveRunner = mode === 'native' ? createLiveEvaluationRunner({ config: liveEvaluationConfig({ catalogue: provider.catalogue }) }) : null;
+  app = createApplication({ dataDir, applicationLock, provider, accounts, allowDemoAccounts, transport,
+    annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID || null, liveRunner,
+    tokenLimit: Number(process.env.APP_TOKEN_LIMIT || 1000000) });
+  const port = Number(process.env.APP_PORT || 4317);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('APP_PORT must be an integer between 0 and 65535');
+  await app.listen(port, host);
+  console.log(`Eval Trace ${mode} workbench: ${app.baseUrl}`);
+  if (allowDemoAccounts) console.log('Local demo accounts: alice / bob / admin; password: local-demo.');
+  let stopping = false;
+  async function stop() { if (stopping) return; stopping = true; await app.close(); }
+  process.on('SIGINT', () => { void stop(); });
+  process.on('SIGTERM', () => { void stop(); });
 } catch (error) {
   const cleanup = app ? [() => app.close()] : [() => provider?.close?.()];
-  try { await Promise.allSettled(cleanup.map(close => Promise.resolve().then(close))); }
+  try { await Promise.allSettled(cleanup.map((close) => Promise.resolve().then(close))); }
   finally { applicationLock.release(); }
   throw error;
 }

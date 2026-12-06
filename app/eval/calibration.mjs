@@ -6,7 +6,7 @@ export function validateRubric(rubric) {
   return { id: rubric.id, version: rubric.version, instruction: rubric.instruction };
 }
 export function judgeFingerprint({ rubric, model, modelRevision, revisionPolicy = 'response-revision' }) {
-  if (!['response-revision', 'catalog-attested'].includes(revisionPolicy)) fail('JUDGE_REVISION_POLICY_INVALID');
+  if (!['response-revision', 'declared-model'].includes(revisionPolicy)) fail('JUDGE_REVISION_POLICY_INVALID');
   return digest({ rubric: validateRubric(rubric), model: nonempty(model, 'model', 200), modelRevision: nonempty(modelRevision, 'modelRevision', 200), promptVersion: 'binary-pair-v1', revisionPolicy });
 }
 
@@ -52,11 +52,6 @@ export function calibrateJudge(records, options = {}) {
     eligibleForLive: mode === 'live', rubric: validateRubric(rubric), model, modelRevision, revisionPolicy, revisionContext: context, judgeFingerprint: fingerprint,
     total: records.length, tp, fn, tn, fp, tpr, tnr, recordsSha256: digest(records), reviewManifest,
   };
-  if (mode === 'live' && revisionPolicy === 'catalog-attested') {
-    const digests = new Set(reviewManifest.map((r) => r.revisionEvidence.before.digest));
-    if (digests.size !== 1) fail('JUDGE_CATALOG_DRIFT');
-    artifact.modelCatalogDigest = [...digests][0];
-  }
   return { ...artifact, artifactSha256: digest(artifact) };
 }
 
@@ -81,7 +76,6 @@ export function validateCalibrationArtifact(artifact, options = {}) {
     sha256(r.orderEvidenceSha256, 'orderEvidenceSha256');
     if (requireLive) { nonempty(r.reviewerId, 'reviewerId', 100); timestamp(r.reviewedAt, 'reviewedAt'); if (!Array.isArray(r.requestIds) || r.requestIds.length !== 2 || new Set(r.requestIds).size !== 2) fail('CALIBRATION_MANIFEST_INVALID');
       validateRevisionEvidence(r.revisionEvidence, { model, modelRevision, revisionPolicy, context, requestIds: r.requestIds });
-      if (revisionPolicy === 'catalog-attested' && r.revisionEvidence.before.digest !== artifact.modelCatalogDigest) fail('JUDGE_CATALOG_DRIFT');
     }
   }
   const computed = { tp: 0, fn: 0, tn: 0, fp: 0 };

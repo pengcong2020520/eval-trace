@@ -20,7 +20,7 @@ flowchart LR
   E --> F[Flywheel: reviewed cases and outbox]
 ```
 
-The native option runs a pinned Codex binary with owner isolation and an authenticated model gateway. Local durable state uses built-in SQLite; OTLP/Langfuse delivery and Go billing remain optional integrations. Replay fixtures are contract evidence, not live model samples or calibrated quality scores.
+With `AGENT_GATEWAY_URL`, `AGENT_GATEWAY_KEY` and `CODEX_MODEL` set, the workbench starts the pinned Codex harness as the current OS user. Each owner gets a separate workspace, while the parent supplies controlled read tools. `APP_PROVIDER=external` connects an existing agent by webhook or CLI. Local state uses built-in SQLite. Replay fixtures are contract evidence, not live model samples or calibrated quality scores.
 
 ## What it looks like
 
@@ -43,14 +43,13 @@ npm start
 
 Open [localhost:4317](http://127.0.0.1:4317). Sign in as `alice` with password `local-demo`, upload the included example reference, run the prefilled scenario, review the outline, then confirm it. Unknown replay requests fail with `REPLAY_TAPE_MISSING`; the browser labels the mode **Deterministic replay**.
 
-To verify the repository, run `npm run verify`. For a step-by-step first run, use the [zero-key tutorial](docs/getting-started/01-zero-key-quickstart.md). For an authenticated native model run, follow the [native runtime guide](docs/guides/native-runtime.md); it uses model quota.
+To verify the repository, run `npm run verify`. For a step-by-step first run, use the [zero-key tutorial](docs/getting-started/01-zero-key-quickstart.md). For a model run, follow the [native runtime guide](docs/guides/native-runtime.md); it uses model quota. To compare role packs or connect your own agent, see the [pack upgrade](docs/guides/upgrade-agent-pack.md) and [external agent](docs/guides/external-agent.md) guides.
 
 ## Current evidence and limits
 
 - Offline L1 checks, application security cases and browser journeys run with local fixtures. `npm run verify` covers unit, smoke, end-to-end, offline evaluation, docs and packaged boot.
 - Live L2/L3 admission requires human-reviewed calibration, a separate reviewed dataset, bound baseline receipts and complete cost evidence. The shipped templates do not satisfy those gates.
-- A historical Go generated-redteam baseline passed **33/50** cases. It is a failed model-quality baseline, recorded in [CHANGELOG.md](CHANGELOG.md); it is not a production A/B result.
-- The current upload and evaluation path accepts text references. Native execution, Langfuse and Go require operator configuration.
+- The current upload and evaluation path accepts text references. Live model execution and optional Langfuse delivery require operator configuration.
 
 ## Documentation
 

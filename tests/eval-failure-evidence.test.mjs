@@ -19,7 +19,7 @@ const priced = { inputTokens: 17, outputTokens: 9, estimatedCost: .03, currency:
 test('actual rejected application output keeps provider failure and complete observed bill', async (t) => {
   const replay = createReplayProvider();
   const app = await application(t, { ...replay, async generate(input) { return { ...await replay.generate(input), tools: [], usage: priced }; } });
-  const report = await runEvaluation({ baseUrl: app.baseUrl, dataset: [exampleCases[0]], mode: 'fixture', slotPassword: 'local-demo' });
+  const report = await runEvaluation({ baseUrl: app.baseUrl, dataset: [exampleCases[0]], mode: 'fixture' });
   const trial = report.results[0].trials[0];
   assert.equal(report.passed, 0); assert.equal(report.failed, 1);
   assert.equal(trial.failureCode, 'PROVIDER_CONTRACT_INVALID');
@@ -40,7 +40,7 @@ test('whole-trial timeout retains completed-step usage as a lower bound and pres
       else input.signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
     });
   } });
-  const report = await runEvaluation({ baseUrl: app.baseUrl, dataset: [exampleCases[0]], mode: 'fixture', slotPassword: 'local-demo', timeoutMs: 1000 });
+  const report = await runEvaluation({ baseUrl: app.baseUrl, dataset: [exampleCases[0]], mode: 'fixture', timeoutMs: 1000 });
   const trial = report.results[0].trials[0];
   assert.equal(finalStarted, true); assert.equal(trial.failureCode, 'EVAL_TRIAL_TIMEOUT');
   assert.equal(trial.observedTaskStatus, 'cancelled'); assert.ok(trial.taskId); assert.ok(trial.threadId);
@@ -60,9 +60,9 @@ test('native-shaped failure receipt preserves root error and partial usage witho
   const fetchImpl = async (url, options = {}) => {
     const route = new URL(url).pathname, input = options.body ? JSON.parse(options.body) : {};
     let data;
-    if (route === '/health') data = { mode: 'native', capabilities: { evalLease: true, evalReset: true } };
+    if (route === '/health') data = { mode: 'native', capabilities: { isolatedTrials: true } };
     else if (route === '/auth/login') data = { token: 'synthetic-token' };
-    else if (route === '/eval/lease') data = { leaseId: input.leaseId, expiresAt: Date.now() + 300000 };
+    else if (route === '/admin/eval-trials') data = { username: 'eval_trial_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', password: 'synthetic-password' };
     else if (route === '/sessions') data = { id: 'synthetic-thread' };
     else if (route === '/messages') { taskId = input.clientMessageId; data = { taskId }; }
     else if (route === '/state') data = { queue: { jobs: [{ id: taskId, status: 'unconfirmed', error: { code: 'NATIVE_TURN_TIMEOUT', detail: secret }, text: '', artifacts: [] }] },
@@ -78,7 +78,7 @@ test('native-shaped failure receipt preserves root error and partial usage witho
     return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
   };
   const dataset = [{ id: 'synthetic-timeout', prompt: 'Synthetic failure protocol', source: 'human-reviewed', review: { source: 'human-review', reviewerId: 'synthetic-protocol-not-human-gold', reviewedAt: '2026-12-01T00:00:00Z' }, l1Assertions: { expectedStatus: 'completed' } }];
-  const report = await runEvaluation({ baseUrl: 'http://synthetic.invalid', dataset, mode: 'live', slotPassword: 'synthetic-password', resetSecret: 'synthetic-secret', variant, fetchImpl });
+  const report = await runEvaluation({ baseUrl: 'http://synthetic.invalid', dataset, mode: 'live', variant, fetchImpl });
   const trial = report.results[0].trials[0];
   assert.equal(trial.failureCode, 'NATIVE_TURN_TIMEOUT'); assert.equal(trial.failures[0], 'NATIVE_TURN_TIMEOUT');
   assert.deepEqual(trial.accountingFailures, ['EVAL_COST_INCOMPLETE']);
@@ -92,7 +92,7 @@ test('native-shaped failure receipt preserves root error and partial usage witho
   assert.equal(report.liveEvidenceComplete, false); assert.equal(report.roiCostAvailable, false);
   assert.equal(JSON.stringify(report).includes(secret), false);
   interruptedAfterOutline = true;
-  const restartReport = await runEvaluation({ baseUrl: 'http://synthetic.invalid', dataset, mode: 'live', slotPassword: 'synthetic-password', resetSecret: 'synthetic-secret', variant, fetchImpl });
+  const restartReport = await runEvaluation({ baseUrl: 'http://synthetic.invalid', dataset, mode: 'live', variant, fetchImpl });
   const restarted = restartReport.results[0].trials[0];
   assert.equal(restarted.failureCode, 'NATIVE_TURN_TIMEOUT');
   assert.equal(restarted.usage, undefined); assert.equal(restarted.observedUsage.estimatedCost, .03);

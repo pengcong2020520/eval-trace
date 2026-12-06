@@ -46,23 +46,6 @@ jobs:
         with:
           name: browser-failure
           path: test-results/
-  native-linux:
-    name: Native Codex and Linux boundaries
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: node scripts/runtime-docker.mjs
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: native-linux-evidence
-          path: artifacts/native-runtime-docker.json
   delivery:
     name: Package deployment smoke
     runs-on: ubuntu-latest

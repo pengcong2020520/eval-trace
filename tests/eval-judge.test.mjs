@@ -26,8 +26,6 @@ test('binary judge swaps order, preserves candidate mapping and verifies actual 
   // The gateway is a local protocol test, not a measured model calibration.
   assert.equal(result.requestIds.length, 2);
   assert.equal(gateway.requests[0].requestHeaders['user-agent'], 'eval-trace/0.2.0');
-  assert.match(gateway.requests[0].requestHeaders['x-opencode-session'], /^[a-f0-9]{64}$/);
-  assert.equal(gateway.requests[0].requestHeaders['x-opencode-session'], gateway.requests[1].requestHeaders['x-opencode-session']);
 });
 test('judge order disagreement fails closed', async (t) => {
   const gateway = await mockGateway(t, (reply, call) => { if (call === 2) { const v = JSON.parse(reply.choices[0].message.content); v.B.pass = false; reply.choices[0].message.content = JSON.stringify(v); } return reply; });
