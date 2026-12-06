@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import os from 'node:os';
 import { createEvaluationJobs } from '../app/server/evaluation-jobs.mjs';
@@ -10,6 +11,21 @@ import { createReplayProvider } from '../app/runtime/replay-provider.mjs';
 import { DEMO_PROMPT } from '../app/eval/scenario.mjs';
 
 const coreCount = JSON.parse(await readFile(new URL('../app/eval/golden-dataset/core-l1.json', import.meta.url), 'utf8')).length;
+
+test('legacy evaluation history moves into eval-trace.sqlite before a new job starts', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'evaluation-jobs-migration-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const legacyPath = path.join(dir, 'evaluation-jobs.sqlite'), old = new DatabaseSync(legacyPath);
+  old.exec("CREATE TABLE evaluation_jobs(id TEXT PRIMARY KEY,stage TEXT NOT NULL,status TEXT NOT NULL,owner_pid INTEGER,created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL,result_json TEXT NOT NULL,reason_json TEXT NOT NULL DEFAULT '[]')");
+  old.prepare('INSERT INTO evaluation_jobs VALUES(?,?,?,?,?,?,?,?)').run('historic-run', 'L1', 'passed', null, 100, 101, JSON.stringify({ sampleCount: 6, passed: 6, failed: 0 }), '[]');
+  old.close();
+  const jobs = createEvaluationJobs({ dataDir: dir, listCases: () => [] });
+  t.after(() => jobs.close());
+  assert.equal(existsSync(legacyPath), false);
+  assert.ok(existsSync(path.join(dir, 'eval-trace.sqlite')));
+  assert.equal(jobs.list().runs[0].id, 'historic-run');
+  assert.equal(jobs.list().runs[0].sampleCount, 6);
+});
 
 async function finished(jobs, id) {
   const deadline = Date.now() + 20000;

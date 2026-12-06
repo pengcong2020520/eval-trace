@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 async function signIn(page, username) {
   await page.goto('/');
@@ -78,6 +79,46 @@ test('browser closes the replay → review → artifact → feedback → regress
   expect(pageErrors).toEqual([]);
   const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   expect(fits).toBeTruthy();
+});
+
+test('Diagnostics saves and exports a human-reviewed calibration case', async ({ page, context, baseURL }) => {
+  await signIn(page, 'alice');
+  await newSession(page);
+  const taskId = await submit(page);
+  await expect(page.getByTestId('task-status')).toHaveText('Waiting for review');
+  await page.getByRole('button', { name: 'Report a problem', exact: true }).click();
+  await expect(page.locator('#feedback-result')).toContainText('One review item is queued');
+
+  const adminContext = await context.browser().newContext({ baseURL, viewport: page.viewportSize() });
+  const admin = await adminContext.newPage();
+  try {
+    await signIn(admin, 'admin');
+    await admin.getByRole('button', { name: 'Feedback & regression', exact: true }).click();
+    const queued = admin.locator('.queue-item').filter({ hasText: taskId });
+    await expect(queued).toHaveCount(1);
+    await queued.click();
+    await admin.getByLabel('Destination', { exact: true }).selectOption('calibration');
+    await expect(admin.locator('#regression-assertion')).toBeHidden();
+    await admin.getByRole('radio', { name: 'Fail — needs a correction', exact: true }).check();
+    await admin.getByLabel('Open review note', { exact: true }).fill('The candidate needs a clearer binary acceptance rule.');
+    await admin.getByLabel('Corrected output', { exact: true }).fill('State the 500-file limit and SHA-256 deduplication.');
+    await admin.getByLabel('Rubric ID', { exact: true }).fill('batch-contract');
+    await admin.getByLabel('Rubric version', { exact: true }).fill('1');
+    await admin.getByLabel('Rubric instruction', { exact: true }).fill('Pass if the answer preserves the 500-file limit and SHA-256 deduplication.');
+    const savedResponse = admin.waitForResponse(response => new URL(response.url()).pathname === '/admin/annotations' && response.request().method() === 'POST');
+    await admin.getByRole('button', { name: 'Save calibration case', exact: true }).click();
+    const response = await savedResponse;
+    expect(response.status()).toBe(201);
+    const saved = (await response.json()).case;
+    expect(saved.targetDataset).toBe('calibration');
+    expect(saved.assertionSpec).toEqual({ layer: 'L2', rubric: { id: 'batch-contract', version: '1', instruction: 'Pass if the answer preserves the 500-file limit and SHA-256 deduplication.' } });
+    await expect(admin.locator('#annotation-result')).toContainText('Calibration case saved');
+    await expect(admin.locator('#dataset-list')).toContainText('batch-contract');
+    const download = admin.waitForEvent('download');
+    await admin.getByRole('button', { name: 'Export reviewed dataset', exact: true }).click();
+    const exported = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+    expect(exported.cases.some(row => row.id === saved.id && row.targetDataset === 'calibration')).toBeTruthy();
+  } finally { await adminContext.close(); }
 });
 
 test('unknown requests fail honestly and another account cannot access a session or artifact', async ({ page, request }) => {

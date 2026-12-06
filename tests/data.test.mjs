@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync } from 'node:fs';
 import { SqliteStore } from '../app/data/sqlite-store.mjs';
 import { snapshotJson, sha256 } from '../app/data/contracts.mjs';
 import { OutboxWorker, createLangfuseTransport } from '../app/flywheel/outbox-worker.mjs';
@@ -119,6 +121,40 @@ test('service identity persists across a restart and missing transport stays unc
   const first = createServices({ dataDir: dir }), id = first.instanceId;
   assert.equal((await first.ready()).mode, 'sqlite'); assert.deepEqual(await first.sweep([]), { configured: false, code: 'TELEMETRY_NOT_CONFIGURED' });
   await first.close(); const second = createServices({ dataDir: dir }); assert.equal(second.instanceId, id); await second.close();
+});
+
+test('legacy platform rows and queued outbox items migrate into the shared database', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'eval-trace-platform-migration-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const legacyPath = path.join(dir, 'platform.sqlite'), old = new DatabaseSync(legacyPath);
+  old.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE sessions(owner TEXT,id TEXT,data TEXT,PRIMARY KEY(owner,id));
+    CREATE TABLE tasks(owner TEXT,id TEXT,thread TEXT,data TEXT,PRIMARY KEY(owner,id),FOREIGN KEY(owner,thread) REFERENCES sessions(owner,id));
+    CREATE TABLE turns(owner TEXT,id TEXT,task TEXT,trace TEXT,data TEXT,PRIMARY KEY(owner,id),FOREIGN KEY(owner,task) REFERENCES tasks(owner,id));
+    CREATE TABLE usage(owner TEXT,id TEXT,task TEXT,data TEXT,PRIMARY KEY(owner,id),FOREIGN KEY(owner,task) REFERENCES tasks(owner,id));
+    CREATE TABLE events(owner TEXT,task TEXT,key TEXT,data TEXT,PRIMARY KEY(owner,task,key),FOREIGN KEY(owner,task) REFERENCES tasks(owner,id));
+    CREATE TABLE workspace_facts(owner TEXT,path TEXT,data TEXT,PRIMARY KEY(owner,path));
+    CREATE TABLE outbox(owner TEXT,id TEXT,thread TEXT,step INTEGER,queue TEXT,task TEXT,trace TEXT,status TEXT,next INTEGER,lease INTEGER,data TEXT,PRIMARY KEY(owner,id));`);
+  const session = { id: 'thread' }, task = { taskId: 'task', threadId: 'thread' }, turn = { id: 'turn', taskId: 'task', traceId: 'a'.repeat(32) };
+  const queued = { ownerId: 'alice', id: 'queued', threadId: 'thread', taskId: 'task', traceId: turn.traceId, stepIndex: 0, queueId: 'review', status: 'queued' };
+  old.prepare('INSERT INTO sessions VALUES(?,?,?)').run('alice', 'thread', JSON.stringify(session));
+  old.prepare('INSERT INTO tasks VALUES(?,?,?,?)').run('alice', 'task', 'thread', JSON.stringify(task));
+  old.prepare('INSERT INTO turns VALUES(?,?,?,?,?)').run('alice', 'turn', 'task', turn.traceId, JSON.stringify(turn));
+  old.prepare('INSERT INTO usage VALUES(?,?,?,?)').run('alice', 'usage', 'task', JSON.stringify({ cost: 1, currency: 'CNY' }));
+  old.prepare('INSERT INTO events VALUES(?,?,?,?)').run('alice', 'task', 'rating:0', JSON.stringify({ taskId: 'task', type: 'rating_down' }));
+  old.prepare('INSERT INTO workspace_facts VALUES(?,?,?)').run('alice', 'outputs/a.md', JSON.stringify({ path: 'outputs/a.md', size: 1, sha256: 'a'.repeat(64) }));
+  old.prepare('INSERT INTO outbox VALUES(?,?,?,?,?,?,?,?,?,?,?)').run('alice', 'queued', 'thread', 0, 'review', 'task', turn.traceId, 'queued', Date.now(), null, JSON.stringify(queued));
+  old.close();
+  const store = new SqliteStore({ dataDir: dir, instanceId: randomUUID() });
+  t.after(() => store.close());
+  assert.equal(existsSync(legacyPath), false);
+  assert.equal(store.rows('SELECT data FROM platform_sessions').length, 1);
+  assert.equal(store.rows('SELECT data FROM platform_tasks').length, 1);
+  assert.equal(store.rows('SELECT data FROM platform_turns').length, 1);
+  assert.equal(store.rows('SELECT data FROM platform_usage').length, 1);
+  assert.equal(store.rows('SELECT data FROM platform_events').length, 1);
+  assert.equal(store.rows('SELECT data FROM workspace_facts').length, 1);
+  assert.equal((await store.outbox('alice'))[0].id, 'queued');
 });
 
 test('optional transport drains the SQLite outbox through createServices', async (t) => {

@@ -39,7 +39,7 @@ Administrators can use **Feedback & regression** to reach the queue. Blind explo
 
 Write the first failure and one reasonable corrected answer. The answer is not the only valid wording. A regression case needs a specific required phrase, excluded phrase or required skill. A calibration case additionally needs a binary rubric ID, version and instruction.
 
-Export the executable dataset through the authenticated download. Saved review cases and assertions committed to the repository remain separate counters.
+Export the reviewed dataset through the authenticated download. The export includes executable L1 regression cases and human-reviewed L2 calibration cases; Run L1 selects only regression cases. Saved review cases and assertions committed to the repository remain separate counters.
 
 ## Read evaluation and flywheel evidence
 

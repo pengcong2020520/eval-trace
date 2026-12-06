@@ -17,7 +17,7 @@ export class RuntimeCapacity {
 }
 
 /** Durable local facts and optional outbox delivery. */
-export function createServices({ dataDir, instanceId = null, transport = null, capacity = new RuntimeCapacity(), now = Date.now }) {
+export function createServices({ dataDir, db = null, instanceId = null, transport = null, capacity = new RuntimeCapacity(), now = Date.now }) {
   if (!instanceId) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const identityPath = path.join(dataDir, 'platform-identity.json');
@@ -25,19 +25,19 @@ export function createServices({ dataDir, instanceId = null, transport = null, c
     instanceId = JSON.parse(readFileSync(identityPath, 'utf8')).instanceId;
     if (!/^[a-f0-9-]{36}$/.test(instanceId || '')) fail('PLATFORM_IDENTITY_INVALID');
   }
-  const store = new SqliteStore({ dataDir, instanceId });
+  const store = new SqliteStore({ dataDir, db, instanceId });
   const worker = transport ? new OutboxWorker({ store, transport, now }) : null;
   return {
     store, worker, capacity, instanceId, mode: 'sqlite',
-    recordSession: (ownerId, session) => store.recordSession(ownerId, session),
-    recordTask: (ownerId, task) => store.recordTask(ownerId, task),
-    recordTurn: (ownerId, turn) => store.recordTurn(ownerId, turn),
-    recordUsage: (ownerId, usage) => store.recordUsage(ownerId, usage),
-    recordEvent: (ownerId, event) => store.recordEvent(ownerId, event),
-    recordWorkspaceFact: (ownerId, fact) => store.recordWorkspaceFact(ownerId, fact),
+    recordSession: (ownerId, session) => store.recordSessionSync(ownerId, session),
+    recordTask: (ownerId, task) => store.recordTaskSync(ownerId, task),
+    recordTurn: (ownerId, turn) => store.recordTurnSync(ownerId, turn),
+    recordUsage: (ownerId, usage) => store.recordUsageSync(ownerId, usage),
+    recordEvent: (ownerId, event) => store.recordEventSync(ownerId, event),
+    recordWorkspaceFact: (ownerId, fact) => store.recordWorkspaceFactSync(ownerId, fact),
     budgetUsage: (ownerId) => store.budgetUsage(ownerId),
     async ready() { return { mode: 'sqlite' }; },
-    enqueueBadcase: (ownerId, item) => store.enqueue(ownerId, item),
+    enqueueBadcase: (ownerId, item) => store.enqueueSync(ownerId, item),
     async outbox(actor, ownerId) { admin(actor); return store.outbox(ownerId); },
     async sweep(ownerIds) { if (!worker) return { configured: false, code: 'TELEMETRY_NOT_CONFIGURED' }; return Promise.all(ownerIds.map((owner) => worker.pollOwner(owner))); },
     async close() { await store.close(); },

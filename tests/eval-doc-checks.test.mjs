@@ -352,7 +352,6 @@ test('POST /admin/annotations accepts valid assertionSpec.checks and rejects mal
       assertionSpec: {
         layer: 'L1',
         expectedStatus: 'completed',
-        mustReadSkill: 'spec-writer',
         checks: [{ id: 'has-limit', type: 'regexInclude', pattern: '500' }],
       },
     },

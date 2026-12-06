@@ -120,13 +120,12 @@ if (process.argv[2] === '--lock-fixture') {
     acquireApplicationLock(dir).release();
   });
 
-  test('a real journal write conflict still stops every service before directory ownership is released', async t => {
+  test('a SQLite write conflict still stops every service before directory ownership is released', async t => {
     const dir = await directory(t), services = createServices({ dataDir: dir }), originalClose = services.close;
     let stopped = false, evaluationStopped = false;
     services.close = async () => { await originalClose(); stopped = true; };
     const app = createApplication({ dataDir: dir, provider: provider(), services, evaluationJobs: { close: () => { evaluationStopped = true; } } });
     const writer = new DatabaseSync(path.join(dir, 'eval-trace.sqlite'));
-    writer.prepare('INSERT INTO platform_journal(owner,method,payload) VALUES(?,?,?)').run('fixture-owner','recordSession',JSON.stringify({id:'fixture-session',name:'Queued shutdown fact'}));
     writer.exec('BEGIN IMMEDIATE');
     try { await assert.rejects(app.close(), /database is locked/); }
     finally { writer.exec('ROLLBACK'); writer.close(); }

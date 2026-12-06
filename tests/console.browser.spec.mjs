@@ -130,7 +130,7 @@ test('real console APIs provide traces, hash-bound preview/adoption, exports and
     await admin.getByRole('button', { name: 'Save regression case', exact: true }).click();
     await expect(admin.locator('#annotation-result')).toContainText('Regression case saved');
     const download = admin.waitForEvent('download');
-    await admin.getByRole('button', { name: 'Export executable dataset', exact: true }).click();
+    await admin.getByRole('button', { name: 'Export reviewed dataset', exact: true }).click();
     const file = await download, exported = JSON.parse(await readFile(await file.path(), 'utf8'));
     expect(exported.schemaVersion).toBe(1); expect(exported.cases.length).toBeGreaterThan(0);
     expect(exported.cases.every((entry) => entry.assertions && typeof entry.assertions === 'object' && Object.keys(entry.assertions).length > 0 || entry.assertionSpec)).toBeTruthy();
