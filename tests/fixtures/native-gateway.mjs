@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 
 function specs(body) { return (body.tools || []).flatMap((tool) => tool.type === 'namespace' ? tool.tools.map((item) => ({ ...item, namespace: tool.name })) : [tool]); }
-export async function nativeGateway({ delayMs = 0, broken = false, answerText = null, deltaFragments = null, readImagePath = null } = {}) {
+export async function nativeGateway({ delayMs = 0, broken = false, brokenAfter = null, brokenRequests = [], answerText = null, deltaFragments = null, readImagePath = null } = {}) {
   const requests = [], errors = [];
   const server = createServer(async (req, res) => {
     try {
@@ -37,7 +37,7 @@ export async function nativeGateway({ delayMs = 0, broken = false, answerText = 
         event('response.content_part.done', { ...fields, part: item.content[0] });
       }
       event('response.output_item.done', { output_index: 0, item });
-      if (!broken) event('response.completed', { response: { id, object: 'response', status: 'completed', model: body.model, output: [item], usage: { input_tokens: 1000, output_tokens: 300, total_tokens: 1300, input_tokens_details: { cached_tokens: 100 } } } });
+      if (!broken && !brokenRequests.includes(requests.length) && !(brokenAfter !== null && requests.length > brokenAfter)) event('response.completed', { response: { id, object: 'response', status: 'completed', model: body.model, output: [item], usage: { input_tokens: 1000, output_tokens: 300, total_tokens: 1300, input_tokens_details: { cached_tokens: 100 }, output_tokens_details: { reasoning_tokens: 60 } } } });
       res.end();
     } catch (error) { errors.push(error.message); if (!res.headersSent) res.writeHead(500); res.end('fixture error'); }
   });

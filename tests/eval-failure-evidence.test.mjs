@@ -54,6 +54,8 @@ test('native-shaped failure receipt preserves root error and partial usage witho
   // Synthetic HTTP protocol only: no actual model requests or human gold.
   let taskId;
   const variant = 'synthetic-native-variant', secret = 'SECRET_RAW_FAILURE_DETAIL';
+  const composition = { instructions: { characters: 10, items: 1 }, tools: { characters: 20, items: 1 }, input: { 'message:user': { characters: 30, items: 1 } } };
+  const receipts = (count) => ({ requests: Array.from({ length: count }, (_, index) => ({ requestIndex: index + 1, status: count === 1 ? 'failed' : 'completed', ttftMs: 4, elapsedMs: 8, composition, rawRequestText: secret })) });
   let interruptedAfterOutline = false;
   const fetchImpl = async (url, options = {}) => {
     const route = new URL(url).pathname, input = options.body ? JSON.parse(options.body) : {};
@@ -66,8 +68,11 @@ test('native-shaped failure receipt preserves root error and partial usage witho
     else if (route === '/state') data = { queue: { jobs: [{ id: taskId, status: 'unconfirmed', error: { code: 'NATIVE_TURN_TIMEOUT', detail: secret }, text: '', artifacts: [] }] },
       session: { turns: [
         { taskId: 'other-task', elapsedMs: 2, usage: { ...priced, estimatedCost: 100 } },
-        { taskId, status: 'waiting', elapsedMs: 10, usage: { ...priced, source: 'live-model', priced: true, pricingSource: 'configured-model-rates', variant } },
-        ...(!interruptedAfterOutline ? [{ taskId, status: 'unconfirmed', elapsedMs: 20, usage: { inputTokens: 6, outputTokens: 4, source: 'live-model', priced: false, accountingComplete: false, estimatedCost: null, currency: null, observedCost: .02, observedCurrency: 'USD' } }] : [])
+        { taskId, status: 'waiting', elapsedMs: 10, usage: { ...priced, source: 'live-model', priced: true, pricingSource: 'configured-model-rates', variant,
+          cachedInputTokens: 3, reasoningTokens: 2, generationCount: 2, telemetry: receipts(2) } },
+        ...(!interruptedAfterOutline ? [{ taskId, status: 'unconfirmed', elapsedMs: 20, usage: { inputTokens: 6, outputTokens: 4, cachedInputTokens: 1, reasoningTokens: 2,
+          source: 'live-model', priced: false, accountingComplete: false, estimatedCost: null, currency: null, observedCost: .02, observedCurrency: 'USD',
+          generationCount: 1, telemetry: receipts(1) } }] : [])
       ] } };
     else data = { accepted: true };
     return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
@@ -79,6 +84,10 @@ test('native-shaped failure receipt preserves root error and partial usage witho
   assert.deepEqual(trial.accountingFailures, ['EVAL_COST_INCOMPLETE']);
   assert.equal(trial.status, 'unconfirmed'); assert.equal(trial.elapsedMs, 30);
   assert.equal(trial.usage, undefined); assert.equal(trial.observedUsage.inputTokens, 23); assert.equal(trial.observedUsage.outputTokens, 13);
+  assert.equal(trial.observedUsage.generationCount, 3);
+  assert.equal(trial.observedUsage.cachedInputTokens, 4); assert.equal(trial.observedUsage.reasoningTokens, 4);
+  assert.equal(report.nativeModelApiCalls, null); assert.equal(report.knownPartialNativeModelApiCalls, 3);
+  assert.deepEqual(report.nativeModelApiCallsReasonCodes, ['NATIVE_MODEL_API_CALLS_PARTIAL']);
   assert.equal(report.knownPartialCost, .05); assert.equal(report.totalCost, null); assert.equal(report.totalEconomicCost, null);
   assert.equal(report.liveEvidenceComplete, false); assert.equal(report.roiCostAvailable, false);
   assert.equal(JSON.stringify(report).includes(secret), false);
@@ -87,6 +96,7 @@ test('native-shaped failure receipt preserves root error and partial usage witho
   const restarted = restartReport.results[0].trials[0];
   assert.equal(restarted.failureCode, 'NATIVE_TURN_TIMEOUT');
   assert.equal(restarted.usage, undefined); assert.equal(restarted.observedUsage.estimatedCost, .03);
+  assert.equal(restartReport.knownPartialNativeModelApiCalls, 2);
   assert.equal(restartReport.knownPartialCost, .03); assert.equal(restartReport.totalCost, null);
   assert.equal(restartReport.liveEvidenceComplete, false); assert.equal(restartReport.totalEconomicCost, null);
   assert.deepEqual(restarted.accountingFailures, ['EVAL_COST_INCOMPLETE']);

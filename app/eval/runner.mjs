@@ -6,12 +6,69 @@ import { passHatK, percentile } from './metrics.mjs';
 import { evaluateL1Assertions } from './l1-assertions.mjs';
 import { normalizeAttachments } from '../runtime/media.mjs';
 
+const compositionKeys = new Set(['message:system', 'message:developer', 'message:user', 'message:assistant', 'message:tool', 'message:other',
+  'function_call', 'function_call_output', 'reasoning', 'image', 'computer_call', 'computer_call_output', 'other']);
+function safePart(value) {
+  return value && Number.isSafeInteger(value.characters) && value.characters >= 0 && Number.isSafeInteger(value.items) && value.items >= 0
+    ? { characters: value.characters, items: value.items } : null;
+}
+function safeComposition(value) {
+  const instructions = safePart(value?.instructions), tools = safePart(value?.tools);
+  if (!instructions || !tools || !value.input || typeof value.input !== 'object' || Array.isArray(value.input)) return null;
+  const input = {};
+  for (const [kind, part] of Object.entries(value.input)) {
+    if (!compositionKeys.has(kind) || !safePart(part)) return null;
+    input[kind] = safePart(part);
+  }
+  return { instructions, tools, input };
+}
+function safeTelemetry(usage) {
+  if (!Number.isSafeInteger(usage?.generationCount) || usage.generationCount < 0 ||
+      !Array.isArray(usage.telemetry?.requests) || usage.telemetry.requests.length !== usage.generationCount) return null;
+  const requests = [];
+  for (const item of usage.telemetry.requests) {
+    const composition = safeComposition(item?.composition);
+    if (!Number.isSafeInteger(item?.requestIndex) || item.requestIndex < 1 || !['completed', 'failed'].includes(item.status) || !composition ||
+        (item.ttftMs !== null && (!Number.isFinite(item.ttftMs) || item.ttftMs < 0)) ||
+        (item.elapsedMs !== null && (!Number.isFinite(item.elapsedMs) || item.elapsedMs < 0))) return null;
+    requests.push({ requestIndex: item.requestIndex, status: item.status, ttftMs: item.ttftMs, elapsedMs: item.elapsedMs, composition });
+  }
+  return { requests };
+}
+const validSubset = (part, total) => Number.isSafeInteger(part) && part >= 0 && part <= total;
+const quantiles = (values, levels) => values.length ? Object.fromEntries(levels.map(([name, q]) => [name, percentile(values, q)])) : Object.fromEntries(levels.map(([name]) => [name, null]));
+
+export function summarizeRuntimeEvidence(trials) {
+  const receipts = trials.map((trial) => trial.usage || trial.observedUsage);
+  const counted = receipts.filter((u) => Number.isSafeInteger(u?.generationCount) && u.generationCount >= 0);
+  const countComplete = trials.length > 0 && trials.every((trial) => trial.usage && Number.isSafeInteger(trial.usage.generationCount) && trial.usage.generationCount >= 0);
+  const nativeModelApiCalls = countComplete ? counted.reduce((sum, u) => sum + u.generationCount, 0) : null;
+  const knownPartialNativeModelApiCalls = counted.length ? counted.reduce((sum, u) => sum + u.generationCount, 0) : null;
+  const nativeModelApiCallsReasonCodes = countComplete ? [] : [trials.some((trial) => trial.observedUsage) ? 'NATIVE_MODEL_API_CALLS_PARTIAL' : 'NATIVE_MODEL_API_CALLS_UNAVAILABLE'];
+  const requests = receipts.flatMap((u) => safeTelemetry(u)?.requests || []);
+  const ttft = requests.map((r) => r.ttftMs).filter((value) => Number.isFinite(value));
+  const steps = trials.flatMap((trial) => Array.isArray(trial.stepElapsedMs) ? trial.stepElapsedMs.filter((value) => Number.isFinite(value) && value >= 0) : []);
+  const latencySummary = { ttftMs: quantiles(ttft, [['p50', .5], ['p95', .95]]), stepExecutionMs: quantiles(steps, [['p50', .5], ['p95', .95], ['p99', .99]]),
+    observedTtftCount: ttft.length, observedStepCount: steps.length, reasonCodes: [...(!ttft.length ? ['TTFT_UNAVAILABLE'] : []), ...(!steps.length ? ['STEP_LATENCY_UNAVAILABLE'] : [])] };
+  const firstRequestComposition = requests[0]?.composition || null;
+  const tokensComplete = trials.length > 0 && trials.every((trial) => trial.usage && validSubset(trial.usage.cachedInputTokens, trial.usage.inputTokens) && validSubset(trial.usage.reasoningTokens, trial.usage.outputTokens));
+  const inputTokens = tokensComplete ? trials.reduce((sum, trial) => sum + trial.usage.inputTokens, 0) : 0;
+  const outputTokens = tokensComplete ? trials.reduce((sum, trial) => sum + trial.usage.outputTokens, 0) : 0;
+  const tokenEfficiency = { cacheHitRate: tokensComplete && inputTokens > 0 ? trials.reduce((sum, trial) => sum + trial.usage.cachedInputTokens, 0) / inputTokens : null,
+    reasoningShare: tokensComplete && outputTokens > 0 ? trials.reduce((sum, trial) => sum + trial.usage.reasoningTokens, 0) / outputTokens : null,
+    firstRequestComposition, reasonCodes: [...(!tokensComplete || !inputTokens ? ['CACHE_HIT_RATE_UNAVAILABLE'] : []),
+      ...(!tokensComplete || !outputTokens ? ['REASONING_SHARE_UNAVAILABLE'] : []), ...(!firstRequestComposition ? ['REQUEST_COMPOSITION_UNAVAILABLE'] : [])] };
+  return { nativeModelApiCalls, knownPartialNativeModelApiCalls, nativeModelApiCallsReasonCodes, latencySummary, tokenEfficiency };
+}
+
 export function taskUsage(turns, taskId, { requireLive = false, variant = null } = {}) {
   const actual = turns.filter((t) => t.taskId === taskId);
   if (!actual.length) fail('EVAL_TASK_EVIDENCE_MISSING');
   let cost = 0, inputTokens = 0, outputTokens = 0, currency = null;
   let goCash = 0, goList = 0, goAllowance = 0, subscriptionAllocation = 0, hasGo = false, allocationKnown = true;
   const pricingSources = new Set();
+  let generationCount = 0, cachedInputTokens = 0, reasoningTokens = 0, telemetryComplete = true, tokensComplete = true;
+  const requests = [];
   for (const t of actual) {
     const u = t.usage;
     if (!u) fail('EVAL_COST_MISSING');
@@ -31,12 +88,19 @@ export function taskUsage(turns, taskId, { requireLive = false, variant = null }
     if (requireLive && variant && u.variant !== variant) fail('EVAL_VARIANT_MISMATCH');
     if (!requireLive && !['handwritten-protocol-fixture', 'native-protocol-fixture', 'live-model'].includes(u.source)) fail('EVAL_USAGE_SOURCE_INVALID');
     cost += u.estimatedCost; inputTokens += u.inputTokens; outputTokens += u.outputTokens;
+    const telemetry = safeTelemetry(u);
+    if (telemetry) { generationCount += u.generationCount; requests.push(...telemetry.requests); } else telemetryComplete = false;
+    if (validSubset(u.cachedInputTokens, u.inputTokens) && validSubset(u.reasoningTokens, u.outputTokens)) {
+      cachedInputTokens += u.cachedInputTokens; reasoningTokens += u.reasoningTokens;
+    } else tokensComplete = false;
     finite(cost, 'summed cost'); finite(inputTokens, 'summed inputTokens', { integer: true }); finite(outputTokens, 'summed outputTokens', { integer: true });
   }
   for (const value of [goCash, goList, goAllowance, subscriptionAllocation]) finite(value, 'summed billing metadata');
   const economicCost = hasGo && !allocationKnown ? null : cost + subscriptionAllocation;
   if (economicCost !== null) finite(economicCost, 'economic model cost');
-  return { estimatedCost: cost, currency, inputTokens, outputTokens, source: requireLive ? 'live-model' : 'fixture', pricingSources: [...pricingSources],
+  return { estimatedCost: cost, currency, inputTokens, outputTokens, generationCount: telemetryComplete ? generationCount : null,
+    cachedInputTokens: tokensComplete ? cachedInputTokens : null, reasoningTokens: tokensComplete ? reasoningTokens : null,
+    telemetry: telemetryComplete ? { requests } : null, source: requireLive ? 'live-model' : 'fixture', pricingSources: [...pricingSources],
     costBasis: hasGo ? 'reported-cash-excluding-unallocated-subscription' : requireLive ? 'configured-model-rate-estimate' : 'fixture',
     billedCashCostUsd: hasGo ? goCash : null, listCostUsd: hasGo ? goList : null, reportedAllowance: hasGo ? goAllowance : null,
     allowanceUnit: hasGo ? 'provider-defined' : null, subscriptionAllocation: hasGo && allocationKnown ? subscriptionAllocation : null,
@@ -55,17 +119,29 @@ function usageEvidence(turns, taskId, options) {
       try { observations.push(taskUsage([turn], taskId, options)); continue; } catch {}
       const u = turn.usage;
       if (!u || u.accountingComplete !== false || u.priced !== false ||
-          u.source !== (options.requireLive ? 'live-model' : 'handwritten-protocol-fixture') ||
+          !(options.requireLive ? u.source === 'live-model' : ['handwritten-protocol-fixture', 'native-protocol-fixture'].includes(u.source)) ||
           (options.variant && u.variant && u.variant !== options.variant) ||
           !Number.isSafeInteger(u.inputTokens) || u.inputTokens < 0 || !Number.isSafeInteger(u.outputTokens) || u.outputTokens < 0) continue;
       const priced = Number.isFinite(u.observedCost) && u.observedCost >= 0 && /^[A-Z]{3}$/.test(u.observedCurrency || '');
-      observations.push({ inputTokens: u.inputTokens, outputTokens: u.outputTokens, estimatedCost: priced ? u.observedCost : null, currency: priced ? u.observedCurrency : null });
+      const telemetry = safeTelemetry(u);
+      observations.push({ inputTokens: u.inputTokens, outputTokens: u.outputTokens, estimatedCost: priced ? u.observedCost : null, currency: priced ? u.observedCurrency : null,
+        generationCount: telemetry ? u.generationCount : null, telemetry, cachedInputTokens: validSubset(u.cachedInputTokens, u.inputTokens) ? u.cachedInputTokens : null,
+        reasoningTokens: validSubset(u.reasoningTokens, u.outputTokens) ? u.reasoningTokens : null });
     }
     const priced = observations.filter((u) => Number.isFinite(u.estimatedCost));
     const currencies = new Set(priced.map((u) => u.currency));
     const totals = observations.reduce((sum, u) => ({ inputTokens: sum.inputTokens + u.inputTokens, outputTokens: sum.outputTokens + u.outputTokens, estimatedCost: sum.estimatedCost + (u.estimatedCost ?? 0) }), { inputTokens: 0, outputTokens: 0, estimatedCost: 0 });
     const valid = observations.length && Number.isSafeInteger(totals.inputTokens) && Number.isSafeInteger(totals.outputTokens) && Number.isFinite(totals.estimatedCost);
-    return { accountingFailures: [errorCode(error.code, 'EVAL_COST_INVALID')], ...(valid ? { observedUsage: { ...totals, estimatedCost: priced.length && currencies.size === 1 ? totals.estimatedCost : null, currency: currencies.size === 1 ? priced[0].currency : null, source: options.requireLive ? 'live-model' : 'fixture', accountingComplete: false, observedTurnCount: observations.length } } : {}) };
+    const completeTelemetry = observations.every((u) => Number.isSafeInteger(u.generationCount));
+    const completeTokens = observations.every((u) => Number.isSafeInteger(u.cachedInputTokens) && Number.isSafeInteger(u.reasoningTokens));
+    return { accountingFailures: [errorCode(error.code, 'EVAL_COST_INVALID')], ...(valid ? { observedUsage: { ...totals,
+      estimatedCost: priced.length === observations.length && currencies.size === 1 ? totals.estimatedCost : null,
+      currency: priced.length === observations.length && currencies.size === 1 ? priced[0].currency : null,
+      generationCount: completeTelemetry ? observations.reduce((sum, u) => sum + u.generationCount, 0) : null,
+      telemetry: completeTelemetry ? { requests: observations.flatMap((u) => u.telemetry.requests) } : null,
+      cachedInputTokens: completeTokens ? observations.reduce((sum, u) => sum + u.cachedInputTokens, 0) : null,
+      reasoningTokens: completeTokens ? observations.reduce((sum, u) => sum + u.reasoningTokens, 0) : null,
+      source: options.requireLive ? 'live-model' : 'fixture', accountingComplete: false, observedTurnCount: observations.length } } : {}) };
   }
 }
 
@@ -182,7 +258,10 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
             if (billing.accountingFailures.length) { gate.pass = false; gate.failures.push(...billing.accountingFailures); }
             if (trialSignal.aborted) fail(leaseLost ? 'EVAL_LEASE_LOST' : signal?.aborted ? 'EVAL_CANCELLED' : 'EVAL_TRIAL_TIMEOUT');
             const output = artifacts.map((a) => a.content).join('\n') || evidence.replyText;
-            return outcome = { trialId, slot: username, taskId: clientMessageId, threadId, status: task.status, pass: gate.pass, failures: gate.failures, checks: gate.checks, elapsedMs: evidence.job.elapsedMs, wallElapsedMs: Date.now() - started, ...billing, failureCode: taskFailure || (billing.accountingFailures[0] ?? (gate.pass ? null : 'L1_ASSERTION_FAILED')), output, outputSha256: digest(output), inputSha256: digest(sc.prompt), inputBindingSha256: digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments }), artifactHashes: artifacts.map((a) => a.sha256) };
+            return outcome = { trialId, slot: username, taskId: clientMessageId, threadId, status: task.status, pass: gate.pass, failures: gate.failures,
+              checks: gate.checks, elapsedMs: evidence.job.elapsedMs,
+              stepElapsedMs: turns.filter((turn) => turn.taskId === clientMessageId).map((turn) => finite(turn.elapsedMs, 'turn.elapsedMs')), wallElapsedMs: Date.now() - started,
+              ...billing, failureCode: taskFailure || (billing.accountingFailures[0] ?? (gate.pass ? null : 'L1_ASSERTION_FAILED')), output, outputSha256: digest(output), inputSha256: digest(sc.prompt), inputBindingSha256: digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments }), artifactHashes: artifacts.map((a) => a.sha256) };
           } catch (error) {
             stopHeartbeat();
             if (leaseHeld && ['EVAL_LEASE_CONFLICT', 'EVAL_LEASE_REQUIRED'].includes(error.code)) { leaseLost = true; local.abort(); }
@@ -200,6 +279,7 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
             return outcome = { trialId, slot: username, taskId: clientMessageId, ...(threadId ? { threadId } : {}), pass: false, status: 'failed',
               observedTaskStatus: task?.status || null, failureCode, ...(taskFailure ? { taskFailureCode: taskFailure } : {}),
               failures: [...new Set([failureCode, ...(taskFailure ? [taskFailure] : [])])], ...billing, wallElapsedMs: Date.now() - started,
+              stepElapsedMs: turns.filter((turn) => turn.taskId === clientMessageId && Number.isFinite(turn.elapsedMs) && turn.elapsedMs >= 0).map((turn) => turn.elapsedMs),
               inputSha256: digest(sc.prompt), inputBindingSha256: digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments }) };
           } finally {
             clearTimeout(timer); stopHeartbeat(); if (renewing) await renewing;
@@ -229,9 +309,11 @@ export async function runEvaluation({ baseUrl, dataset, mode = 'fixture', slotPa
   if (knownCost !== null) finite(knownCost, 'total known cost');
   const totalEconomicCost = completeCost && usages.every((u) => u.economicCost !== null) ? usages.reduce((s, u) => s + u.economicCost, 0) : null;
   if (totalEconomicCost !== null) finite(totalEconomicCost, 'total economic model cost');
+  const runtimeEvidence = summarizeRuntimeEvidence(allTrials);
   return {
     source: mode === 'live' ? 'live-model' : 'fixture', layer: 'L1', variant, datasetSha256: digest(cases), executionTimeoutMs: timeoutMs, leaseHeartbeatMs: mode === 'live' ? 60000 : null, leaseTtlMs: mode === 'live' ? Math.min(300000, timeoutMs + 30000) : null, liveEvidenceComplete: mode === 'live' && usages.length === allTrials.length, sampleCount: allTrials.length, passed: successful.length, failed: allTrials.length - successful.length,
     p95LatencyMs: allTrials.every((t) => Number.isFinite(t.elapsedMs)) ? percentile(allTrials.map((t) => t.elapsedMs)) : null,
+    ...runtimeEvidence, modelApiCalls: runtimeEvidence.nativeModelApiCalls, modelApiCallsReasonCodes: runtimeEvidence.nativeModelApiCallsReasonCodes,
     totalCost: completeCost ? knownCost : null, knownPartialCost: completeCost ? null : knownCost, knownPartialCurrency: !completeCost && knownCost !== null ? observedUsages[0].currency : null, missingCostTrials: allTrials.length - usages.length, currency: completeCost ? usages[0]?.currency || null : null,
     costBasis: [...new Set(usages.map((u) => u.costBasis))], totalEconomicCost, roiCostAvailable: mode === 'live' && totalEconomicCost !== null && totalEconomicCost > 0,
     costPerValid: successful.length && usages.length === allTrials.length ? usages.reduce((s, u) => s + u.estimatedCost, 0) / successful.length : null,

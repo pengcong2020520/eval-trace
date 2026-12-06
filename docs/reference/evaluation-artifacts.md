@@ -48,6 +48,25 @@ Every dispatched trial retains its `taskId`, available `threadId`, `inputSha256`
 
 `totalCost` and `costPerValid` remain null while any task bill is incomplete. `knownPartialCost` and `knownPartialCurrency` preserve a comparable observed lower bound, while `missingCostTrials` counts incomplete task bills. Partial receipts cannot satisfy `liveEvidenceComplete` or a release baseline. Cleanup reads and cancellation retain the original lease and task identity.
 
+## Runtime telemetry fields
+
+The native provider adds `generationCount` and `telemetry.requests` to each step's `usage` or failed step's `observedUsage`. The runner accepts only nonnegative counts matched to the number of request receipts, fixed status/category labels and numeric composition sizes. A task trial combines its steps into `usage.generationCount`, `usage.cachedInputTokens`, `usage.reasoningTokens` and `usage.telemetry.requests`; `stepElapsedMs` lists observed application turn durations. An incomplete task keeps these in `observedUsage` as a lower bound and cannot produce a complete bill.
+
+| Report field | Calculation and unavailable behavior |
+| --- | --- |
+| `nativeModelApiCalls` | Sum of Tap request attempts only when every trial has a complete count receipt; otherwise null |
+| `modelApiCalls` | Equal to native count in the L1 runner; later live jobs add observed judge calls |
+| `knownPartialNativeModelApiCalls` | Sum of retained count receipts, including failed attempts; null when none were retained |
+| `nativeModelApiCallsReasonCodes` | Empty when complete; `NATIVE_MODEL_API_CALLS_PARTIAL` for incomplete trials or `NATIVE_MODEL_API_CALLS_UNAVAILABLE` for missing receipts |
+| `latencySummary.ttftMs.p50/p95` | Nearest-rank percentiles of requests with an output-text delta; null when no TTFT was observed |
+| `latencySummary.stepExecutionMs.p50/p95/p99` | Nearest-rank percentiles of observed single-turn `elapsedMs`; null when no turn duration was retained |
+| `latencySummary.observedTtftCount/observedStepCount` | Sample counts for those percentiles; `reasonCodes` names absent samples |
+| `tokenEfficiency.cacheHitRate` | `sum(cachedInputTokens) / sum(inputTokens)` across complete trials; null for incomplete subsets or zero input |
+| `tokenEfficiency.reasoningShare` | `sum(reasoningTokens) / sum(outputTokens)` across complete trials; null for incomplete subsets or zero output |
+| `tokenEfficiency.firstRequestComposition` | Size/count categories from the first retained request; null when no valid request receipt exists |
+
+`tokenEfficiency.reasonCodes` distinguishes unavailable cache, reasoning and composition evidence. Composition has only numeric `{characters,items}` entries for instructions, tools and input categories. No request, prompt, credential or tool output body is copied into telemetry. Protocol fixtures exercise this schema but are not live latency or cache samples.
+
 The live security report adds `failureSummary`: sorted `primaryCodes`, separate `accountingCodes` and per-attack `categories` with sample/pass/fail counts. Each failed trial contributes one primary cause. The full per-trial assertions remain authoritative, and summaries do not change the exit status.
 
 ## Calibration records

@@ -38,6 +38,10 @@ export function priceUsage(records, pricing, source = 'live-model') {
   const cost = ((totals.inputTokens - totals.cachedInputTokens) * pricing.inputPerMillion + totals.cachedInputTokens * pricing.cachedInputPerMillion + totals.outputTokens * pricing.outputPerMillion) / 1000000;
   return { ...totals, estimatedCost: cost, currency: pricing.currency, priced: true, source, pricingSource: 'configured-model-rates' };
 }
+function requestTelemetry(requests) {
+  return { requests: requests.map(({ requestIndex, status, ttftMs, elapsedMs, composition }) =>
+    ({ requestIndex, status: status === 'started' ? 'failed' : status, ttftMs, elapsedMs, composition })) };
+}
 export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, model, fastModel = null, billingProvider = null, binaryPath = null, requireIsolation = true,
   runtimeLimit = 4, uidBase = 20001, timeoutMs = 180000, pricing = null, fastPricing = null, usageSource = 'live-model', observability = null, variants = null, catalogue = null, supportsImages = false, modelMetadata = null, maxRequestBytes = null, deltaTimeoutMs = 5000, maxPendingDeltaBytes = 1024 * 1024, maxPendingDeltas = 256, shadowOwnerId = null, extraTools = [], onToolCall = null } = {}) {
   if (!dataDir || !model || !gatewayApiKey || !upstreamBaseUrl) throw new TypeError('Native mode requires dataDir, model and gateway credentials');
@@ -78,6 +82,7 @@ export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, 
   const availableVariants = trustedCatalogue ? [trustedCatalogue.stable, ...Object.keys(configuredVariants).filter((variant)=>variant!==trustedCatalogue.stable)] : Object.keys(configuredVariants);
   if (!availableVariants.length) throw new TypeError('At least one trusted native variant is required');
   const tap = createCapabilityTap({ upstreamBaseUrl, gatewayApiKey, billingProvider, timeoutMs, maxRequestBytes, maxConcurrent: runtimeLimit,
+    onRequest(record) { const runtime = runtimes.get(record.ownerId); if (runtime?.active?.threadId === record.threadId && runtime.active.turnId === record.turnId) runtime.active.requests.push(record); },
     onGeneration(record) { const runtime = runtimes.get(record.ownerId); if (runtime?.active?.threadId === record.threadId && runtime.active.turnId === record.turnId) runtime.active.generations.push(record); } });
   async function directory(target, { owner = 0, gid = owner, mode = 0o711 } = {}) {
     await mkdir(target, { recursive: true, mode });
@@ -218,7 +223,7 @@ export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, 
       observation = input.observationContext || observability.startStep({ ownerId, threadId, step, reviseCount: input.reviseCount, agentHash: runtime.agentHash, environment: ownerId === shadowOwnerId ? 'shadow' : usageSource === 'live-model' ? 'production' : 'native-protocol-fixture', queuedAtMs: input.queuedAtMs, previousTrace: input.previousTrace, input: { prompt: input.prompt, attachments: attachments.map(({ path, sha256 }) => ({ path, sha256 })) } });
       observation.setVersion?.(runtime.agentHash);
       const controller = new AbortController();
-      const completed = new Promise((resolve, reject) => { active = { threadId: thread, applicationThreadId: threadId, taskId, turnId: null, controller, observation, attachments:boundAttachments, selectedModel, maxOutputTokens, onDelta:input.onDelta, deltaStreams:new Map(), deltaChain:Promise.resolve(), pendingDeltaBytes:0, pendingDeltas:0, deltaAccepting:true, tools: [], answers: new Map(), generations: [], resolve, reject }; });
+      const completed = new Promise((resolve, reject) => { active = { threadId: thread, applicationThreadId: threadId, taskId, turnId: null, controller, observation, attachments:boundAttachments, selectedModel, maxOutputTokens, onDelta:input.onDelta, deltaStreams:new Map(), deltaChain:Promise.resolve(), pendingDeltaBytes:0, pendingDeltas:0, deltaAccepting:true, tools: [], answers: new Map(), requests: [], generations: [], resolve, reject }; });
       completed.catch(() => {});
       runtime.active = active;
       const stop = (error) => { controller.abort(); active.unbind?.(); active.reject(error); if (active.turnId) void runtime.connection.request('turn/interrupt', { threadId: thread, turnId: active.turnId }).catch(() => {}); };
@@ -235,11 +240,22 @@ export function createNativeProvider({ dataDir, upstreamBaseUrl, gatewayApiKey, 
       const text = [...active.answers.values()].join('\n');
       if (!text.trim()) throw Object.assign(new Error('Native completion was empty'), { code: 'NATIVE_OUTPUT_EMPTY' });
       const modelSource = input.selectedModel ? `selected-model/${scene}-cap` : scene === 'fast' ? 'fast-scene' : 'quality-scene';
-      const usage = { ...priceUsage(active.generations, selectedModel === fastModel ? fastPricing : pricing, usageSource), variant: runtime.variant, selectedModel, modelSource, maxOutputTokens, observedModels:[...new Set(active.generations.map((record)=>record.model))] };
+      const measured = priceUsage(active.generations, selectedModel === fastModel ? fastPricing : pricing, usageSource);
+      const completeRequests = active.generations.length === active.requests.length && active.requests.every((record) => record.status === 'completed');
+      const usage = { ...measured, ...(completeRequests ? {} : { observedCost: measured.estimatedCost, observedCurrency: measured.currency,
+        estimatedCost: null, currency: null, priced: false, accountingComplete: false, observedGenerationCount: active.generations.length }),
+        generationCount: active.requests.length, telemetry: requestTelemetry(active.requests), variant: runtime.variant, selectedModel, modelSource, maxOutputTokens,
+        observedModels:[...new Set(active.generations.map((record)=>record.model))] };
       const trace = ownsObservation ? observation.end({ output: text }) : { traceId: observation.traceId, spanId: observation.spanId }; observation = null;
       return { text: observability.redactor.text(text), tools: active.tools, usage, selectedModel, modelSource, observation: trace, variant: runtime.variant, agentHash: runtime.agentHash, nativeThreadId: thread, nativeTurnId: turn.id };
     } catch (error) {
-      if(active?.generations?.length){try{const measured=priceUsage(active.generations,active.selectedModel===fastModel?fastPricing:pricing,usageSource);error.observedUsage={...measured,observedCost:measured.estimatedCost,observedCurrency:measured.currency,estimatedCost:null,currency:null,priced:false,accountingComplete:false,observedGenerationCount:active.generations.length};}catch{}}
+      if(active?.requests?.length){
+        let measured = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, reasoningTokens: 0, estimatedCost: null, currency: null };
+        if(active.generations.length) try { measured = priceUsage(active.generations,active.selectedModel===fastModel?fastPricing:pricing,usageSource); } catch {}
+        error.observedUsage = { ...measured, observedCost: measured.estimatedCost, observedCurrency: measured.currency, estimatedCost: null, currency: null, priced: false,
+          source: usageSource, variant: runtime.variant, accountingComplete: false, observedGenerationCount: active.generations.length,
+          generationCount: active.requests.length, telemetry: requestTelemetry(active.requests) };
+      }
       if (observation && ownsObservation) error.observation = observation.end({ status: 'ERROR', error });
       if (runtime && (error.uncertain || runtime.connection.failure)) { await runtime.close(); runtimes.delete(ownerId); }
       throw error;

@@ -71,6 +71,23 @@ test('waterfall protocol fixture preserves hierarchy, timing gaps and payload in
   await page.locator('#trace-inspector').screenshot({ path: testInfo.outputPath('execution-waterfall.png') });
 });
 
+test('evaluation run detail displays request count and cache evidence', async ({ page }) => {
+  await login(page, 'admin');
+  await page.route('**/admin/evals', route => route.request().method() === 'GET'
+    ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ source: 'synthetic-protocol-fixture',
+      capabilities: {}, pareto: { available: false, reasonCodes: ['FIXTURE_ONLY'] }, runs: [{ id: 'telemetry-fixture', stage: 'L2', status: 'passed',
+        source: 'synthetic-protocol-fixture', sampleCount: 1, passed: 1, failed: 0, modelApiCalls: 7, nativeModelApiCalls: 5, judgeApiCalls: 2,
+        tokenEfficiency: { cacheHitRate: .25 }, costBasis: 'fixture' }] }) }) : route.continue());
+  await page.getByRole('button', { name: 'Evaluation & rollout', exact: true }).click();
+  await page.getByRole('button', { name: 'Refresh evidence', exact: true }).click();
+  const detail = page.locator('#eval-runs details').filter({ hasText: 'telemetry-fixture' });
+  await expect(detail).toHaveCount(1);
+  await detail.locator('summary').click();
+  await expect(detail.locator('pre')).toContainText('"Model API calls": 7');
+  await expect(detail.locator('pre')).toContainText('"Native API calls": 5');
+  await expect(detail.locator('pre')).toContainText('"Cache hit rate": "25.0%"');
+});
+
 test('real console APIs provide traces, hash-bound preview/adoption, exports and zero-evidence release locks', async ({ page, context, baseURL }, testInfo) => {
   const errors = []; page.on('pageerror', (error) => errors.push(error.message));
   await login(page, 'alice');

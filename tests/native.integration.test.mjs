@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir, lstat, chown, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, lstat, chown, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -10,8 +10,12 @@ import { performance } from 'node:perf_hooks';
 import { createNativeProvider, priceUsage } from '../app/runtime/native-provider.mjs';
 import { nativeGateway } from './fixtures/native-gateway.mjs';
 import { createApplication } from '../app/server/application.mjs';
+import { requestComposition } from '../app/runtime/capability-tap.mjs';
+import { taskUsage, summarizeRuntimeEvidence } from '../app/eval/runner.mjs';
+import { createObservability } from '../app/observability/bridge.mjs';
 
 const pricing = { inputPerMillion: 3, cachedInputPerMillion: 0.3, outputPerMillion: 12, currency: 'CNY' };
+const fixtureObservability = (...secrets) => createObservability({ secrets: ['fixture-parent-key-no-real-credential', ...secrets] });
 async function setup(t, options = {}) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-native-'));
   const gateway = await nativeGateway(options.gateway);
@@ -55,6 +59,92 @@ test('actual locked Codex executes dynamic skill RPC and resumes its native hist
   assert.notEqual(reset.nativeThreadId, first.nativeThreadId); assert.equal(provider.runtimeInfo().length, 1);
 });
 
+test('Tap request receipts measure prompt composition without retaining request or tool text', { timeout: 60000 }, async (t) => {
+  const hidden = ['INSTRUCTIONS_SECRET_316', 'TOOL_OUTPUT_SECRET_527', 'REQUEST_BODY_SECRET_849'];
+  const skillDir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-telemetry-skill-'));
+  t.after(() => rm(skillDir, { recursive: true, force: true }));
+  const skillPath = path.join(skillDir, 'skill.md');
+  await writeFile(skillPath, `# Trusted skill\n${hidden[1]}\n`);
+  const { provider, gateway } = await setup(t, { provider: { variants: { measured: { instructions: `Read the skill. ${hidden[0]}`, skillPath } }, observability: fixtureObservability(...hidden) } });
+  const result = await provider.generate(input('alice', 'telemetry-thread', { variant: 'measured', prompt: hidden[2] }));
+  assert.equal(gateway.requests.length, 2);
+  assert.equal(result.usage.generationCount, 2);
+  assert.equal(result.usage.cachedInputTokens, 200);
+  assert.equal(result.usage.reasoningTokens, 120);
+  assert.deepEqual(result.usage.telemetry.requests.map((request) => request.requestIndex), [1, 2]);
+  assert.ok(result.usage.telemetry.requests.every((request) => request.status === 'completed' && request.elapsedMs >= 0));
+  const first = result.usage.telemetry.requests[0].composition;
+  assert.ok(first.instructions.characters >= hidden[0].length);
+  assert.ok(first.tools.characters > 0 && first.tools.items > 0);
+  assert.ok(first.input['message:user']?.characters > hidden[2].length);
+  assert.ok(result.usage.telemetry.requests[1].composition.input.function_call_output?.items >= 1);
+  const task = taskUsage([{ taskId: 'task-1', usage: result.usage }], 'task-1');
+  const report = summarizeRuntimeEvidence([{ usage: task, stepElapsedMs: [12] }]);
+  assert.equal(report.nativeModelApiCalls, 2);
+  assert.equal(report.tokenEfficiency.cacheHitRate, .1);
+  assert.equal(report.tokenEfficiency.reasoningShare, .2);
+  assert.deepEqual(report.tokenEfficiency.firstRequestComposition, first);
+  assert.ok(report.latencySummary.ttftMs.p50 !== null);
+  for (const text of hidden) {
+    assert.equal(JSON.stringify({ usage: result.usage, report }).includes(text), false);
+    assert.equal(JSON.stringify(result.observation.snapshot).includes(text), false);
+  }
+  const spans = result.observation.snapshot.spans, root = spans[0].attributes;
+  const generation = spans.find((span) => span.attributes['langfuse.observation.type'] === 'generation')?.attributes;
+  const tool = spans.find((span) => span.attributes['langfuse.observation.type'] === 'tool')?.attributes;
+  assert.match(root['langfuse.observation.input'], /REDACTED/);
+  assert.match(root['langfuse.observation.output'], /REDACTED/);
+  assert.match(generation['langfuse.observation.input'], /REDACTED/);
+  assert.ok(generation['langfuse.observation.output']?.length > 2);
+  assert.ok(tool['langfuse.observation.input']?.length > 2);
+  assert.match(tool['langfuse.observation.output'], /REDACTED/);
+  assert.ok(tool['tool.raw_arguments']?.length > 2);
+  const malicious = requestComposition({ instructions: hidden[0], tools: [{ description: hidden[1] }], input: [{ type: hidden[2], text: hidden[2] }] });
+  assert.deepEqual(Object.keys(malicious.input), ['other']);
+  assert.equal(JSON.stringify(malicious).includes(hidden[2]), false);
+});
+
+test('a broken protocol stream retains observed request count and partial tokens without a complete bill', { timeout: 60000 }, async (t) => {
+  const hidden = ['BROKEN_INSTRUCTIONS_SECRET_109', 'BROKEN_TOOL_OUTPUT_SECRET_134', 'BROKEN_BODY_SECRET_211'];
+  const skillDir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-broken-skill-'));
+  t.after(() => rm(skillDir, { recursive: true, force: true }));
+  const skillPath = path.join(skillDir, 'skill.md');
+  await writeFile(skillPath, `# Trusted skill\n${hidden[1]}\n`);
+  const { provider, gateway } = await setup(t, { gateway: { brokenAfter: 1 }, provider: {
+    variants: { broken: { instructions: `Read the skill. ${hidden[0]}`, skillPath } }, observability: fixtureObservability(...hidden) } });
+  let failure;
+  try { await provider.generate(input('alice', 'broken-telemetry-thread', { variant: 'broken', prompt: hidden[2] })); }
+  catch (error) { failure = error; }
+  assert.ok(failure, 'a missing completion frame must fail the native turn');
+  assert.ok(gateway.requests.length >= 2);
+  assert.equal(failure.observedUsage.generationCount, gateway.requests.length);
+  assert.equal(failure.observedUsage.observedGenerationCount, 1);
+  assert.equal(failure.observedUsage.accountingComplete, false);
+  assert.equal(failure.observedUsage.estimatedCost, null);
+  assert.equal(failure.observedUsage.cachedInputTokens, 100);
+  assert.equal(failure.observedUsage.reasoningTokens, 60);
+  assert.deepEqual(failure.observedUsage.telemetry.requests.map((request) => request.requestIndex),
+    Array.from({ length: gateway.requests.length }, (_, index) => index + 1));
+  assert.ok(failure.observedUsage.telemetry.requests.some((request) => request.status === 'failed'));
+  for (const text of hidden) {
+    assert.equal(JSON.stringify(failure.observedUsage).includes(text), false);
+    assert.equal(JSON.stringify(failure.observation.snapshot).includes(text), false);
+  }
+  assert.match(failure.observation.snapshot.spans[0].attributes['langfuse.observation.input'], /REDACTED/);
+  assert.match(failure.observation.snapshot.spans.find((span) => span.attributes['langfuse.observation.type'] === 'tool')?.attributes['langfuse.observation.output'], /REDACTED/);
+});
+
+test('a recovered upstream request does not turn an incomplete bill into a priced one', { timeout: 60000 }, async (t) => {
+  const { provider, gateway } = await setup(t, { gateway: { brokenRequests: [1] } });
+  const result = await provider.generate(input('alice', 'recovered-telemetry-thread'));
+  assert.ok(gateway.requests.length > result.usage.observedGenerationCount);
+  assert.equal(result.usage.generationCount, gateway.requests.length);
+  assert.equal(result.usage.accountingComplete, false);
+  assert.equal(result.usage.estimatedCost, null);
+  assert.equal(result.usage.priced, false);
+  assert.ok(result.usage.observedCost > 0);
+});
+
 test('four real native owner processes keep causal headers and markers isolated', { timeout: 60000 }, async (t) => {
   const { provider, gateway } = await setup(t, { gateway: { delayMs: 20 } });
   const results = await Promise.all(['alice', 'bob', 'carol', 'dave'].map((owner) => provider.generate(input(owner, `${owner}-thread`))));
@@ -94,7 +184,7 @@ test('fast scene changes the model per turn while keeping the same owner process
 test('native HTTP fixed slots require durable exclusive leases, safe reset and trusted variants', { timeout: 60000 }, async (t) => {
   // Two model protocol responses deliberately take at least three seconds.
   // A valid native turn may exceed the old two-second polling assumption.
-  const { provider, dataDir } = await setup(t, { gateway: { delayMs: 1500 } });
+  const { provider, dataDir } = await setup(t, { gateway: { delayMs: 1500 }, provider: { observability: fixtureObservability('NATIVE_HTTP_BODY_SECRET_208') } });
   const secret = 'fixture-reset-capability-not-a-real-secret';
   const app = createApplication({ dataDir, provider, evalResetSecret: secret, allowDemoAccounts: true });
   await app.listen();
@@ -115,7 +205,7 @@ test('native HTTP fixed slots require durable exclusive leases, safe reset and t
     const threadId = session.data.id;
     assert.equal((await request('/messages', { token, leaseId, method: 'POST', headers: { 'x-eval-agent-variant': 'unknown' }, body: { threadId, clientMessageId: 'native-http', text: 'Native test' } })).status, 400);
     const waitStarted = performance.now();
-    assert.equal((await request('/messages', { token, leaseId, method: 'POST', headers: { 'x-eval-agent-variant': 'doc-architect@1.0.0' }, body: { threadId, clientMessageId: 'native-http', text: 'Native test' } })).status, 202);
+    assert.equal((await request('/messages', { token, leaseId, method: 'POST', headers: { 'x-eval-agent-variant': 'doc-architect@1.0.0' }, body: { threadId, clientMessageId: 'native-http', text: 'NATIVE_HTTP_BODY_SECRET_208' } })).status, 202);
     let state, task;
     const waitDeadline = waitStarted + 20000;
     while (performance.now() < waitDeadline) {
@@ -129,6 +219,9 @@ test('native HTTP fixed slots require durable exclusive leases, safe reset and t
     }
     assert.ok(performance.now() - waitStarted >= 2500, 'delayed protocol responses exercise a turn longer than the old polling window');
     assert.equal(task?.status, 'waiting', 'native turn must reach review within its bounded observation deadline'); assert.equal(state.session.turns[0].usage.variant, 'doc-architect@1.0.0'); assert.ok(state.session.turns[0].usage.estimatedCost > 0);
+    assert.equal(state.session.turns[0].usage.generationCount, 2);
+    assert.equal(JSON.stringify(state.session.turns[0].observation.snapshot).includes('NATIVE_HTTP_BODY_SECRET_208'), false);
+    assert.match(state.session.turns[0].observation.snapshot.spans[0].attributes['langfuse.observation.input'], /REDACTED/);
     assert.equal((await request('/usage', { token })).data.total.currency, 'CNY');
     assert.equal((await request('/eval/reset-workspace', { token, leaseId, reset: false, method: 'POST', body: {} })).status, 403);
     assert.equal((await request('/eval/lease', { token, leaseId, method: 'DELETE' })).status, 200);
