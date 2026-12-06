@@ -20,6 +20,7 @@
     "docs:check": "node scripts/docs-check.mjs",
     "test:deploy": "node scripts/package-smoke.mjs",
     "eval:pack-upgrade": "node app/scripts/eval-pack-upgrade.mjs",
+    "eval:optimize": "node --env-file-if-exists=.env app/scripts/eval-optimize.mjs",
     "verify": "npm run check && npm test && npm run smoke && npm run test:e2e && npm run eval:offline && npm run eval:meta && npm run docs:check && npm run test:deploy",
     "observability:prepare": "node scripts/prepare-observability.mjs"
   },
