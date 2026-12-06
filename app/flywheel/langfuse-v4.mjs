@@ -1,6 +1,6 @@
 import { identifier, number, snapshotJson } from '../data/contracts.mjs';
 
-const localHosts = new Set(['localhost', '127.0.0.1', '[::1]', 'langfuse-web', 'collector']);
+const localHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 function problem(code, { status, permanent = false } = {}) {
   return Object.assign(new Error(code), { code, ...(status ? { status } : {}), permanent });
 }

@@ -35,4 +35,8 @@ An interrupted execution becomes `unconfirmed` rather than completed. Inspect th
 
 ## Documentation gate reports a stale translation
 
-Update the Chinese mirror from the English source and refresh its source SHA-256 comment. The gate verifies structure and baseline as well as links and commands.
+Update the Chinese mirror from the English source. The gate checks heading structure, links, source paths, documented environment variables and runnable quickstart commands.
+
+## SQLite or outbox delivery is delayed
+
+Check that the data directory is writable on a local filesystem and that only one application owns it. The `/admin/flywheel` `factDeliveryPending` counter shows queued journal facts; the outbox counters distinguish pending delivery from completed and dead items. Verify the configured Langfuse/OTLP endpoints and credentials before retrying external delivery. Local task completion does not require a remote telemetry service.

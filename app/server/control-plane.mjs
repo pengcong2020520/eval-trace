@@ -18,8 +18,8 @@ export function createControlPlane({ dataDir, db, provider, services = null, tok
   db.exec(`CREATE TABLE IF NOT EXISTS platform_journal(id INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT NOT NULL,method TEXT NOT NULL,payload TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued',code TEXT);
     CREATE TABLE IF NOT EXISTS platform_audit(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL,action TEXT NOT NULL,payload TEXT NOT NULL,created_ms INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS artifact_adoptions(owner_id TEXT NOT NULL,task_id TEXT NOT NULL,path TEXT NOT NULL,sha256 TEXT NOT NULL,distance REAL,method TEXT NOT NULL,created_ms INTEGER NOT NULL,PRIMARY KEY(owner_id,task_id,path));`);
-  for (const [name, type] of [['agent_hash','TEXT'],['experiment_id','TEXT'],['proposal_json','TEXT'],['scene','TEXT']]) if (!all('PRAGMA table_info(tasks)').some(column => column.name === name)) db.exec(`ALTER TABLE tasks ADD COLUMN ${name} ${type}`);
-  let draining = null, ready = false, stopped = false,maintenance=null;const shadowRuns=new Set();
+  for (const [name, type] of [['agent_hash','TEXT'],['proposal_json','TEXT'],['scene','TEXT']]) if (!all('PRAGMA table_info(tasks)').some(column => column.name === name)) db.exec(`ALTER TABLE tasks ADD COLUMN ${name} ${type}`);
+  let draining = null, ready = false, stopped = false, maintenance = null;
   const mode = provider.mode || 'replay';
   const agentId = provider.catalogue?.agentId || provider.agentId || 'doc-architect';
   const fallbackHash = hash(JSON.stringify({ id: agentId, version: '1.0.0', mode, requiredSkills: provider.requiredSkills || [] }));
@@ -47,8 +47,8 @@ export function createControlPlane({ dataDir, db, provider, services = null, tok
   function sessionFact(session) { queue(session.owner_id, 'recordSession', { id: session.id, name: session.name }); }
   function taskFact(task) {
     const result = parsed(task.result_json);const receipts=all('SELECT result_json FROM turns WHERE owner_id=? AND task_id=?',task.owner_id,task.id).map(row=>parsed(row.result_json).usage);const accountingComplete=receipts.length>0 && receipts.every(usage=>usage && usage.priced!==false && Number.isFinite(usage.estimatedCost) && ['CNY','USD'].includes(usage.currency));
-    queue(task.owner_id, 'recordTask', { taskId: task.id, threadId: task.session_id, variant: task.agent_variant || `${agentId}@1.0.0`, agentHash: task.agent_hash || fallbackHash, experimentId: task.experiment_id || null,
-      accountingComplete,status: task.status === 'proposed' ? 'queued' : task.status, isSeed: false, isEval: /^eval_slot_/.test(q('SELECT username FROM users WHERE id=?',task.owner_id)?.username || ''), isShadow: false,
+    queue(task.owner_id, 'recordTask', { taskId: task.id, threadId: task.session_id, variant: task.agent_variant || `${agentId}@1.0.0`, agentHash: task.agent_hash || fallbackHash,
+      accountingComplete,status: task.status === 'proposed' ? 'queued' : task.status, isSeed: false, isEval: /^eval_slot_/.test(q('SELECT username FROM users WHERE id=?',task.owner_id)?.username || ''),
       createdAt: new Date(task.created_ms).toISOString(), finishedAt: ['completed','failed','cancelled'].includes(task.status) ? new Date(task.updated_ms).toISOString() : null,
       elapsedMs: all('SELECT elapsed_ms FROM turns WHERE owner_id=? AND task_id=?', task.owner_id, task.id).reduce((sum,row)=>sum+row.elapsed_ms,0), reviseCount: task.revise_count, contractPassed: task.status === 'completed' ? result.checks?.every(check=>check.passed === true) === true : null });
   }
@@ -60,7 +60,7 @@ export function createControlPlane({ dataDir, db, provider, services = null, tok
   function turnFact(turn) {
     queue(turn.owner_id,'recordTurn',{id:turn.id,taskId:turn.task_id,traceId:turn.trace_id,stepIndex:turn.step_index,elapsedMs:turn.elapsed_ms,snapshot:snapshot(turn)});
     const usage = parsed(turn.result_json).usage;
-    if (usage && Number.isFinite(usage.estimatedCost) && ['CNY','USD'].includes(usage.currency)) queue(turn.owner_id,'recordUsage',{id:turn.id,taskId:turn.task_id,cost:usage.estimatedCost,currency:usage.currency,priceKnown:true,source:mode==='replay'?'fixture':'live',isShadow:false});
+    if (usage && Number.isFinite(usage.estimatedCost) && ['CNY','USD'].includes(usage.currency)) queue(turn.owner_id,'recordUsage',{id:turn.id,taskId:turn.task_id,cost:usage.estimatedCost,currency:usage.currency,priceKnown:true,source:mode==='replay'?'fixture':'live'});
   }
   function event(owner, taskId, type, key = type, extra = {}) { queue(owner,'recordEvent',{taskId,type,key,...extra}); }
   function budget(owner) {
@@ -75,33 +75,21 @@ export function createControlPlane({ dataDir, db, provider, services = null, tok
     return {period:'today-UTC',unaccountedTurns:missingUsage+items.filter(item=>item.priced===false).length,inputTokens,outputTokens,limitTokens:tokenLimit,percent:Math.min(100,Math.round(total/tokenLimit*1000)/10),exceeded:total>=tokenLimit,downgraded:total>=tokenLimit*0.8 && !!provider.fastModel,cashCost,currency:currencies.length===1?currencies[0]:mode==='replay'?'CNY':null,
       cashCostSource:mode==='replay'?'protocol-fixture':'observed-gateway-usage',listCost:missingUsage===0 && list.length && list.every(Number.isFinite)?list.reduce((a,b)=>a+b,0):null,reportedAllowance:missingUsage===0 && allowances.length && allowances.every(Number.isFinite)?allowances.reduce((a,b)=>a+b,0):null,subscriptionAllocation:null};
   }
-  async function binding(owner, forcedVariant = null) {
-    const list=versions(); let resolved;
-    if (!forcedVariant && await services.store.loadPolicy(agentId)) resolved=await services.rollout.resolve({agentId,ownerId:owner});
-    const selected=list.find(item=>(item.variant || item.version || item.id)===(forcedVariant || resolved?.variant)) || list[0];
-    return {variant:forcedVariant || resolved?.variant || selected?.variant || selected?.version || selected?.id || null,agentHash:resolved?.agentHash || selected?.hash || fallbackHash,experimentId:resolved?.experimentId || null};
+  async function binding(_owner, forcedVariant = null) {
+    const list = versions();
+    const selected = forcedVariant ? list.find(item => (item.variant || item.version || item.id) === forcedVariant) : list[0];
+    if (forcedVariant && !selected) problem('INVALID_VARIANT', 400);
+    return { variant: selected?.variant || selected?.version || selected?.id || null, agentHash: selected?.hash || fallbackHash };
   }
   async function beforeDispatch(task) {
     const delivered=await drain(); if (!delivered.ready) problem('FACT_DELIVERY_PENDING',503);
     const current=budget(task.owner_id); if(current.exceeded) problem('BUDGET_EXHAUSTED',429);
-    if (await services.store.loadPolicy(agentId)) {await checkGuardrails();await services.rollout.assertDispatchAllowed({agentId,agentHash:task.agent_hash || fallbackHash});}
     return current.downgraded?'fast':'quality';
   }
-  async function rolloutView() {
-    const policy=await services.store.loadPolicy(agentId); const registered=versions();
-    return {policy:policy ? await services.rollout.policy(agentId):null,versions:registered,availableStages:policy ? [{stage:policy.mode==='off'?'shadow':policy.mode==='shadow'?'canary':policy.weight===5?'20%':'ab_50_50',available:policy.mode==='off' && !!services.shadow,reasonCodes:policy.mode==='off' && services.shadow?[]:[services.shadow?'SERVER_DWELL_AND_SAMPLE_GATE':'SHADOW_EXECUTOR_NOT_CONFIGURED']}]:[],guardrails:{source:services.mode,configured:true,dispatchEnforced:true},source:services.mode};
-  }
-  async function abView() {
-    const policy=await services.store.loadPolicy(agentId); if(!policy) return {status:'unavailable',canPromote:false,reasonCodes:['ROLLOUT_POLICY_MISSING'],arms:[],provenance:services.mode};
-    try {const report=await services.rollout.evidence(agentId);return {...report,status:'measured',reasonCodes:report.canPromote?[]:['AB_NOT_SIGNIFICANT_OR_ROI_REGRESSED']};}
-    catch(error) {const tasks=await services.store.cohort(agentId);return {status:'insufficient',canPromote:false,reasonCodes:[error.code || 'AB_EVIDENCE_UNAVAILABLE'],arms:[policy.stableVersion,policy.canaryVersion].map(variant=>({variant,tasks:tasks.filter(task=>task.variant===variant && !task.isEval && !task.isShadow).length,users:new Set(tasks.filter(task=>task.variant===variant && !task.isEval && !task.isShadow).map(task=>task.ownerId)).size,cost:null,adopted:null})),provenance:services.mode,minUsersPerArm:policy.minUsersPerArm};}
-  }
-  function startShadow(task){if(!services.shadow || stopped)return;const work=(async()=>{await drain();const routing=await services.rollout.resolve({agentId,ownerId:task.owner_id});if(!routing.shadowHash)return;const files=parsed(task.attachments_json,[]);const result=await services.shadow.run({sourceOwnerId:task.owner_id,taskId:task.id,inputSnapshot:{text:task.prompt,files},canaryHash:routing.shadowHash});audit(task.owner_id,'shadow_finished',{ran:result.ran,reason:result.reason || null});})().catch(error=>audit(task.owner_id,'shadow_failed',{code:error.code || 'SHADOW_FAILED'}));shadowRuns.add(work);void work.finally(()=>shadowRuns.delete(work));}
-  async function checkGuardrails(){const actor=q("SELECT id FROM users WHERE role='admin'");if(!actor)return;const policy=await services.store.loadPolicy(agentId);if(!policy)return;try{return await services.guardrails.check(agentId,{id:actor.id,role:'admin'});}catch(error){if(error.code==='GUARDRAIL_PROVENANCE_UNKNOWN'){const rollback=services.rollout.emergencyRollback({agentId,actor:{id:actor.id,role:'admin'},reason:'guardrail_provenance_unknown'});void rollback.persistence;audit(actor.id,'guardrail_provenance_halt',{code:error.code});return {checked:false,reason:error.code};}throw error;}}
-  const timer=setInterval(()=>{if(!stopped && !maintenance){maintenance=drain().then(async()=>{await services.rollout.flushRollbacks();await checkGuardrails();if(services.worker)await Promise.all(all('SELECT id FROM users').map(row=>services.worker.pollOwner(row.id)));}).catch(()=>{}).finally(()=>{maintenance=null;});}},1000);timer.unref();
-  return {services,agentId,redactor,queue,drain,audit,startShadow,sessionFact,taskFact,turnFact,event,snapshot,budget,binding,beforeDispatch,versions,rolloutView,abView,
+  const timer=setInterval(()=>{if(!stopped && !maintenance){maintenance=drain().then(async()=>{if(services.worker)await Promise.all(all('SELECT id FROM users').map(row=>services.worker.pollOwner(row.id)));}).catch(()=>{}).finally(()=>{maintenance=null;});}},1000);timer.unref();
+  return {services,agentId,redactor,queue,drain,audit,sessionFact,taskFact,turnFact,event,snapshot,budget,binding,beforeDispatch,versions,
     async ready(){if(ready)return;await services.ready();for(const session of all('SELECT * FROM sessions')) sessionFact(session);for(const task of all('SELECT * FROM tasks'))taskFact(task);for(const turn of all('SELECT * FROM turns'))turnFact(turn);
-      const synced=await drain();if(!synced.ready)problem('FACT_DELIVERY_PENDING',503);const registered=versions();if(registered.length>=2 && !await services.store.loadPolicy(agentId)){const actor=q("SELECT id FROM users WHERE role='admin'");await services.configureRollout({id:actor.id,role:'admin'},{agentId,currency:provider.billingProvider==='opencode-go'?'USD':'CNY',experimentId:randomUUID(),stableHash:registered[0].hash,canaryHash:registered[1].hash,stableVersion:registered[0].variant || registered[0].version,canaryVersion:registered[1].variant || registered[1].version});}ready=true;},
+      const synced=await drain();if(!synced.ready)problem('FACT_DELIVERY_PENDING',503);ready=true;},
     workbench(owner,viewer,activeOwners){const info=provider.runtimeInfo?.() || [];const latest=all('SELECT result_json FROM turns WHERE owner_id=? ORDER BY created_ms DESC LIMIT 1',owner).map(row=>parsed(row.result_json))[0];return {viewer,mode,storageMode:services.mode,agent:{id:agentId,version:latest?.variant || versions()[0]?.version || '1.0.0',hash:latest?.agentHash || versions()[0]?.hash || fallbackHash},selectedModel:latest?.selectedModel || provider.model || null,modelSource:latest?.modelSource || (mode==='replay'?'protocol-fixture':'configured-quality'),runtime:{activeOwners,limit:4,uid:info.find(row=>row.ownerId===owner)?.uid ?? null,isolationVerified:provider.sandbox==='linux-uid-read-only-native',isolation:provider.sandbox || 'directory-and-auth-demo'},budget:budget(owner),capabilities:{proposals:true,previews:true,adoption:true}};},
     traces(session){return all('SELECT * FROM turns WHERE session_id=? AND owner_id=? ORDER BY created_ms,rowid',session.id,session.owner_id).map(turn=>({turnId:turn.id,taskId:turn.task_id,stepIndex:turn.step_index,traceId:turn.trace_id,spanId:turn.span_id,links:turn.previous_trace_id?[{traceId:turn.previous_trace_id,spanId:turn.previous_span_id}]:[],elapsedMs:turn.elapsed_ms,queueWaitMs:parsed(turn.result_json).observation?.snapshot?.spans?.[0]?.attributes?.['latency.queue_wait_ms'] ?? null,source:mode==='replay'?'protocol-fixture':'observed-native-execution',snapshot:snapshot(turn),truncated:snapshot(turn).truncated,reasoningMode:snapshot(turn).spans?.some(span=>span.attributes?.['gen_ai.reasoning.mode']==='summary')?'summary':'unavailable'}));},
     async flywheel(){const boxes=(await Promise.all(all('SELECT id FROM users').map(row=>services.store.outbox(row.id)))).flat();return {source:services.mode,signals:q('SELECT COUNT(*) AS n FROM feedback').n,queuedForReview:q('SELECT COUNT(*) AS n FROM triage').n,annotated:q("SELECT COUNT(*) AS n FROM triage WHERE status='annotated'").n,savedRegressionCases:q('SELECT COUNT(*) AS n FROM cases').n,committedRepositoryAssertions:null,factDeliveryPending:q("SELECT COUNT(*) AS n FROM platform_journal WHERE status='queued'").n,outbox:{queued:boxes.filter(row=>row.status==='queued').length,running:boxes.filter(row=>row.status==='running').length,completed:boxes.filter(row=>row.status==='completed').length,dead:boxes.filter(row=>row.status==='dead').length,hydrated:boxes.filter(row=>row.hydrated).length},observability:provider.observability?.counters || null};},
@@ -109,7 +97,7 @@ export function createControlPlane({ dataDir, db, provider, services = null, tok
       stopped=true;clearInterval(timer);
       try {
         // Settle every started operation even when another drain already failed.
-        const pending=await Promise.allSettled([maintenance,draining,...shadowRuns]);
+        const pending=await Promise.allSettled([maintenance,draining]);
         const failed=pending.find(result=>result.status==='rejected');
         if(failed)throw failed.reason;
         await drain();

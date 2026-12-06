@@ -4,6 +4,9 @@ Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Use built-in SQLite for all durable facts and optional outbox delivery; remove PostgreSQL and application Compose deployment files.
+- Retain independent-user A/B and guardrail analysis as standalone evaluation helpers while removing the rollout and shadow runtime controls.
+- Keep the three console views; Evaluation now shows gates, Pareto evidence and flywheel/outbox state.
 - Hold exclusive local application ownership through startup recovery and every shutdown cleanup path.
 - Add a Diagnostics waterfall from recorded span timings, hierarchy and unavailable-value labels.
 - Preserve evaluation failure causes and verified partial usage; add offline artifact admission checks with zero network calls.

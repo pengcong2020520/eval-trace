@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApplication } from '../app/server/application.mjs';
 import { createServices } from '../app/data/services.mjs';
-import { RuntimeCapacity } from '../app/rollout/shadow.mjs';
+import { RuntimeCapacity } from '../app/data/services.mjs';
 
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(operation,predicate,label='condition',timeoutMs=5000){const started=performance.now();let value;while(performance.now()-started<timeoutMs){value=await operation();if(predicate(value))return value;await delay(5);}assert.fail(`${label} timed out: ${JSON.stringify(value)}`);}

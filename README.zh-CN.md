@@ -10,17 +10,17 @@
 
 ## 它能做什么
 
-Eval Trace 把身份认证、任务执行、人工审核、追踪诊断、可执行评测和受控灰度连在一起。自带的 `doc-architect` 只是可替换示例；版本化 Agent 在 `agent.json` 声明自己的技能。默认回放使用手写协议夹具，无需模型 Key。
+Eval Trace 把身份认证、任务执行、人工审核、追踪诊断、可执行评测和持久反馈循环连在一起。自带的 `doc-architect` 只是可替换示例；版本化 Agent 在 `agent.json` 声明自己的技能。默认回放使用手写协议夹具，无需模型 Key。
 
 ```mermaid
 flowchart LR
   U[任务和文本参考] --> W[工作台：提纲 → 审核 → 产物]
   W --> D[诊断台：追踪与反馈]
-  D --> E[评测与灰度：回归门禁]
-  E --> V[版本决策]
+  D --> E[评测：回归门禁与 Pareto 证据]
+  E --> F[反馈循环：审核案例与 outbox]
 ```
 
-原生模式使用固定版本的 Codex、独立用户隔离和认证模型网关。PostgreSQL 事实数据、Langfuse 投递与 Go 账单是可选集成路径。回放夹具验证契约，不代表真实模型样本或已校准的质量分数。
+原生模式使用固定版本的 Codex、独立用户隔离和认证模型网关。本地持久数据使用内置 SQLite；OTLP/Langfuse 投递与 Go 账单仍可按需集成。回放夹具验证契约，不代表真实模型样本或已校准的质量分数。
 
 ## 界面是什么样
 
@@ -28,7 +28,7 @@ flowchart LR
 | --- | --- |
 | 工作台 | 三栏布局中的会话、任务状态、审核操作和哈希产物 |
 | 诊断台 | 带时间的追踪、反馈队列、人工标注与已审核案例 |
-| 评测与灰度 | 门禁结果、版本路由、A/B 证据与紧急停止 |
+| 评测 | 门禁结果、已准入的 Pareto 证据，以及反馈与 outbox 计数 |
 
 文本和 Markdown 参考按 SHA-256 绑定。任务在提纲后暂停，确认后生成最终 Markdown 文件。提供方失败或输出格式错误时，不会生成成功产物。
 
@@ -43,14 +43,14 @@ npm start
 
 打开 [localhost:4317](http://127.0.0.1:4317)。用 `alice` 和密码 `local-demo` 登录，上传内置示例参考，运行预填场景，审核提纲并确认。没有对应磁带的回放请求会返回 `REPLAY_TAPE_MISSING`；浏览器会标明 **Deterministic replay**。
 
-运行 `npm run verify` 可验证整个仓库。首次操作步骤见[零 Key 教程](docs/getting-started/01-zero-key-quickstart.md)。使用认证的原生模型时，按[本地容器栈指南](docs/guides/run-local-stack.md)配置；该流程消耗模型额度。
+运行 `npm run verify` 可验证整个仓库。首次操作步骤见[零 Key 教程](docs/getting-started/01-zero-key-quickstart.md)。使用认证的原生模型时，按[原生运行指南](docs/guides/native-runtime.md)配置；该流程消耗模型额度。
 
 ## 当前证据与边界
 
 - 离线 L1 检查、应用安全案例和浏览器动线使用本地夹具。`npm run verify` 覆盖单元、冒烟、端到端、离线评测、文档与打包启动。
 - L2/L3 真实准入需要人工审核的校准集、独立的已审核数据集、绑定的基线回执和完整成本证据。仓库中的空模板不满足这些门禁。
 - 历史 Go 生成红队基线通过 **33/50** 条，仍是失败的模型质量基线；记录见 [CHANGELOG.md](CHANGELOG.md)。这不是生产 A/B 结果。
-- 当前上传与评测路径接受文本参考。原生执行、PostgreSQL、Langfuse 与 Go 需要运维方配置。
+- 当前上传与评测路径接受文本参考。原生执行、Langfuse 与 Go 需要运维方配置。
 
 ## 文档导航
 

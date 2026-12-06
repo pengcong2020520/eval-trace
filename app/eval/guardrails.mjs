@@ -1,7 +1,14 @@
-import { fail, number } from '../data/contracts.mjs';
+const fail = (code) => { throw Object.assign(new Error(code), { code }); };
+const number = (value, { min = 0, max = Number.MAX_SAFE_INTEGER, integer = false } = {}) => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max || (integer && !Number.isSafeInteger(value))) fail('INVALID_NUMBER');
+};
 
 export function summarizeGuardrails(tasks, { minSamples = 20, maxErrorRate = 0.02, maxP95Ms = 12000, maxAvgCost = 0.25, maxReviewRate = 0.05,currency='CNY' } = {}) {
+  if (!Array.isArray(tasks)) fail('INVALID_GUARDRAIL_TASKS');
   number(minSamples, { min: 5, integer: true });
+  for (const value of [maxErrorRate, maxReviewRate]) number(value, { max: 1 });
+  for (const value of [maxP95Ms, maxAvgCost]) number(value);
+  if (!['CNY', 'USD'].includes(currency)) fail('INVALID_CURRENCY');
   const rows = tasks.filter((task) => !task.isShadow && !task.isEval && !task.isSeed);
   if (rows.length < minSamples) return { sufficient: false, samples: rows.length, breached: false };
   for (const row of rows) { number(row.elapsedMs); number(row.cost); if (row.currency !== currency || row.costSource !== 'live' || row.priceKnown !== true) fail('GUARDRAIL_PROVENANCE_UNKNOWN'); }
@@ -9,15 +16,4 @@ export function summarizeGuardrails(tasks, { minSamples = 20, maxErrorRate = 0.0
   const report = { sufficient: true, samples: rows.length, errorRate: rows.filter((row) => row.status === 'failed').length / rows.length, reviewRate: rows.filter((row) => row.status === 'needs-review').length / rows.length, p95Ms: times[Math.ceil(times.length * 0.95) - 1], avgCost: rows.reduce((sum, row) => sum + row.cost, 0) / rows.length };
   report.breached = report.errorRate > maxErrorRate || report.reviewRate > maxReviewRate || report.p95Ms > maxP95Ms || report.avgCost > maxAvgCost;
   return report;
-}
-export class GuardrailMonitor {
-  constructor({ router, store, now = Date.now, windowMs = 300000 }) { Object.assign(this, { router, store, now, windowMs }); }
-  async check(agentId, actor) {
-    const policy = await this.router.policy(agentId);
-    if (!['canary', 'ab_50_50'].includes(policy.mode)) return { checked: false };
-    const rows = (await this.store.cohort(agentId)).filter((row) => row.variant === policy.canaryVersion && Date.parse(row.createdAt) >= this.now() - this.windowMs && Date.parse(row.createdAt) <= this.now());
-    const report = summarizeGuardrails(rows,{currency:policy.currency});
-    if (report.breached) { const rollback = this.router.emergencyRollback({ agentId, actor, reason: 'guardrail_breach' }); return { checked: true, report, rollback: { localApplied: true, persisted: (await rollback.persistence).persisted } }; }
-    return { checked: true, report };
-  }
 }

@@ -10,7 +10,7 @@ const observation = { id: 'b'.repeat(16), traceId };
 const queueItem = { id: 'remote-item', queueId, objectId: traceId, objectType: 'TRACE' };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 function transport(fetchImpl, observability = { async hydrate(input) { const lookup = await input.lookupTrace(traceId); return lookup.exists ? { hydrated: false, reason: 'already-present' } : { hydrated: true }; } }, extra = {}) {
-  return createLangfuseV4Transport({ baseUrl: 'http://127.0.0.1:3030', basicAuth: 'ZmFrZTpmYWtl', ingestUrl: 'http://collector:4318/v1/traces', ingestToken: 'fixture-only-token', annotationQueueId: queueId, fetchImpl, observability, ...extra });
+  return createLangfuseV4Transport({ baseUrl: 'http://127.0.0.1:3030', basicAuth: 'ZmFrZTpmYWtl', ingestUrl: 'http://127.0.0.1:4318/v1/traces', ingestToken: 'fixture-only-token', annotationQueueId: queueId, fetchImpl, observability, ...extra });
 }
 function queuePage(data, page = 1, totalPages = Math.ceil(data.length / 100), totalItems = data.length) { return { data, meta: { page, limit: 100, totalPages, totalItems } }; }
 
@@ -39,7 +39,7 @@ test('hydration rechecks v4 absence and uses distinct collector bearer authentic
   let inputs;
   const api = transport(async () => json({ data: [], meta: {} }), { async hydrate(input) { inputs = input; assert.deepEqual(await input.lookupTrace(traceId), { api: 'observations-v2', verified: true, exists: false }); return { hydrated: true }; } });
   assert.equal(await api.hydrate(snapshot), true);
-  assert.equal(inputs.ingestUrl, 'http://collector:4318/v1/traces'); assert.equal(inputs.authorization, 'Bearer fixture-only-token');
+  assert.equal(inputs.ingestUrl, 'http://127.0.0.1:4318/v1/traces'); assert.equal(inputs.authorization, 'Bearer fixture-only-token');
   let calls = 0;
   const failure = transport(async () => json({}, 503), { async hydrate(input) { await input.lookupTrace(traceId); calls++; return { hydrated: true }; } });
   await assert.rejects(() => failure.hydrate(snapshot), { code: 'TELEMETRY_HTTP_503' }); assert.equal(calls, 0);

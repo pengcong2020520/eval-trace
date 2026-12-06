@@ -304,7 +304,6 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     platform.turnFact(q('SELECT * FROM turns WHERE id=?',turnId));
     for(const artifact of result.artifacts || []) platform.queue(task.owner_id,'recordWorkspaceFact',artifact);
     emitState(task.session_id);
-    if(status==='waiting' && task.step_index===0 && task.revise_count===0)platform.startShadow(task);
   }
   function pump() {
     if (closing || pumping) return;
@@ -353,7 +352,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       if(q("SELECT COUNT(*) AS n FROM tasks WHERE session_id=? AND status='proposed'",source.session_id).n>=3)fail(429,'PROPOSAL_LIMIT');
       const id=randomUUID(),binding=await platform.binding(user.id),at=Date.now();
       if(closing || signal?.aborted || !['running','waiting','completed'].includes(q('SELECT status FROM tasks WHERE owner_id=? AND id=?',user.id,source.id)?.status))fail(409,'PROPOSAL_SOURCE_NOT_READY');
-      run('INSERT INTO tasks(owner_id,id,session_id,status,request_hash,prompt,attachments_json,storage_key,created_ms,updated_ms,proposal_json,agent_variant,agent_hash,experiment_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',user.id,id,source.session_id,'proposed',hash(json({sourceTaskId:source.id,text})),text,'[]',hash(`${user.id}:${id}`).slice(0,24),at,at,json({workflow:input.workflow,params:safeParams,reason,sourceTaskId:source.id}),binding.variant,binding.agentHash,binding.experimentId);
+      run('INSERT INTO tasks(owner_id,id,session_id,status,request_hash,prompt,attachments_json,storage_key,created_ms,updated_ms,proposal_json,agent_variant,agent_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',user.id,id,source.session_id,'proposed',hash(json({sourceTaskId:source.id,text})),text,'[]',hash(`${user.id}:${id}`).slice(0,24),at,at,json({workflow:input.workflow,params:safeParams,reason,sourceTaskId:source.id}),binding.variant,binding.agentHash);
       platform.audit(user.id,'proposal_created',{taskId:id,sourceTaskId:source.id});emitState(source.session_id);return {taskId:id,status:'proposed'};
   }
 
@@ -480,7 +479,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       transaction(() => {
         if (q("SELECT COUNT(*) AS n FROM tasks WHERE status IN ('queued','running')").n >= 200 || q("SELECT COUNT(*) AS n FROM tasks WHERE session_id=? AND status IN ('queued','running')", session.id).n >= 100) fail(429, 'QUEUE_FULL');
         run('INSERT INTO tasks(owner_id,id,session_id,status,request_hash,prompt,attachments_json,storage_key,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?)', user.id, id, session.id, 'queued', requestHash, prompt, json(attachments), hash(`${user.id}:${id}`).slice(0, 24), Date.now(), Date.now());
-        run('UPDATE tasks SET agent_variant=?,agent_hash=?,experiment_id=? WHERE owner_id=? AND id=?',binding.variant,binding.agentHash,binding.experimentId,user.id,id);
+        run('UPDATE tasks SET agent_variant=?,agent_hash=? WHERE owner_id=? AND id=?',binding.variant,binding.agentHash,user.id,id);
         run('UPDATE sessions SET updated_ms=? WHERE id=?', Date.now(), session.id);
       });
       platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,id));
@@ -616,15 +615,6 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
     if(route==='POST /admin/dataset/export'){requireAdmin(user);const cases=all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json));if(!cases.length)fail(409,'REVIEWED_DATASET_EMPTY');
       const dataset={schemaVersion:1,source:'reviewed-application-cases',cases};const bytes=json(dataset);platform.audit(user.id,'dataset_exported',{sampleCount:cases.length,sha256:hash(bytes)});return send(res,200,{...dataset,sha256:hash(bytes)});}
     if(route==='GET /admin/flywheel'){requireAdmin(user);return send(res,200,await platform.flywheel());}
-    if(route==='GET /admin/rollout'){requireAdmin(user);return send(res,200,await platform.rolloutView());}
-    if(route==='GET /admin/ab-metrics'){requireAdmin(user);return send(res,200,await platform.abView());}
-    if(route==='POST /admin/rollout/rollback'){requireAdmin(user);const input=await body(req),reason=string(input.reason,'reason',200);if(!await platform.services.store.loadPolicy(platform.agentId))fail(409,'ROLLOUT_POLICY_MISSING');
-      const result=platform.services.rollout.emergencyRollback({agentId:platform.agentId,actor:publicUser(user),reason:hash(reason).slice(0,32)});platform.audit(user.id,'emergency_rollback',{reason,epoch:result.epoch});
-      void result.persistence;return send(res,202,{localApplied:result.localApplied,rollbackEpoch:result.epoch,blockedHashes:result.hashes,persistence:{persisted:false,code:'PERSISTENCE_IN_PROGRESS'}});}
-    if(route==='POST /admin/rollout/value'){requireAdmin(user);const input=await body(req);if(!['CNY','USD'].includes(input.currency) || !Number.isFinite(input.unitValue) || input.unitValue<=0 || input.unitValue>1e6)fail(400,'INVALID_UNIT_VALUE');const note=string(input.note,'note',1000);const policy=await platform.services.store.changePolicyAtomic(platform.agentId,current=>{if(current.mode!=='off')fail(409,'VALUATION_REQUIRES_INACTIVE_EXPERIMENT');if(input.expectedRevision!==current.revision)fail(409,'ROLLOUT_REVISION_CONFLICT');return {...current,currency:input.currency,unitValue:input.unitValue,unitValueKnown:true};});platform.services.rollout.cache.delete(platform.agentId);platform.audit(user.id,'unit_value_declared',{currency:input.currency,unitValue:input.unitValue,note});return send(res,200,{policy});}
-    if(route==='POST /admin/rollout/advance'){requireAdmin(user);const input=await body(req),policy=await platform.services.rollout.policy(platform.agentId);if(input.expectedRevision!==policy.revision)fail(409,'ROLLOUT_REVISION_CONFLICT');
-      if(!platform.services.shadow)fail(409,'SHADOW_EXECUTOR_NOT_CONFIGURED');const result=await platform.services.rollout.advance({agentId:platform.agentId,actor:publicUser(user)});platform.audit(user.id,'rollout_advanced',{revision:result.revision});return send(res,200,{policy:result});}
-    if(route==='POST /admin/rollout/promote'){requireAdmin(user);await body(req);const result=await platform.services.rollout.promote({agentId:platform.agentId,actor:publicUser(user)});platform.audit(user.id,'rollout_promoted',{reportDigest:result.report.digest});return send(res,200,result);}
     if(route==='GET /admin/evals'){requireAdmin(user);return send(res,200,evaluationJobs?.list() || {runs:[],capabilities:{L1:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},security:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},L2:{available:false,reasonCodes:['HUMAN_CALIBRATION_REQUIRED']},L3:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}},pareto:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}});}
     if(route==='POST /admin/evals'){requireAdmin(user);const input=await body(req);if(!evaluationJobs)fail(409,'EVALUATION_DRIVER_NOT_CONFIGURED');const result=await evaluationJobs.start(input.stage);platform.audit(user.id,'evaluation_started',{id:result.id,stage:input.stage});return send(res,202,{...result,run:result.run || result});}
     fail(404, 'ROUTE_NOT_FOUND');

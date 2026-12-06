@@ -1,4 +1,20 @@
-import { fail, number, sha256, validatePolicy } from '../data/contracts.mjs';
+import { createHash } from 'node:crypto';
+
+const fail = (code) => { throw Object.assign(new Error(code), { code }); };
+const number = (value, { min = 0, max = Number.MAX_SAFE_INTEGER, integer = false } = {}) => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max || (integer && !Number.isSafeInteger(value))) fail('INVALID_NUMBER');
+};
+const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+function validateEvidencePolicy(policy) {
+  if (!policy || typeof policy !== 'object') fail('INVALID_AB_POLICY');
+  for (const key of ['experimentId', 'stableVersion', 'canaryVersion', 'stableHash', 'canaryHash', 'windowStart', 'windowEnd', 'currency'])
+    if (typeof policy[key] !== 'string' || !policy[key]) fail('INVALID_AB_POLICY');
+  if (policy.stableVersion === policy.canaryVersion || policy.stableHash === policy.canaryHash) fail('INVALID_AB_POLICY');
+  if (!['CNY', 'USD'].includes(policy.currency)) fail('INVALID_AB_POLICY');
+  for (const key of ['minUsersPerArm', 'minTasksPerArm']) number(policy[key], { min: 5, integer: true });
+  for (const key of ['rollbackEpoch', 'revision']) number(policy[key], { integer: true });
+  number(policy.unitValue, { min: 0.01, max: 1e6 });
+}
 
 export function requiredUsersPerArm({ baselineRate = 0.45, mde = 0.1 } = {}) {
   number(baselineRate, { min: 0.01, max: 0.99 }); number(mde, { min: 0.001, max: 0.5 });
@@ -37,7 +53,7 @@ export function clusterPermutation(a, b, { iterations = 4000, seed = 42 } = {}) 
 }
 
 export function computeABEvidence(policy, tasks, { now = Date.now(), allowFixtures = false } = {}) {
-  validatePolicy(policy);
+  validateEvidencePolicy(policy);
   const start = Date.parse(policy.windowStart), end = Date.parse(policy.windowEnd);
   if (!policy.windowEnd || end > now || end <= start) fail('EXPERIMENT_WINDOW_NOT_FROZEN');
   if (!Array.isArray(tasks) || !tasks.length) fail('EMPTY_AB_COHORT');
