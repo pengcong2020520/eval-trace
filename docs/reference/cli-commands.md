@@ -15,6 +15,8 @@ Run commands from the repository root with Node.js 24 or later.
 | `npm run eval:meta` | Deterministic L1 mutation self-check |
 | `npm run eval:pack-upgrade` | Compare two declarative Agent Packs |
 | `npm run eval:optimize` | Compile a candidate `SKILL.md` from disjoint train, val and holdout splits |
+| `npm run eval:calibrate` | Calibrate a two-order binary LLM judge and compute Rogan–Gladen estimates |
+| `npm run eval:compare` | Compare baseline and candidate variants across `pass^k`, multi-turn `/revise` and 4D Pareto |
 | `npm run docs:check` | Links, paths, env/CLI coverage and executable quickstart |
 | `npm run test:deploy` | Boot packaged application |
 | `npm run observability:prepare` | Verify optional external Langfuse queue and score configuration |
@@ -36,6 +38,8 @@ The replay CLI accepts `--tape-dir`, `--port` and `--host`. The server (`app/ser
 | `app/scripts/eval-pack-upgrade.mjs` | `--baseline-dir`, `--candidate-dir`, `--dataset`, `--provider`, `--repeat`, `--output`, `--calibration`, `--rubric` | L1, optional L2, pass^k and Pareto comparison |
 | `app/scripts/eval-optimize.mjs` | `--agent-dir`, `--skill-id`, `--train`, `--val`, `--holdout`, `--provider`, `--max-rounds`, `--candidates`, `--min-holdout`, `--out-dir`, `--report`, `--rubric`, `--calibration` | Pure Node skill search and untouched holdout admission; see [the guide](../guides/optimize-agent-skill.md) |
 | `app/scripts/eval-calibration.mjs` | `--mode`, `--input`, `--rubric`, `--model`, `--model-revision`, `--report` | Binary judge calibration |
+| `app/scripts/eval-calibrate.mjs` | `--annotations`, `--rubric`, `--out`, `--predictions`, `--allow-fixtures` | One-command two-order judge calibration with Rogan–Gladen CI |
+| `app/scripts/eval-compare.mjs` | `--agent-dir`, `--baseline`, `--candidate`, `--dataset`, `--repeat`, `--calibration`, `--out-json`, `--out-md`, `--provider` | Variant comparison with `pass^k` / `pass@k`, multi-turn `/revise` retention and 4D Pareto |
 | `app/scripts/eval-judge.mjs` | `--input`, `--rubric`, `--calibration`, `--admission`, `--report` | Two-order judgment |
 | `app/scripts/eval-pareto.mjs` | `--input`, `--mode`, `--calibration`, `--candidate-id`, `--baseline-id`, `--report` | Accuracy/cost frontier |
 | `app/scripts/eval-security.mjs` | `--mode`, `--timeout-ms`, `--report` | Boundary or live redteam |
@@ -44,6 +48,10 @@ The replay CLI accepts `--tape-dir`, `--port` and `--host`. The server (`app/ser
 Evaluation modes are `fixture` and `live`; security modes are `boundary` and `live`. Missing required live provenance fails before a success receipt. Reports default to ignored `artifacts/`.
 
 For `eval:optimize`, `--agent-dir` points to a standalone declarative pack or catalogue root; `--skill-id` selects a skill in its stable version. `--train`, `--val` and `--holdout` are separate nonempty case JSON files. `--provider` accepts `native` (default), `external` or `replay`; search defaults to `--max-rounds 3`, `--candidates 2` and `--min-holdout 0.90`. `--out-dir` optionally receives a new `<agentId>@<patch-version>/` pack and never replaces the source. `--report` defaults to `artifacts/skill-optimizer.json`; a `SKILL.md.patch` is written beside it. Optional `--rubric` and `--calibration` must be supplied together to enable the calibrated binary L2 judge. The built-in proposer uses the already documented `AGENT_GATEWAY_URL`, `AGENT_GATEWAY_KEY` and `CODEX_MODEL` variables. The CLI returns exit code 1 for missing arguments, invalid or overlapping splits, proposer failures, and holdout rejection.
+
+For `eval:calibrate`, `--annotations` accepts a JSON or JSONL gold review file and `--rubric` accepts a rubric JSON file or inline JSON/text. Without `--allow-fixtures`, it requires live judge credentials (`EVAL_JUDGE_URL`, `EVAL_JUDGE_API_KEY`, `EVAL_JUDGE_MODEL`) and invokes two-order position-swapped judgments; `--allow-fixtures` is strictly for offline fixture demos (`provenance: "fixture-demo"`). It enforces `N >= 50`, `positives >= 20`, `negatives >= 20`, two-order consistency, and `TPR >= 0.90` / `TNR >= 0.90`, writing Rogan–Gladen corrected prevalence and bootstrap 95% CI (over `--predictions` or the validation split) to `--out` (`artifacts/calibration.json`) and exiting non-zero if any gate fails.
+
+For `eval:compare`, `--agent-dir` defaults to the built-in `app/agents/` catalogue, `--baseline` and `--candidate` select variants, `--dataset` accepts JSON or JSONL (defaulting to `app/eval/golden-dataset/core-l1.json`), `--repeat` sets trial count `k` (default `3`), `--provider` selects `replay` (default), `native` or `external`, and optional `--calibration` applies Rogan–Gladen L2 correction. It writes JSON (`--out-json`, default `artifacts/eval-compare.json`) and Markdown (`--out-md`, default `artifacts/eval-compare.md`) reports covering L1 pass rate, multi-turn `/revise` retention, `pass^k` vs `pass@k`, and the 4D Pareto frontier.
 
 `node scripts/prepare-observability.mjs` verifies the optional external queue. `node --env-file=.env scripts/langfuse-v4-smoke.mjs --resume` resumes a synthetic Langfuse acceptance run from its sanitized checkpoint. `--resume` belongs to this script. Its remote endpoint must be configured independently.
 

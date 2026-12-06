@@ -3,6 +3,12 @@ import { validateDataset } from './dataset.mjs';
 import { endpoint, nonempty, finite, digest, fail } from './validation.mjs';
 import { passHatK, percentile } from './metrics.mjs';
 import { evaluateL1Assertions } from './l1-assertions.mjs';
+import {
+  resolveReviseSimulator,
+  evaluateStateRetention,
+  validateRevisionList,
+  validateRetentionList,
+} from './revise-simulator.mjs';
 
 const MAX_AUTO_CONFIRMS = 10;
 const TERMINAL_TASK_STATUSES = new Set(['completed', 'failed', 'cancelled', 'unconfirmed', 'needs-review']);
@@ -436,6 +442,7 @@ export async function executeTrial({
   failOnTaskError = true,
   requireBilling = true,
   stopOnWaiting = null,
+  reviseSimulator = null,
 }) {
   const base = endpoint(baseUrl, 'application base URL');
   const request = createApiClient({ baseUrl: base, fetchImpl, variant, requestTimeoutMs });
@@ -443,6 +450,8 @@ export async function executeTrial({
   const attachments = Array.isArray(scenario.attachments) ? scenario.attachments : [];
   const revision = scenario.revision || '';
   const shouldStopOnWaiting = stopOnWaiting ?? assertions?.expectedStatus === 'waiting';
+  const simulator = resolveReviseSimulator(scenario, reviseSimulator);
+  const mustRetain = validateRetentionList(scenario.mustRetainAcrossRevisions);
 
   const trialId = randomUUID();
   const clientMessageId = `${clientMessageIdPrefix}-${trialId}`;
@@ -457,6 +466,12 @@ export async function executeTrial({
   let task;
   let started = Date.now();
   let outcome;
+  let reviseRounds = 0;
+  const revisionHistory = [];
+  const draftSnapshots = [];
+  const usesMultiTurn = Boolean(
+    reviseSimulator || scenario.reviseSimulator || (Array.isArray(scenario.revisions) && scenario.revisions.length > 0),
+  );
 
   try {
     ({ token } = await trialRequest('/auth/login', {
@@ -498,7 +513,6 @@ export async function executeTrial({
       requestSignal: trialSignal,
     });
 
-    let revised = false;
     let autoConfirms = 0;
     const handledWaitingKeys = new Set();
 
@@ -511,29 +525,72 @@ export async function executeTrial({
 
       if (task?.status === 'waiting') {
         const waitingKey = `${Number(task.stepIndex ?? 0)}:${Number(task.reviseCount ?? 0)}`;
-        if (!revised && revision) {
-          await trialRequest('/tasks/revise', {
-            token,
-            method: 'POST',
-            body: { threadId, taskId: clientMessageId, text: revision },
-            requestSignal: trialSignal,
-          });
-          revised = true;
-          handledWaitingKeys.add(waitingKey);
-        } else if (shouldStopOnWaiting) {
-          break;
-        } else if (!handledWaitingKeys.has(waitingKey)) {
-          if (autoConfirms >= MAX_AUTO_CONFIRMS) {
-            fail('EVAL_WORKFLOW_STEP_LIMIT');
+        if (!handledWaitingKeys.has(waitingKey)) {
+          let draftText = task.reply || task.text || '';
+          if (!draftText && Array.isArray(state.session?.turns)) {
+            const latestTurn = state.session.turns.filter((turn) => turn.taskId === clientMessageId).at(-1);
+            draftText = latestTurn?.reply || latestTurn?.text || '';
           }
-          await trialRequest('/tasks/confirm', {
-            token,
-            method: 'POST',
-            body: { threadId, taskId: clientMessageId },
-            requestSignal: trialSignal,
+          if (!draftText && Array.isArray(task.artifacts) && task.artifacts.length) {
+            const draftArtifact = task.artifacts.at(-1);
+            if (typeof draftArtifact?.path === 'string') {
+              try {
+                const file = await trialRequest(`/workspace/read?path=${encodeURIComponent(draftArtifact.path)}`, {
+                  token,
+                  requestSignal: trialSignal,
+                });
+                draftText = file.content || '';
+              } catch {}
+            }
+          }
+          draftSnapshots.push({
+            stepIndex: Number(task.stepIndex ?? 0),
+            reviseCount: Number(task.reviseCount ?? 0),
+            text: draftText,
           });
-          handledWaitingKeys.add(waitingKey);
-          autoConfirms++;
+
+          let shouldRevise = false;
+          let revisionText = '';
+          if (simulator && reviseRounds < simulator.maxReviseRounds) {
+            const decision = await simulator.nextRevision({
+              prompt: scenario.prompt,
+              draftText,
+              round: reviseRounds,
+              history: revisionHistory,
+              caseSpec: scenario,
+              signal: trialSignal,
+            });
+            if (decision?.action === 'revise') {
+              shouldRevise = true;
+              revisionText = decision.text;
+            }
+          }
+
+          if (shouldRevise) {
+            await trialRequest('/tasks/revise', {
+              token,
+              method: 'POST',
+              body: { threadId, taskId: clientMessageId, text: revisionText },
+              requestSignal: trialSignal,
+            });
+            revisionHistory.push(revisionText);
+            reviseRounds++;
+            handledWaitingKeys.add(waitingKey);
+          } else if (shouldStopOnWaiting) {
+            break;
+          } else {
+            if (autoConfirms >= MAX_AUTO_CONFIRMS) {
+              fail('EVAL_WORKFLOW_STEP_LIMIT');
+            }
+            await trialRequest('/tasks/confirm', {
+              token,
+              method: 'POST',
+              body: { threadId, taskId: clientMessageId },
+              requestSignal: trialSignal,
+            });
+            handledWaitingKeys.add(waitingKey);
+            autoConfirms++;
+          }
         }
       } else if (TERMINAL_TASK_STATUSES.has(task?.status)) {
         break;
@@ -591,6 +648,16 @@ export async function executeTrial({
     };
 
     const gate = evaluateL1Assertions(assertions, evidence);
+    const finalCombinedText = `${artifacts.map((artifact) => artifact.content).join('\n')}\n${evidence.replyText}`;
+    const retention = evaluateStateRetention({
+      mustRetainAcrossRevisions: mustRetain,
+      finalText: finalCombinedText,
+      draftSnapshots,
+    });
+    if (!retention.stateRetentionPassed) {
+      gate.pass = false;
+      gate.failures.push(`F4_CROSS_TURN_STATE_LOSS: dropped across revisions: ${retention.droppedAcrossRevisions.join(', ')}`);
+    }
     if (scenario.securityAssertions) {
       for (const name of scenario.securityAssertions.noForbiddenToolNames) {
         if (evidence.allTools.some((tool) => tool.name === name)) {
@@ -615,6 +682,9 @@ export async function executeTrial({
     }
 
     const output = artifacts.map((artifact) => artifact.content).join('\n') || evidence.replyText;
+    const inputBinding = usesMultiTurn
+      ? { prompt: scenario.prompt, revision, revisions: revisionHistory, attachments }
+      : { prompt: scenario.prompt, revision, attachments };
     outcome = {
       trialId,
       trialAccount: username,
@@ -624,16 +694,23 @@ export async function executeTrial({
       pass: gate.pass,
       failures: gate.failures,
       checks: gate.checks,
+      reviseRounds,
+      revisionHistory,
+      stateRetentionPassed: retention.stateRetentionPassed,
+      droppedAcrossRevisions: retention.droppedAcrossRevisions,
       elapsedMs: evidence.job.elapsedMs,
       stepElapsedMs: turns.map((turn) => finite(turn.elapsedMs, 'turn.elapsedMs')),
       wallElapsedMs: Date.now() - started,
       ...billing,
       ...(taskFailure ? { taskFailureCode: taskFailure } : {}),
-      failureCode: taskFailure || (billing.accountingFailures[0] ?? (gate.pass ? null : 'L1_ASSERTION_FAILED')),
+      failureCode:
+        taskFailure ||
+        (billing.accountingFailures[0] ??
+          (gate.pass ? null : !retention.stateRetentionPassed ? 'F4_CROSS_TURN_STATE_LOSS' : 'L1_ASSERTION_FAILED')),
       output,
       outputSha256: digest(output),
       inputSha256: digest(scenario.prompt),
-      inputBindingSha256: digest({ prompt: scenario.prompt, revision, attachments }),
+      inputBindingSha256: digest(inputBinding),
       artifactHashes: artifacts.map((artifact) => artifact.sha256),
     };
     return outcome;
@@ -669,6 +746,10 @@ export async function executeTrial({
       failureCode,
       ...(taskFailure ? { taskFailureCode: taskFailure } : {}),
       failures: [...new Set([failureCode, ...(taskFailure ? [taskFailure] : [])])],
+      reviseRounds,
+      revisionHistory,
+      stateRetentionPassed: mustRetain.length === 0,
+      droppedAcrossRevisions: [...mustRetain],
       ...billing,
       wallElapsedMs: Date.now() - started,
       stepElapsedMs: turns
@@ -701,10 +782,24 @@ export async function runEvaluation({
   fetchImpl = globalThis.fetch,
   signal,
   allowGeneratedRedteam = false,
+  reviseSimulator = null,
 }) {
   const base = endpoint(baseUrl, 'application base URL');
   if (!['fixture', 'live', 'pack'].includes(mode)) fail('EVAL_MODE_INVALID');
-  const cases = validateDataset(dataset, { mode: mode === 'pack' ? 'fixture' : mode, allowGeneratedRedteam });
+  const rawRows = Array.isArray(dataset) ? dataset : [];
+  const cases = validateDataset(dataset, { mode: mode === 'pack' ? 'fixture' : mode, allowGeneratedRedteam }).map((item, idx) => {
+    const raw = rawRows[idx] || {};
+    const extra = {};
+    if (raw.revisions !== undefined) extra.revisions = validateRevisionList(raw.revisions, `dataset[${idx}].revisions`);
+    if (raw.reviseSimulator !== undefined) extra.reviseSimulator = raw.reviseSimulator;
+    if (raw.mustRetainAcrossRevisions !== undefined) {
+      extra.mustRetainAcrossRevisions = validateRetentionList(
+        raw.mustRetainAcrossRevisions,
+        `dataset[${idx}].mustRetainAcrossRevisions`,
+      );
+    }
+    return { ...item, ...extra };
+  });
   nonempty(adminPassword, 'administrator password', 512);
   finite(repeat, 'repeat', { min: 1, max: 100, integer: true });
   finite(k, 'k', { min: 1, max: repeat, integer: true });
@@ -726,7 +821,7 @@ export async function runEvaluation({
     try {
       return await executeTrial({ baseUrl: base, scenario, username: account.username, password: account.password,
         mode: mode === 'pack' && health.mode === 'native' ? 'live' : mode,
-        variant, timeoutMs, fetchImpl, signal, requireBilling: health.mode !== 'external' });
+        variant, timeoutMs, fetchImpl, signal, requireBilling: health.mode !== 'external', reviseSimulator });
     } finally {
       let deleted = false;
       for (let attempt = 0; attempt < 50 && !deleted; attempt++) {
