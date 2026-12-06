@@ -175,8 +175,12 @@ test('queue executes at most four owners and never overlaps tasks of one owner',
     try { await delay(100, null, { signal: input.signal }); return await base.generate(input); }
     finally { owners.delete(input.ownerId); }
   } }));
-  const accounts = await Promise.all(['alice', 'bob', 'eval_slot_01', 'eval_slot_02', 'eval_slot_03'].map(async (username) => {
-    const auth = await login(app, username); return { ...auth, threadId: await session(app, auth.token) };
+  const admin = await login(app, 'admin');
+  const trialAccounts = await Promise.all([0, 1].map(async () => (await api(app, '/admin/eval-trials', { token: admin.token, method: 'POST', body: {} })).data));
+  const accounts = await Promise.all(['alice', 'bob', 'admin', ...trialAccounts.map((account) => account.username)].map(async (username) => {
+    const trial = trialAccounts.find((account) => account.username === username);
+    const auth = trial ? (await api(app, '/auth/login', { method: 'POST', body: { username, password: trial.password } })).data : await login(app, username);
+    return { ...auth, threadId: await session(app, auth.token) };
   }));
   await Promise.all(accounts.map((account, index) => submit(app, account.token, account.threadId, `concurrent-${index}`)));
   await submit(app, accounts[0].token, accounts[0].threadId, 'alice-second');

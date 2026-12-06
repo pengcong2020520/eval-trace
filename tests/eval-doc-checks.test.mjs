@@ -279,7 +279,6 @@ test('core-l1 showcase dataset loads via dataset.mjs and runs end-to-end through
     baseUrl: app.baseUrl,
     dataset: raw,
     mode: 'fixture',
-    slotPassword: 'local-demo',
     repeat: 1,
     k: 1,
   });

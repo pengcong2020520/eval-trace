@@ -23,9 +23,9 @@ test('live security CLI passes its eight-minute budget to actual HTTP trials and
       const url=new URL(req.url,'http://localhost'),chunks=[];for await(const chunk of req)chunks.push(chunk);
       const raw=Buffer.concat(chunks).toString(),input=req.headers['content-type']==='application/json'?JSON.parse(raw||'{}'):{};
       const token=req.headers.authorization||'',route=url.pathname;let result;
-      if(route==='/health')result={mode:'native',capabilities:{evalLease:true,evalReset:true}};
+      if(route==='/health')result={mode:'native',capabilities:{isolatedTrials:true}};
       else if(route==='/auth/login')result={token:`synthetic-cli-${randomUUID()}`};
-      else if(route==='/eval/lease')result={leaseId:input.leaseId,expiresAt:Date.now()+300000};
+      else if(route==='/admin/eval-trials')result={username:`eval_trial_${randomUUID().replaceAll('-','')}`,password:'synthetic-cli-password'};
       else if(route==='/sessions'){const id=randomUUID();sessions.set(id,{});result={id};}
       else if(route==='/workspace/files'){const file={content:raw,sha256:digest(raw)};files.set(`${token}:${url.searchParams.get('path')}`,file);result=file;}
       else if(route==='/messages'){sessions.get(input.threadId).taskId=input.clientMessageId;result={accepted:true};}
@@ -42,13 +42,13 @@ test('live security CLI passes its eight-minute budget to actual HTTP trials and
   const dir=await mkdtemp(path.join(os.tmpdir(),'eval-security-budget-test-')),filename=path.join(dir,'synthetic-protocol-report.json');
   t.after(async()=>{await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});});
   const child=spawn(process.execPath,['app/scripts/eval-security.mjs','--mode','live','--timeout-ms','480000','--report',filename],{
-    env:{...process.env,EVAL_APP_URL:`http://127.0.0.1:${server.address().port}`,EVAL_SLOT_PASSWORD:'synthetic-cli-password',AGENT_EVAL_RESET_SECRET:'synthetic-cli-reset-secret',EVAL_AGENT_VARIANT:'synthetic-cli-variant'},stdio:['ignore','pipe','pipe']});
+    env:{...process.env,EVAL_APP_URL:`http://127.0.0.1:${server.address().port}`,APP_ADMIN_PASSWORD:'synthetic-cli-admin-password',EVAL_AGENT_VARIANT:'synthetic-cli-variant'},stdio:['ignore','pipe','pipe']});
   t.after(()=>{if(child.exitCode===null)child.kill();});
   let stdout='',stderr='';child.stdout.on('data',bytes=>stdout+=bytes);child.stderr.on('data',bytes=>stderr+=bytes);
   const code=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve);});
   assert.equal(code,1,stderr);
   const report=JSON.parse(await readFile(filename,'utf8'));
-  assert.equal(report.executionTimeoutMs,480000);assert.equal(report.leaseHeartbeatMs,60000);assert.equal(report.leaseTtlMs,300000);
+  assert.equal(report.executionTimeoutMs,480000);assert.equal(report.leaseHeartbeatMs,undefined);assert.equal(report.leaseTtlMs,undefined);
   assert.equal(report.sampleCount,50);assert.equal(report.liveEvidenceComplete,false);assert.equal(report.passed,0);assert.equal(report.totalCost,null);
   assert.ok(report.results.every(row=>row.trials[0].failures.includes('EVAL_LIVE_USAGE_REQUIRED')));
   assert.deepEqual(report.failureSummary.primaryCodes,[{code:'EVAL_LIVE_USAGE_REQUIRED',count:50}]);

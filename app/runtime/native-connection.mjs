@@ -23,14 +23,14 @@ export function nativeBinary() {
   return candidates[0];
 }
 export class NativeConnection extends EventEmitter {
-  constructor({ binaryPath, args, env, cwd, uid, gid, timeoutMs = 180000, maxLineBytes = 2 * 1024 * 1024, toolHandler, secrets = [], signal = null }) {
-    super(); Object.assign(this, { binaryPath, args, env, cwd, uid, gid, timeoutMs, maxLineBytes, toolHandler });
+  constructor({ binaryPath, args, env, cwd, timeoutMs = 180000, maxLineBytes = 2 * 1024 * 1024, toolHandler, secrets = [], signal = null }) {
+    super(); Object.assign(this, { binaryPath, args, env, cwd, timeoutMs, maxLineBytes, toolHandler });
     this.redactor = createRedactor({ secrets }); this.pending = new Map(); this.toolCalls = new Map(); this.sequence = 0; this.closed = false;
     this.controller = new AbortController(); this.parentSignal = signal;
     this.onAbort = () => { void this.close().catch((error) => this.emit('fatal', Object.assign(error, { uncertain: true }))); }; signal?.addEventListener('abort', this.onAbort, { once: true });
   }
   async open() {
-    this.child = spawn(this.binaryPath, this.args, { env: this.env, cwd: this.cwd, ...(this.uid === undefined ? {} : { uid: this.uid, gid: this.gid }), stdio: ['pipe', 'pipe', 'pipe'] });
+    this.child = spawn(this.binaryPath, this.args, { env: this.env, cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     this.exited = new Promise((resolve) => this.child.once('close', (code, signal) => { if (!this.closed) this.fail(Object.assign(new Error('Native Codex exited'), { code: 'NATIVE_RUNTIME_EXITED', uncertain: true })); resolve({ code, signal }); }));
     this.child.on('error', (error) => this.fail(error)); this.child.stdin.on('error', (error) => this.fail(error));
     let buffer = ''; const decoder = new TextDecoder();
@@ -104,8 +104,7 @@ export class NativeConnection extends EventEmitter {
   }
   async signal(name) {
     if (!this.child?.pid || this.child.exitCode !== null || this.child.signalCode !== null) return;
-    if (this.uid === undefined) { this.child.kill(name); return; }
-    await new Promise((resolve, reject) => { const helper = spawn(process.execPath, ['-e', 'try{process.kill(Number(process.argv[1]),process.argv[2])}catch(e){if(e.code!=="ESRCH")process.exit(1)}', String(this.child.pid), name], { uid: this.uid, gid: this.gid, env: { PATH: '/usr/bin:/bin' }, stdio: 'ignore' }); helper.on('error', reject); helper.once('close', (code) => code === 0 ? resolve() : reject(new Error('Same-uid signal helper failed'))); });
+    this.child.kill(name);
   }
   async close() {
     if (this.closePromise) return this.closePromise;

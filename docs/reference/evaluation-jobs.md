@@ -41,7 +41,7 @@ Construct `createLiveEvaluationRunner({config})` during trusted server bootstrap
 
 | Configuration field | Required evidence or value |
 | --- | --- |
-| `app` | `{baseUrl,slotPassword,resetSecret}` for the native application and fixed evaluation slots |
+| `app` | `{baseUrl,adminPassword}` for the native application and ephemeral trial accounts |
 | `judge` | Binary-judge configuration: gateway, credential, model and bound revision policy |
 | `rubricPath` | Local JSON rubric with `id`, `version` and `instruction` |
 | `calibrationPath` | Real calibration artifact: at least 50 human-reviewed samples, both classes and verified judge receipts |
@@ -56,13 +56,13 @@ Preflight reads bounded local files, checks provenance and freezes a configurati
 
 The baseline report must bind its variant, normalized dataset, every task/session/trial ID, complete input hash and output hash. It must have valid live task-level usage and internally consistent counts/costs. Older receipts missing these fields require a new run; editing a summary is not an admission procedure.
 
-Execution first checks the real native runtime and both variants, then runs baseline and candidate afresh. The prior baseline file only establishes admission; its outputs are never reused as the comparison. Each case is judged in both orders with exact quoted evidence and unique revision-bound request IDs. L2 uses one trial per arm. L3 uses three fresh resets, sessions and native executions per arm, combining L1 and calibrated semantic verdicts before calculating `passHatK`.
+Execution first checks the real native runtime and both variants, then runs baseline and candidate afresh. The prior baseline file only establishes admission; its outputs are never reused as the comparison. Each case is judged in both orders with exact quoted evidence and unique revision-bound request IDs. L2 uses one trial per arm. L3 uses three fresh trial accounts, workspaces, sessions and native executions per arm, combining L1 and calibrated semantic verdicts before calculating `passHatK`.
 
 `qualityGate` reports semantic accuracy corrected by the admitted judge's TPR/TNR, joint validity and L3 stability. `releaseGate` also requires comparable economic cost and the regression/Pareto decision. A quality pass does not turn missing cost into a release pass. Native cost per valid result is the serving-efficiency metric; full evaluation cost separately includes both native arms and every judge request.
 
 A live result exposes its frontier as `pareto:{available,source,candidates,reasonCodes}`. `candidates` is the canonical field. Each entry carries `id`, `accuracy`, `coverage`, `p95LatencyMs`, `costPerValid` and the run currency. The console reads `candidates` and also accepts the legacy `points` alias so previously persisted runs remain readable; new runs never emit `points`. `list()` adds the source run's `runId` to the latest admitted result.
 
-Judge billing is read from the same real HTTP responses. Verified Go cash cost, list cost and allowance remain separate; unknown fixed-subscription allocation keeps economic cost unavailable. Missing judge pricing keeps full evaluation cost null. Judge calls are observed directly.
+Judge billing is read from real HTTP responses. Missing judge pricing keeps full evaluation cost null. Judge calls are observed directly.
 
 | Live run field | Meaning |
 | --- | --- |
@@ -83,6 +83,6 @@ Adapter input artifacts are capped at 32 MiB each and 100 business cases. All li
 
 `npm run eval:preflight` loads the protected local `.env` when present and runs the same artifact validators as the console. It writes `artifacts/evaluation-preflight.json`; `--report` selects another local report. Exit 0 means both L2 and L3 pass local artifact/configuration admission. Exit 1 reports the first unmet prerequisite for each stage. Fill that prerequisite and rerun the check.
 
-The command uses the shared bootstrap configuration in `app/server/live-evaluation-config.mjs`. `APP_EVAL_PASSWORD` takes precedence over the CLI alias `EVAL_SLOT_PASSWORD`. Default stable/candidate names come from the checked-in catalogue. No native runtime, login, model request, or catalogue HTTP lookup runs. Set the judge model revision explicitly. For a Go sidecar, also set `EVAL_JUDGE_REVISION_POLICY=catalog-attested` and `EVAL_JUDGE_CATALOG_BASE_URL` to the trusted sidecar URL; native bootstrap can resolve these from already verified catalogue metadata, while this offline command cannot.
+The command uses the shared bootstrap configuration in `app/server/live-evaluation-config.mjs`. `APP_ADMIN_PASSWORD` supplies remote administrator login; loopback defaults to `local-demo`. Default stable/candidate names come from the checked-in catalogue. No native runtime, login or model request runs. Set an explicit judge revision when the gateway supplies one; otherwise `declared-model` records the configured model ID.
 
 The report contains admission reasons and digests, without credentials, artifact paths, or reviewed content. A local admission pass does not establish runtime health, successful live quality, reviewer authenticity, economic cost, or production readiness. The subsequent live job revalidates artifacts and obtains fresh runtime and judge receipts.

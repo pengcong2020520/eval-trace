@@ -22,9 +22,11 @@ All data routes require a Bearer token. The server derives the owner from that t
 | `GET /admin/queue` | Reviewer queue |
 | `POST /admin/annotations` | Save note and executable assertion |
 | `GET /admin/dataset` | Reviewed regression cases |
+| `POST /admin/eval-trials` | Provision a fresh trial account and workspace; administrator only |
+| `DELETE /admin/eval-trials/:username` | Remove an idle trial account and workspace; administrator only |
 
 Workflows are declared by the mounted Agent Pack (`1..10` steps, optional `confirm: true` review gates). The built-in `doc-architect` pack uses two steps: outline generation ends in waiting, a revision repeats the current step (at most ten times per task), and confirmation advances to final generation. Single-step direct-delivery packs (`confirm: false`) complete in one step without pausing. A completed task must have a real create-only artifact.
 
 The replay catalogue is exposed by `GET /demo-scenario`. It contains the supplied request and revision. Unsupported semantic requests fail; they are never presented as a model answer.
 
-The three browser views are Workbench, Diagnostics and Evaluation. Admin evaluation routes are `GET/POST /admin/evals` and `GET /admin/flywheel`; the [console API reference](platform-console-api.md) details their evidence fields. An evaluation-only variant override must match a trusted catalogue version and carry the evaluation reset capability.
+The three browser views are Workbench, Diagnostics and Evaluation. Admin evaluation routes are `GET/POST /admin/evals` and `GET /admin/flywheel`; the [console API reference](platform-console-api.md) details their evidence fields. An evaluation-only variant override must match a trusted catalogue version and come from an ephemeral trial account.

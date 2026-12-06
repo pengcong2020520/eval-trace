@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 const MAX_BODY = 256 * 1024;
 const ROOTS = new Set(['inputs', 'drafts', 'outputs']);
 const WEB_DIR = fileURLToPath(new URL('../web/', import.meta.url));
-const DEMO_USERS = ['alice', 'bob', 'admin', 'eval_slot_01', 'eval_slot_02', 'eval_slot_03', 'eval_slot_04'];
+const DEMO_USERS = ['alice', 'bob', 'admin'];
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const json = (value) => JSON.stringify(value);
 const parse = (value, fallback = null) => value ? JSON.parse(value) : fallback;
@@ -55,7 +55,7 @@ function workspacePath(value = '', allowRoot = false) {
 }
 
 /** A durable, loopback-first demonstrator. It provides no Linux uid sandbox. */
-export function createApplication({ dataDir, provider, evalResetSecret = null, accounts = null, allowDemoAccounts = provider?.mode !== 'native', services = null, transport = null, annotationQueueId = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null }) {
+export function createApplication({ dataDir, provider, accounts = null, allowDemoAccounts = true, services = null, transport = null, annotationQueueId = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null }) {
   if (!dataDir || typeof provider?.generate !== 'function') throw new TypeError('dataDir and provider.generate are required');
   dataDir = path.resolve(dataDir);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -83,7 +83,6 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       UNIQUE(owner_id,session_id,task_id,step_index));
     CREATE TABLE IF NOT EXISTS cases (id TEXT PRIMARY KEY, queue_id TEXT UNIQUE NOT NULL REFERENCES triage(id), content_hash TEXT NOT NULL, case_json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, state_json TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS eval_leases(owner_id TEXT PRIMARY KEY, lease_id TEXT NOT NULL, expires_ms INTEGER NOT NULL);
   `);
   const q = (sql, ...args) => db.prepare(sql).get(...args);
   const all = (sql, ...args) => db.prepare(sql).all(...args);
@@ -99,27 +98,20 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       DROP TABLE triage_copy; DROP TABLE cases_copy; COMMIT; PRAGMA foreign_keys=ON;`);
   }
   const providerMode = provider.mode || 'replay';
-  function evalAuthorized(user, req) {
-    if (!/^eval_slot_0[1-4]$/.test(user.username) || typeof evalResetSecret !== 'string' || evalResetSecret.length < 16) fail(403, 'EVAL_CAPABILITY_REQUIRED');
-    const supplied = req.headers['x-eval-reset-secret'];
-    const expected = Buffer.from(evalResetSecret), actual = Buffer.from(typeof supplied === 'string' ? supplied : '');
-    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) fail(403, 'EVAL_CAPABILITY_REQUIRED');
-  }
   function transaction(fn) { db.exec('BEGIN IMMEDIATE'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } }
 
   try { transaction(() => {
-    if (providerMode === 'native' && allowDemoAccounts && provider.evidenceMode !== 'protocol-fixture') throw new Error('Demo accounts are only allowed for explicitly labeled native protocol fixtures');
     const initialAccounts = allowDemoAccounts ? DEMO_USERS.map((username) => ({ username, role: username === 'admin' ? 'admin' : 'user', password: 'local-demo' })) : accounts || [];
     if (!allowDemoAccounts) {
-      for (const user of all('SELECT * FROM users')) if (timingSafeEqual(scryptSync('local-demo', user.salt, 32), Buffer.from(user.password_hash, 'hex'))) throw new Error('Native startup refused an existing demo-password account. Rotate its credentials without deleting data.');
-      if (!Array.isArray(initialAccounts) || initialAccounts.some((account) => !/^[a-z][a-z0-9_-]{0,79}$/.test(account.username) || !['user', 'admin'].includes(account.role) || typeof account.password !== 'string' || account.password.length < 16 || account.password.length > 512 || account.password === 'local-demo')) throw new Error('Native accounts require explicit roles and passwords of16..512 characters');
+      for (const user of all('SELECT * FROM users')) if (timingSafeEqual(scryptSync('local-demo', user.salt, 32), Buffer.from(user.password_hash, 'hex'))) throw new Error('Configured authentication refused an existing demo-password account. Rotate its credentials without deleting data.');
+      if (!Array.isArray(initialAccounts) || initialAccounts.some((account) => !/^[a-z][a-z0-9_-]{0,79}$/.test(account.username) || !['user', 'admin'].includes(account.role) || typeof account.password !== 'string' || account.password.length < 16 || account.password.length > 512 || account.password === 'local-demo')) throw new Error('Configured accounts require explicit roles and passwords of 16..512 characters');
     }
     for (const { username, role, password } of initialAccounts) {
       if (q('SELECT id FROM users WHERE username=?', username)) continue;
       const salt = randomBytes(16).toString('hex');
       run('INSERT INTO users VALUES(?,?,?,?,?)', randomUUID(), username, role, salt, scryptSync(password, salt, 32).toString('hex'));
     }
-    if (!allowDemoAccounts && !q("SELECT id FROM users WHERE role='admin'")) throw new Error('Native startup requires a preprovisioned administrator');
+    if (!allowDemoAccounts && !q("SELECT id FROM users WHERE role='admin'")) throw new Error('Configured authentication requires an administrator');
     // An interrupted provider may already have executed a side effect. Require explicit review.
     run("UPDATE tasks SET status='unconfirmed',error_json=?,updated_ms=? WHERE status='running'", json({ code: 'RUNTIME_RESTARTED', message: 'The server restarted during this step. Review before retrying.' }), Date.now());
     run('DELETE FROM tokens WHERE expires_ms<?', Date.now());
@@ -131,7 +123,6 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
   evaluationJobs ??= evaluationJobs===null ? null : (ownedEvaluationJobs = createEvaluationJobs({dataDir,db,liveRunner,listCases:()=>all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json))}));
   const previews = createArtifactCapabilities({ readFile: fileContents });
   const active = new Map();
-  const resetting = new Set();
   const streams = new Map();
   const pendingRequests = new Set();
   let closing = false, closed = false, pumping = false, appBaseUrl = null;
@@ -301,7 +292,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       for (const attachment of attachments) {
         if ((await fileContents(task.owner_id, attachment.path)).sha256 !== attachment.sha256) fail(409, 'ATTACHMENT_CHANGED');
       }
-      const generated = observedGeneration = await provider.generate({ prompt: task.prompt, step: stepId, stepIndex: task.step_index, revision: task.revision,
+      const generated = observedGeneration = await provider.generate({ prompt: task.prompt, step: stepId, stepIndex: task.step_index, stepConfig, revision: task.revision,
         attachments, ownerId: task.owner_id, threadId: task.session_id, taskId: task.id, reviseCount: task.revise_count, queuedAtMs: task.updated_ms, observationContext,
         previousTrace: previous ? { traceId: previous.trace_id, spanId: previous.span_id } : null,
         onDelta(delta){if(closing || controller.signal.aborted || delta.ownerId!==task.owner_id || delta.threadId!==task.session_id || delta.taskId!==task.id || typeof delta.text!=='string' || q('SELECT status FROM tasks WHERE owner_id=? AND id=?',task.owner_id,task.id)?.status!=='running')return;
@@ -325,10 +316,11 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
           : completedSkills.size > 0;
       if (typeof generated?.text !== 'string' || !generated.text.trim() || Buffer.byteLength(generated.text) > MAX_BODY ||
           !readDeclaredSkill ||
-          !generated.usage || !Number.isFinite(generated.usage.inputTokens) || generated.usage.inputTokens < 0 ||
+          !(providerMode === 'external' && generated.usage === null) &&
+          (!generated.usage || !Number.isFinite(generated.usage.inputTokens) || generated.usage.inputTokens < 0 ||
           !Number.isFinite(generated.usage.outputTokens) || generated.usage.outputTokens < 0 ||
           !((Number.isFinite(generated.usage.estimatedCost) && generated.usage.estimatedCost >= 0 && ['CNY','USD'].includes(generated.usage.currency)) ||
-            (providerMode === 'native' && generated.usage.estimatedCost === null && generated.usage.currency === null && generated.usage.priced === false)) || typeof generated.usage.source !== 'string') {
+            (['native','external'].includes(providerMode) && generated.usage.estimatedCost === null && generated.usage.currency === null && generated.usage.priced === false)) || typeof generated.usage.source !== 'string')) {
         fail(502,'PROVIDER_CONTRACT_INVALID',!readDeclaredSkill?'Required skill declared by the agent was not observed in this turn.':'Provider output or usage contract was invalid.');
       }
       const stepChecks = Array.isArray(stepConfig.checks) ? stepConfig.checks : ['file-exists', 'format'];
@@ -353,7 +345,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       const finishedObservation = endObservation({ output: actual.content }); if (finishedObservation) generated.observation = finishedObservation;
       if (generated.observation) { traceId = generated.observation.traceId; spanId = generated.observation.spanId; }
       const passedChecks = [{ name: 'file-exists', passed: true }, ...(stepChecks.includes('format') ? [{ name: 'format', passed: true }] : [])];
-      result = { reply: actual.content, text: actual.content, tools: generated.tools, usage: generated.usage, traceId, stepId,
+      result = { reply: actual.content, text: actual.content, tools: generated.tools, usage: generated.usage, ...(generated.telemetry ? { telemetry: generated.telemetry } : {}), traceId, stepId,
         artifacts: [{ path: relative, sha256: actual.sha256, size: actual.size }], checks: passedChecks, mode: providerMode,
         ...(generated.observation ? { observation: generated.observation } : {}), ...(generated.variant ? { variant: generated.variant, agentHash: generated.agentHash, nativeThreadId: generated.nativeThreadId, nativeTurnId: generated.nativeTurnId, selectedModel: generated.selectedModel, modelSource: generated.modelSource } : {}) };
     } catch (error) {
@@ -438,7 +430,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       const file=await previews.read(url.pathname.slice('/preview/'.length));
       res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store','content-security-policy':"default-src 'none'; sandbox; frame-ancestors 'self'"});return res.end(file.content);
     }
-    if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'demo-only', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { evalLease: true, evalReset: typeof evalResetSecret === 'string' && evalResetSecret.length >= 16 } });
+    if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
     if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css'].includes(url.pathname)) {
       const filename = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
@@ -460,55 +452,45 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       return send(res, 200, { token, user: publicUser(user), mode: providerMode });
     }
     const user = authenticate(req);
-    if (providerMode === 'native' && /^eval_slot_0[1-4]$/.test(user.username) && ['POST', 'PUT', 'DELETE'].includes(req.method) && !['/eval/lease', '/auth/logout'].includes(url.pathname)) {
-      evalAuthorized(user, req);
-      const lease = q('SELECT * FROM eval_leases WHERE owner_id=?', user.id);
-      if (!lease || lease.expires_ms <= Date.now() || lease.lease_id !== req.headers['x-eval-lease-id']) fail(409, 'EVAL_LEASE_REQUIRED');
+    if (route === 'POST /admin/eval-trials') {
+      requireAdmin(user);
+      const id = randomUUID(), username = `eval_trial_${id.replaceAll('-', '')}`;
+      const password = randomBytes(32).toString('base64url'), salt = randomBytes(16).toString('hex');
+      run('INSERT INTO users VALUES(?,?,?,?,?)', id, username, 'user', salt, scryptSync(password, salt, 32).toString('hex'));
+      await workspaceRoot(id);
+      return send(res, 201, { id, username, password });
     }
-    if (resetting.has(user.id) && route !== 'GET /auth/me') fail(409, 'EVAL_SLOT_BUSY');
-    if (route === 'POST /eval/lease') {
-      evalAuthorized(user, req); const input = await body(req);
-      const leaseId = string(input.leaseId, 'leaseId', 128), ttl = input.ttlMs;
-      if (!Number.isSafeInteger(ttl) || ttl < 1000 || ttl > 300000) fail(400, 'INVALID_LEASE_TTL');
-      const expiresAt = Date.now() + ttl;
+    if (req.method === 'DELETE' && url.pathname.startsWith('/admin/eval-trials/')) {
+      requireAdmin(user);
+      const username = url.pathname.slice('/admin/eval-trials/'.length);
+      if (!/^eval_trial_[a-f0-9]{32}$/.test(username)) fail(400, 'INVALID_TRIAL');
+      const trial = q('SELECT id FROM users WHERE username=?', username);
+      if (!trial) fail(404, 'TRIAL_NOT_FOUND');
+      if (active.has(trial.id) || q("SELECT id FROM tasks WHERE owner_id=? AND status IN ('queued','running')", trial.id)) fail(409, 'TRIAL_BUSY');
+      await provider.resetOwner?.(trial.id);
+      await rm(path.join(dataDir, 'workspaces', trial.id), { recursive: true, force: true });
       transaction(() => {
-        const existing = q('SELECT * FROM eval_leases WHERE owner_id=?', user.id);
-        if (existing && existing.lease_id !== leaseId && (existing.expires_ms > Date.now() || active.has(user.id) || q("SELECT id FROM tasks WHERE owner_id=? AND status IN ('queued','running')", user.id))) fail(409, 'EVAL_LEASE_CONFLICT');
-        run('INSERT INTO eval_leases VALUES(?,?,?) ON CONFLICT(owner_id) DO UPDATE SET lease_id=excluded.lease_id,expires_ms=excluded.expires_ms', user.id, leaseId, expiresAt);
+        for (const table of ['outbox','platform_events','platform_usage','platform_turns','platform_tasks','platform_sessions','workspace_facts']) run(`DELETE FROM ${table} WHERE owner=?`, trial.id);
+        for (const table of ['artifact_adoptions','task_streams','feedback','triage','turns','tasks']) run(`DELETE FROM ${table} WHERE owner_id=?`, trial.id);
+        run('DELETE FROM events WHERE session_id IN (SELECT id FROM sessions WHERE owner_id=?)', trial.id);
+        run('DELETE FROM sessions WHERE owner_id=?', trial.id);
+        run('DELETE FROM tokens WHERE user_id=?', trial.id);
+        run('DELETE FROM users WHERE id=?', trial.id);
       });
-      return send(res, 200, { leaseId, expiresAt });
-    }
-    if (route === 'DELETE /eval/lease') {
-      evalAuthorized(user, req); const existing = q('SELECT * FROM eval_leases WHERE owner_id=?', user.id);
-      if (!existing || existing.lease_id !== req.headers['x-eval-lease-id']) fail(409, 'EVAL_LEASE_CONFLICT');
-      if (active.has(user.id) || q("SELECT id FROM tasks WHERE owner_id=? AND status IN ('queued','running')", user.id)) fail(409, 'EVAL_SLOT_BUSY');
-      run('DELETE FROM eval_leases WHERE owner_id=?', user.id); return send(res, 200, { released: true });
+      return send(res, 200, { deleted: true });
     }
     if (route === 'GET /auth/me') return send(res, 200, { user: publicUser(user) });
     if (route === 'POST /auth/logout') {const digest=hash(req.headers.authorization.slice(7));run('DELETE FROM tokens WHERE digest=?',digest);for(const listeners of streams.values())for(const stream of listeners)if(stream.authDigest===digest)stream.destroy(); return send(res, 200, { revoked: true }); }
     if (route === 'GET /workbench') return send(res,200,platform.workbench(user.id,publicUser(user),active.size));
-    if (route === 'GET /traces') return send(res,200,{traces:platform.traces(ownedSession(user,url.searchParams.get('threadId'))),source:providerMode==='replay'?'protocol-fixture':'observed-native-execution'});
+    if (route === 'GET /traces') return send(res,200,{traces:platform.traces(ownedSession(user,url.searchParams.get('threadId'))),source:providerMode==='replay'?'protocol-fixture':providerMode==='external'?'observed-external-agent':'observed-native-execution'});
     if (route === 'GET /usage') {
-      const receipts=all('SELECT result_json FROM turns WHERE owner_id=?',user.id).map(turn=>parse(turn.result_json,{}));const missingUsage=providerMode==='native'?receipts.filter(turn=>turn.error && !turn.usage).length:0;const usage=receipts.map(turn=>turn.usage).filter(Boolean);
+      const receipts=all('SELECT result_json FROM turns WHERE owner_id=?',user.id).map(turn=>parse(turn.result_json,{}));const missingUsage=providerMode==='replay'?0:receipts.filter(turn=>!turn.usage).length;const usage=receipts.map(turn=>turn.usage).filter(Boolean);
       const priced = usage.filter((item) => Number.isFinite(item.estimatedCost) && typeof item.currency === 'string');
       const currencies = [...new Set(priced.map((item) => item.currency))];
       return send(res, 200, { total: { inputTokens: usage.reduce((sum, item) => sum + item.inputTokens, 0), outputTokens: usage.reduce((sum, item) => sum + item.outputTokens, 0),
         estimatedCost: usage.length && missingUsage===0 && priced.length === usage.length && currencies.length === 1 ? priced.reduce((sum, item) => sum + item.estimatedCost, 0) : providerMode === 'replay' ? 0 : null,
-        currency: currencies.length === 1 ? currencies[0] : providerMode === 'replay' ? 'CNY' : null, source: providerMode === 'replay' ? 'protocol-fixture' : 'observed-gateway-usage', unpricedRequests:missingUsage+usage.length - priced.length,
+        currency: currencies.length === 1 ? currencies[0] : providerMode === 'replay' ? 'CNY' : null, source: providerMode === 'replay' ? 'protocol-fixture' : providerMode === 'external' ? 'observed-external-agent' : 'observed-gateway-usage', unpricedRequests:missingUsage+usage.length - priced.length,
         costByCurrency: currencies.map((currency) => ({ currency, estimatedCost: priced.filter((item) => item.currency === currency).reduce((sum, item) => sum + item.estimatedCost, 0) })) }, budget: platform.budget(user.id), mode: providerMode });
-    }
-    if (route === 'POST /eval/reset-workspace') {
-      evalAuthorized(user, req);
-      if (active.has(user.id) || q("SELECT id FROM tasks WHERE owner_id=? AND status IN ('queued','running')", user.id)) fail(409, 'EVAL_SLOT_BUSY');
-      resetting.add(user.id);
-      try {
-        await provider.resetOwner?.(user.id);
-        const root = await workspaceRoot(user.id);
-        // Only server-selected roots are reset; neither body nor ownerId can choose a path.
-        for (const name of ['inputs', 'drafts', 'outputs']) { await safeFile(user.id, name); await rm(path.join(root, name), { recursive: true, force: true }); }
-        await workspaceRoot(user.id);
-      } finally { resetting.delete(user.id); }
-      return send(res, 200, { reset: true, ownerId: user.id, mode: providerMode });
     }
     if (route === 'POST /sessions') {
       const input = await body(req), id = randomUUID();
@@ -541,7 +523,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       const id = string(input.clientMessageId, 'clientMessageId', 128), prompt = string(input.text, 'text', MAX_BODY);
       if(!/^[A-Za-z0-9_.@:-]{1,128}$/.test(id))fail(400,'INVALID_TASK_ID');
       const variant = req.headers['x-eval-agent-variant'] || null;
-      if (variant) { evalAuthorized(user, req); if (!provider.availableVariants?.includes(variant)) fail(400, 'INVALID_VARIANT'); }
+      if (variant) { if (!/^eval_trial_[a-f0-9]{32}$/.test(user.username)) fail(403, 'EVAL_CAPABILITY_REQUIRED'); if (!provider.availableVariants?.includes(variant)) fail(400, 'INVALID_VARIANT'); }
       const attachments = await captureAttachments(user.id, input.attachments);
       const requestHash = hash(json({ threadId: session.id, prompt, attachments, variant }));
       const duplicate = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', user.id, id);
@@ -662,7 +644,7 @@ export function createApplication({ dataDir, provider, evalResetSecret = null, a
       const task = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', item.owner_id, item.task_id);
       const sourceTurn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id);const capturedInput=parse(sourceTurn?.result_json).input || {text:task.prompt,revision:task.revision,attachments:parse(task.attachments_json,[])};
       const reviewedCase = { id: `${targetDataset}-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
-        candidateOutput:parse(sourceTurn?.result_json).reply || parse(sourceTurn?.result_json).rejectedOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date().toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review,annotatorId:user.id, input: capturedInput, createdAt: Date.now(), evidence: providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':'authenticated-annotation-on-live-model' };
+        candidateOutput:parse(sourceTurn?.result_json).reply || parse(sourceTurn?.result_json).rejectedOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date().toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review,annotatorId:user.id, input: capturedInput, createdAt: Date.now(), evidence: providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':providerMode==='external'?'authenticated-annotation-on-external-agent':'authenticated-annotation-on-live-model' };
       transaction(() => { run('INSERT INTO cases VALUES(?,?,?,?)', reviewedCase.id, item.id, contentHash, json(reviewedCase)); run("UPDATE triage SET status='annotated' WHERE id=?", item.id); platform.audit(user.id,'annotation_saved',{caseId:reviewedCase.id,...review}); });
       return send(res, 201, { case: reviewedCase });
     }

@@ -7,6 +7,7 @@
 | `fixture` | Protocol or arithmetic example | Denied |
 | `application-boundary-contract` | Actual local HTTP denial tests | Does not measure a model |
 | `live-model` | Native trials or configured judge requests | Requires complete provenance |
+| `external-agent` | BYO-Agent webhook or CLI receipts | L1 only unless separately admitted |
 
 ## Dataset
 
@@ -45,7 +46,7 @@ Every dispatched trial retains its `taskId`, available `threadId`, `inputSha256`
 
 `usage` contains a validated complete task bill. `observedUsage` is a lower bound from recorded turns when the task bill is incomplete. It has `accountingComplete: false`; its token counts and any priced amount describe only observed work. A timed-out task's already billed outline cannot establish the final step's cost. Unknown pricing leaves the observed amount null. Only task-matching turns and supported usage provenance contribute.
 
-`totalCost` and `costPerValid` remain null while any task bill is incomplete. `knownPartialCost` and `knownPartialCurrency` preserve a comparable observed lower bound, while `missingCostTrials` counts incomplete task bills. Partial receipts cannot satisfy `liveEvidenceComplete` or a release baseline. Cleanup reads and cancellation retain the original lease and task identity.
+`totalCost` and `costPerValid` remain null while any task bill is incomplete. `knownPartialCost` and `knownPartialCurrency` preserve a comparable observed lower bound, while `missingCostTrials` counts incomplete task bills. Partial receipts cannot satisfy `liveEvidenceComplete` or a release baseline. External-agent usage is optional for L1; missing cost leaves its four-dimension comparison unavailable.
 
 ## Runtime telemetry fields
 
@@ -81,17 +82,17 @@ The live security report adds `failureSummary`: sorted `primaryCodes`, separate 
 | `inputSha256`, `candidateSha256` | Match actual strings |
 | `requestIds` | Two distinct receipts, not reused across examples |
 | `judgments` | Both orders, with exact candidate quotes |
-| `revisionEvidence` | Response revisions, or fresh catalog snapshots |
+| `revisionEvidence` | Response revisions or an explicitly declared model ID |
 
 The artifact includes a confusion matrix, rates, a review manifest, the records hash and an artifact hash. The manifest's verdicts must reproduce the matrix. The admitted rubric has at least 50 examples, at least 20 in each class, sensitivity ≥0.90 and specificity ≥0.90.
 
-`revisionPolicy` is part of the judge fingerprint. `response-revision` evidence records both request IDs and their echoed revision. `catalog-attested` evidence records URL, transport and before/after `{entry,digest,fetchedAt}` snapshots. Only `id`, `canonical_id`, `release_date` and `last_updated` enter the catalog digest. The calibration binds one digest across every example, and release evaluation rechecks it. Catalog evidence is not a weights fingerprint or an echoed response revision.
+`revisionPolicy` is part of the judge fingerprint. `response-revision` evidence records both request IDs and their echoed revision. `declared-model` records the configured model ID and the response model. It is a declaration, not a weights fingerprint; use `response-revision` when the gateway supplies an immutable revision.
 
 ## Candidates
 
 | Field | Type / constraint |
 | --- | --- |
-| `id`, `source` | Unique ID; fixture or live-model |
+| `id`, `source` | Unique ID; fixture, live-model or external-agent |
 | `sampleCount` | Positive integer |
 | `accuracy`, `coverage` | Finite numbers in [0,1] |
 | `p95LatencyMs` | Nonnegative finite number |
@@ -100,16 +101,10 @@ The artifact includes a confusion matrix, rates, a review manifest, the records 
 
 Candidates must share a source and currency. Live comparisons validate the supplied calibration artifact and require both candidates to bind its hash. Pareto comparisons prefer higher accuracy/coverage and lower latency/cost. A missing baseline prevents a regression decision.
 
-## Trial usage and leases
+## Trial accounts and usage
 
-Native usage includes `inputTokens`, `outputTokens`, `estimatedCost`, `currency`, `source: "live-model"`, `priced: true` and the trusted `variant`. Supported pricing provenance is `configured-model-rates` or validated `provider-reported-go`. Unknown pricing is represented as null and invalidates priced evaluation.
+Native usage includes `inputTokens`, `outputTokens`, `estimatedCost`, `currency`, `source: "live-model"`, `priced: true` and the trusted `variant`. Pricing provenance is `configured-model-rates`. Unknown pricing is represented as null and invalidates priced live evaluation.
 
-Go cash evidence must be USD and include matching `billedCashCostUsd`, finite `listCostUsd` and provider-defined allowance metadata. Reported cash can be zero. It is not a complete invoice or a fixed-subscription allocation. `economicCost` and `roiCostAvailable` remain unavailable when allocation is unknown or the denominator is zero; the report preserves the cash/list/allowance fields separately.
+The HTTP runner uses an administrator token to create a fresh trial account and workspace through `POST /admin/eval-trials`. It signs in as that account, performs one trial, checks input and output hashes, then calls `DELETE /admin/eval-trials/:username`. Trial accounts are not reusable slots. The server advertises `isolatedTrials`; evaluation fails closed if it is missing. `x-eval-agent-variant` can select a trusted version only for a trial account.
 
-The HTTP runner uses `POST /eval/lease {leaseId,ttlMs}`, renews the same lease every 60 seconds and calls `DELETE /eval/lease` when idle. TTL is bounded to 300 seconds; a longer whole-trial budget is maintained through renewal rather than a longer lease. Lease/reset requests use the authenticated fixed-slot account, `x-eval-reset-secret` and `x-eval-lease-id`. Live mutation requests retain both headers and `x-eval-agent-variant`. The server must advertise `evalLease` and `evalReset` capabilities.
-
-Wrong lease identity, expired renewal evidence, a conflict or failed renewal transport aborts the trial with `EVAL_LEASE_LOST`. Cleanup stops future renewal ticks, aborts and settles a renewal already in flight, then releases the original lease. It never claims a replacement lease or removes another evaluator's lease.
-
-`executionTimeoutMs` records the chosen whole-trial budget, including setup, outline, confirmation/final execution and evidence checks. The default remains 180000 ms, with explicit values from 1000 through 600000 ms. `leaseHeartbeatMs` and `leaseTtlMs` record the live lease policy; both are null for fixtures. The native runtime's timeout per step is configured separately.
-
-The process-local slot pool is a scheduling aid. The server lease establishes exclusion across separate evaluator processes. No live gate runs against a server that lacks that capability.
+`executionTimeoutMs` records the chosen whole-trial budget, including setup, workflow steps and evidence checks. The default is 180000 ms, with explicit values from 1000 through 600000 ms. The native runtime's timeout per step is configured separately.

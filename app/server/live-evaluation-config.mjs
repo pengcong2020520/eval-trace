@@ -1,13 +1,13 @@
 /** Shared bootstrap/preflight configuration. Resolving it performs no network calls. */
-export function liveEvaluationConfig({ env = process.env, catalogue = null, goCapabilities = null } = {}) {
+export function liveEvaluationConfig({ env = process.env, catalogue = null } = {}) {
   return {
-    app: { baseUrl: env.EVAL_APP_URL || 'http://127.0.0.1:4317', slotPassword: env.APP_EVAL_PASSWORD || env.EVAL_SLOT_PASSWORD, resetSecret: env.AGENT_EVAL_RESET_SECRET },
+    app: { baseUrl: env.EVAL_APP_URL || 'http://127.0.0.1:4317', adminPassword: env.APP_ADMIN_PASSWORD || 'local-demo' },
     judge: {
-      baseUrl: env.EVAL_JUDGE_URL || env.AGENT_GATEWAY_URL, apiKey: env.EVAL_JUDGE_API_KEY || env.AGENT_GATEWAY_KEY,
-      model: env.EVAL_JUDGE_MODEL || env.CODEX_MODEL, modelRevision: env.EVAL_JUDGE_MODEL_REVISION || goCapabilities?.entry?.canonical_id,
-      revisionPolicy: env.EVAL_JUDGE_REVISION_POLICY || (goCapabilities ? 'catalog-attested' : 'response-revision'),
-      catalogBaseUrl: goCapabilities ? env.AGENT_GATEWAY_URL : env.EVAL_JUDGE_CATALOG_BASE_URL,
-      trustedGatewayBaseUrl: env.AGENT_GATEWAY_URL, billingProvider: env.MODEL_BILLING_PROVIDER,
+      baseUrl: env.EVAL_JUDGE_URL || env.AGENT_GATEWAY_URL,
+      apiKey: env.EVAL_JUDGE_API_KEY || env.AGENT_GATEWAY_KEY,
+      model: env.EVAL_JUDGE_MODEL || env.CODEX_MODEL,
+      modelRevision: env.EVAL_JUDGE_MODEL_REVISION || env.EVAL_JUDGE_MODEL || env.CODEX_MODEL,
+      revisionPolicy: env.EVAL_JUDGE_REVISION_POLICY || (env.EVAL_JUDGE_MODEL_REVISION ? 'response-revision' : 'declared-model'),
     },
     calibrationPath: env.APP_CALIBRATION_FILE, rubricPath: env.APP_RUBRIC_FILE,
     datasetPath: env.APP_LIVE_DATASET_FILE, baselinePath: env.APP_BASELINE_FILE,

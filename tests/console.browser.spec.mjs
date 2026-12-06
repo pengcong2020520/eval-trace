@@ -1,10 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createApplication } from '../app/server/application.mjs';
 import { createEvaluationJobs } from '../app/server/evaluation-jobs.mjs';
 import { createReplayProvider } from '../app/runtime/replay-provider.mjs';
@@ -305,21 +303,15 @@ test('stream protocol fixture restores saved fragments, rejects foreign and dupl
   await expect(page.getByTestId('task-status')).toHaveText('Cancelled');
 });
 
-test('native preprovisioned login accepts an actual runtime-user username without demo credentials', async ({ page, context }, testInfo) => {
+test('native preprovisioned login accepts an operator account without demo credentials', async ({ page, context }, testInfo) => {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'eval-trace-native-login-browser-'));
   const member = 'runtime_member_17', memberPassword = 'fixture-native-member-password-17';
   let generations = 0;
   const provider = { mode: 'native', evidenceMode: 'protocol-fixture', sandbox: 'protocol-fixture-auth-only', scenario: { prompt: 'Native login fixture only; no model request.', revision: '', attachments: [] }, async generate() { generations++; throw new Error('Authentication fixture must not dispatch a model'); }, async close() {} };
-  const app = createApplication({ dataDir, provider, allowDemoAccounts: false, accounts: [{ username: 'admin', role: 'admin', password: 'fixture-native-admin-password-17' }], evaluationJobs: null });
+  const app = createApplication({ dataDir, provider, allowDemoAccounts: false, accounts: [{ username: 'admin', role: 'admin', password: 'fixture-native-admin-password-17' }, { username: member, role: 'user', password: memberPassword }], evaluationJobs: null });
   try {
     await app.listen();
     const health = await (await context.request.get(app.baseUrl + '/health')).json(); expect(health.mode).toBe('native'); expect(health.authMode).toBe('preprovisioned');
-    await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [fileURLToPath(new URL('../scripts/runtime-user.mjs', import.meta.url)), '--username', member, '--role', 'user', '--data-dir', dataDir], { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH } });
-      let output = ''; child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { output += data; }); child.stdin.end(memberPassword + '\n');
-      child.on('error', () => reject(new Error('Runtime-user fixture could not start')));
-      child.on('exit', code => { if (output.includes(memberPassword)) return reject(new Error('Runtime-user fixture exposed its test password')); code === 0 ? resolve() : reject(new Error('Runtime-user fixture provisioning failed')); });
-    });
     await page.goto(app.baseUrl);
     await expect(page.getByRole('button', { name: 'Open workbench' })).toBeEnabled();
     await expect(page.getByLabel('Account', { exact: true })).toHaveValue('admin'); await expect(page.getByLabel('Account', { exact: true })).toHaveAttribute('autocomplete', 'username');

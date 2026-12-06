@@ -5,7 +5,7 @@ import { validateCalibrationArtifact, validateRubric } from '../eval/calibration
 import { createBinaryJudge, requireJudgeConfig } from '../eval/judge.mjs';
 import { passHatK, roganGladen, percentile, paretoFrontier, checkRegression } from '../eval/metrics.mjs';
 import { digest, finite, nonempty, endpoint, sha256, fail } from '../eval/validation.mjs';
-import { readBoundedJson, GO_BASE_URL } from '../eval/revision-evidence.mjs';
+import { readBoundedJson } from '../eval/revision-evidence.mjs';
 import { createRedactor } from '../observability/redaction.mjs';
 
 const LIMIT = 32 * 1024 * 1024;
@@ -64,7 +64,7 @@ export function validateLiveReport(report, cases, variant, repeat = null) {
 
 /** Trusted bootstrap only: credentials and file locations are never accepted from job HTTP bodies. */
 export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis.fetch } = {}) {
-  const redactor = createRedactor({ secrets: [config.app?.slotPassword, config.app?.resetSecret, config.judge?.apiKey].filter((v) => typeof v === 'string' && v) });
+  const redactor = createRedactor({ secrets: [config.app?.adminPassword, config.judge?.apiKey].filter((v) => typeof v === 'string' && v) });
   function snapshot(stage) {
     if (!['L2', 'L3'].includes(stage)) fail('EVALUATION_STAGE_INVALID');
     const calibration = readArtifact(config.calibrationPath, 'HUMAN_CALIBRATION_REQUIRED');
@@ -75,7 +75,7 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
     if (cases.length > 100) fail('LIVE_EVALUATION_DATASET_TOO_LARGE');
     const judge = requireJudgeConfig(config.judge || {});
     const app = { baseUrl: endpoint(config.app?.baseUrl, 'application URL'),
-      slotPassword: nonempty(config.app?.slotPassword, 'slot password', 512), resetSecret: nonempty(config.app?.resetSecret, 'reset secret', 2000) };
+      adminPassword: nonempty(config.app?.adminPassword, 'administrator password', 512) };
     const baselineVariant = nonempty(config.baselineVariant, 'baseline variant', 100), candidateVariant = nonempty(config.candidateVariant, 'candidate variant', 100);
     if (baselineVariant === candidateVariant) fail('LIVE_VARIANTS_MUST_DIFFER');
     validateCalibrationArtifact(calibration, { ...judge, rubric, requireLive: true });
@@ -87,7 +87,7 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
     const jobTimeoutMs = finite(config.jobTimeoutMs ?? 3600000, 'job timeout', { min: timeoutMs, max: 21600000, integer: true });
     const thresholds = { minAccuracy: config.minAccuracy ?? 0.9, maxAccuracyDrop: config.maxAccuracyDrop ?? 0.01, maxCostIncrease: config.maxCostIncrease ?? 0.1, minPassHatK: config.minPassHatK ?? 0.9 };
     for (const [key,value] of Object.entries(thresholds)) finite(value, key, { max: key === 'maxCostIncrease' ? Infinity : 1 });
-    const configDigest = digest({ stage, app: { baseUrl: app.baseUrl, credentialSha256: digest({ slotPassword: app.slotPassword, resetSecret: app.resetSecret }) },
+    const configDigest = digest({ stage, app: { baseUrl: app.baseUrl, credentialSha256: digest(app.adminPassword) },
       judge: { ...judge, apiKey: digest(judge.apiKey) }, rubric, calibration, baseline, dataset, baselineVariant, candidateVariant, timeoutMs, jobTimeoutMs, thresholds, judgePricing: config.judgePricing || null });
     return { app, judge, rubric, calibration, dataset, cases, baseline, baselineVariant, candidateVariant, timeoutMs, jobTimeoutMs, thresholds, configDigest };
   }
@@ -105,7 +105,7 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
       const healthResponse = await fetchImpl(`${app.baseUrl}/health`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000), redirect: 'error' });
       if (!healthResponse.ok) fail('LIVE_EVALUATION_RUNTIME_UNAVAILABLE');
       const health = await readBoundedJson(healthResponse);
-      if (health.mode !== 'native' || health.evidenceMode !== 'live-model' || health.capabilities?.evalLease !== true || health.capabilities?.evalReset !== true) fail('EVAL_LIVE_RUNTIME_REQUIRED');
+      if (health.mode !== 'native' || health.evidenceMode !== 'live-model' || health.capabilities?.isolatedTrials !== true) fail('EVAL_LIVE_RUNTIME_REQUIRED');
       if (![baselineVariant,candidateVariant].every((v) => health.availableVariants?.includes(v))) fail('LIVE_VARIANT_UNAVAILABLE');
       const repeat = stage === 'L3' ? 3 : 1, k = repeat;
       let judgeApiCalls = 0;
@@ -134,7 +134,7 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
         live.knownPartialJudgeCost = live.knownPartialJudgeCurrency ? pricedJudge.reduce((n,b) => n + b.cashCost, 0) : null;
         onProgress(redactor.object(live)); };
       emit();
-      // Each arm uses fresh reset/session/native execution. Prior baseline outputs are admission evidence only.
+      // Each arm uses fresh accounts, workspaces and sessions. Prior baseline outputs are admission evidence only.
       for (const [name,variant] of [['baseline',baselineVariant],['candidate',candidateVariant]]) {
         nativeReports[name] = await runEvaluation({ ...app, dataset, mode: 'live', variant, repeat, k, timeoutMs, fetchImpl, signal });
         emit(); validateLiveReport(nativeReports[name], cases, variant, repeat);
@@ -158,10 +158,7 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
             if (!response.ok || body.model !== judge.model) fail('JUDGE_MODEL_MISMATCH');
             nonempty(body.id, 'judge billing request id', 200);
             finite(u?.prompt_tokens, 'judge input tokens', { integer: true }); finite(u?.completion_tokens, 'judge output tokens', { integer: true });
-            if ((judge.baseUrl === GO_BASE_URL || (config.judge?.billingProvider === 'opencode-go' && judge.baseUrl === config.judge?.trustedGatewayBaseUrl?.replace(/\/$/, ''))) && u.opencode?.billing_source === 'go') {
-              for (const value of [u.cost,u.opencode.list_cost,u.opencode.allowance]) finite(value, 'judge Go billing');
-              billing = { requestId: body.id, cashCost: u.cost, listCost: u.opencode.list_cost, allowance: u.opencode.allowance, currency: 'USD', economicCost: null, costBasis: 'provider-reported-go' };
-            } else if (config.judgePricing) {
+            if (config.judgePricing) {
               const p = config.judgePricing, cached = u.prompt_tokens_details?.cached_tokens ?? 0;
               if (!['CNY','USD'].includes(p.currency)) fail('EVAL_CURRENCY_REQUIRED');
               finite(cached,'judge cached tokens',{ integer:true, max:u.prompt_tokens });

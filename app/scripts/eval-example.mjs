@@ -12,7 +12,7 @@ const dataDir = await mkdtemp(path.join(os.tmpdir(), 'eval-example-'));
 const app = createApplication({ dataDir, provider: createReplayProvider() });
 try {
   await app.listen();
-  const workflow = await runEvaluation({ baseUrl: app.baseUrl, dataset: exampleCases, mode: 'fixture', slotPassword: 'local-demo' });
+  const workflow = await runEvaluation({ baseUrl: app.baseUrl, dataset: exampleCases, mode: 'fixture' });
   const calibration = calibrateJudge(calibrationFixtureRecords(), { rubric: exampleRubric, ...exampleJudge, mode: 'fixture' });
   await report({ source: 'fixture', modelApiCalls: 0, workflow, calibration }, 'artifacts/eval-example.json',
     { source: 'fixture', modelApiCalls: 0, workflowPassed: workflow.passed, workflowFailed: workflow.failed,

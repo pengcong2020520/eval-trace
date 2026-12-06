@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 
 test('opt-in live CLI commands fail when required configuration is missing', () => {
   const env = { ...process.env };
-  for (const key of Object.keys(env)) if (key.startsWith('EVAL_') || key === 'AGENT_EVAL_RESET_SECRET') delete env[key];
+  for (const key of Object.keys(env)) if (key.startsWith('EVAL_')) delete env[key];
   for (const [file, args] of [
     ['app/scripts/eval-security.mjs', ['--mode', 'live']],
     ['app/scripts/eval-judge.mjs', []],

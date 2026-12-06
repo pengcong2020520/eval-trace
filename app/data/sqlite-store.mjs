@@ -82,7 +82,7 @@ export class SqliteStore {
   recordTurnSync(owner, turn) { snapshotJson(turn.snapshot); this.run('INSERT INTO platform_turns VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING', owner, turn.id, turn.taskId, turn.traceId, JSON.stringify(turn)); }
   async recordTurn(owner, turn) { return this.recordTurnSync(owner, turn); }
   recordUsageSync(owner, usage) {
-    number(usage.cost, { max: 999999 }); if (!['CNY', 'USD'].includes(usage.currency) || !['live', 'fixture'].includes(usage.source)) fail('INVALID_USAGE', 400);
+    number(usage.cost, { max: 999999 }); if (!['CNY', 'USD'].includes(usage.currency) || !['live', 'fixture', 'external-agent'].includes(usage.source)) fail('INVALID_USAGE', 400);
     if (usage.source === 'live' && usage.priceKnown !== true) fail('PRICE_UNKNOWN', 400);
     if (usage.isShadow) fail('SHADOW_USAGE_UNSUPPORTED', 400);
     this.run('INSERT INTO platform_usage VALUES(?,?,?,?) ON CONFLICT DO NOTHING', owner, usage.id || randomUUID(), usage.taskId, JSON.stringify(usage));

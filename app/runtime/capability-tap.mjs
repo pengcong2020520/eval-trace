@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { gunzipSync } from 'node:zlib';
 import { createRedactor } from '../observability/redaction.mjs';
@@ -21,13 +21,10 @@ export function requestComposition(body) {
   return { instructions: { characters: characters(body.instructions), items: body.instructions == null ? 0 : 1 },
     tools: { characters: characters(body.tools), items: Array.isArray(body.tools) ? body.tools.length : 0 }, input };
 }
-export function createCapabilityTap({ upstreamBaseUrl, gatewayApiKey, billingProvider = null, fetchImpl = fetch, secrets = [], maxRequestBytes = 1024 * 1024, maxFrameBytes = 1024 * 1024, maxConcurrent = 4, timeoutMs = 180000, onRequest = () => {}, onGeneration = () => {} }) {
+export function createCapabilityTap({ upstreamBaseUrl, gatewayApiKey, fetchImpl = fetch, secrets = [], maxRequestBytes = 1024 * 1024, maxFrameBytes = 1024 * 1024, maxConcurrent = 4, timeoutMs = 180000, onRequest = () => {}, onGeneration = () => {} }) {
   const upstream = new URL(upstreamBaseUrl);
   if (!['http:', 'https:'].includes(upstream.protocol) || upstream.username || upstream.password || upstream.search || upstream.hash || !gatewayApiKey) throw new TypeError('Valid upstream and gateway key are required');
   if (upstream.protocol === 'http:' && !(upstream.hostname === 'localhost' || upstream.hostname === '127.0.0.1' || upstream.hostname === '[::1]' || /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(upstream.hostname))) throw new TypeError('Remote upstream requires HTTPS');
-  const directGo = upstream.origin === 'https://opencode.ai' && upstream.pathname.replace(/\/$/, '') === '/inference/go/openai/v1';
-  const configuredGoProxy = billingProvider === 'opencode-go' && upstream.protocol === 'http:' && upstream.hostname === 'go-gateway' && upstream.port === '18080' && upstream.pathname.replace(/\/$/, '') === '/v1';
-  if (billingProvider !== null && (billingProvider !== 'opencode-go' || (!directGo && !configuredGoProxy))) throw new TypeError('Go billing provenance requires the exact Go origin or trusted go-gateway:18080/v1 sidecar');
   for (const limit of [maxRequestBytes, maxFrameBytes, maxConcurrent, timeoutMs]) if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError('Invalid Tap limits');
   const redactor = createRedactor({ secrets: [gatewayApiKey, ...secrets] }), slots = new Map(), requests = new Set(), pending = new Set();
   let port, closed = false;
@@ -81,24 +78,19 @@ export function createCapabilityTap({ upstreamBaseUrl, gatewayApiKey, billingPro
         requestIndex: ++active.requestSequence, composition: requestComposition(input), status: 'started', ttftMs: null, elapsedMs: null };
       onRequest(requestRecord);
       const forwarded = await fetchImpl(new URL(`${upstream.pathname.replace(/\/$/, '')}/responses`, upstream.origin), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', authorization: `Bearer ${gatewayApiKey}`,
-        'user-agent': 'eval-trace/0.2.0', 'x-opencode-session': createHash('sha256').update(`${slot.ownerId}:${active.threadId}`).digest('hex'), ...active.observation?.headers() }, body: JSON.stringify(input), signal, redirect: 'error' });
+        'user-agent': 'eval-trace/0.2.0', ...active.observation?.headers() }, body: JSON.stringify(input), signal, redirect: 'error' });
       if (!forwarded.ok) { await forwarded.body?.cancel(); return responseError(res, forwarded.status, 'MODEL_UPSTREAM_REJECTED'); }
       if (!forwarded.body || !forwarded.headers.get('content-type')?.includes('text/event-stream')) return responseError(res, 502, 'MODEL_STREAM_REQUIRED');
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
       let buffer = Buffer.alloc(0), recorded = false;
       function recordCompletion(completed) {
       if (!completed || completed.status !== 'completed') throw Object.assign(new Error('No valid model completion frame'), { code: 'MODEL_STREAM_INCOMPLETE' });
-      if ((directGo || configuredGoProxy) && completed.model !== input.model) throw Object.assign(new Error('Go returned another model'), { code: 'MODEL_IDENTITY_MISMATCH' });
       const usage = completed.usage || {}, endMs = Date.now();
       const inputTokens = Number(usage.input_tokens), outputTokens = Number(usage.output_tokens), cachedInputTokens = Number(usage.input_tokens_details?.cached_tokens || 0), reasoningTokens = Number(usage.output_tokens_details?.reasoning_tokens || 0);
       if ([inputTokens, outputTokens, cachedInputTokens, reasoningTokens].some((value) => !Number.isSafeInteger(value) || value < 0) || cachedInputTokens > inputTokens || reasoningTokens > outputTokens) throw Object.assign(new Error('Invalid model token counts'), { code: 'MODEL_USAGE_INVALID' });
       const record = { inputTokens, outputTokens, cachedInputTokens, reasoningTokens,
         fallback: Boolean(completed.model && completed.model !== input.model), model: completed.model || input.model, requestedModel: input.model,
         ttftMs: firstDeltaMs === null ? null : firstDeltaMs - startMs, elapsedMs: endMs - startMs };
-      if ((directGo || configuredGoProxy) && usage.opencode?.billing_source === 'go') {
-        const fields = [usage.cost, usage.opencode.list_cost, usage.opencode.allowance];
-        if (fields.every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0)) record.providerBilling = { source: 'opencode-go', cashCostUsd: fields[0], listCostUsd: fields[1], reportedAllowance: fields[2], allowanceUnit: 'provider-defined' };
-      }
       Object.assign(requestRecord, record, { status: 'completed' });
       active.observation?.child({ name: 'invoke-codex-generation', startMs, endMs, status: 'OK', attributes: { 'langfuse.observation.type': 'generation',
         'langfuse.observation.input': JSON.stringify(redactor.object(input)), 'langfuse.observation.output': JSON.stringify(redactor.object(completed.output || [])),

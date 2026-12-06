@@ -9,7 +9,7 @@ export async function nativeGateway({ delayMs = 0, broken = false, brokenAfter =
     try {
       const chunks = []; for await (const chunk of req) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      requests.push({ body, authorization: req.headers.authorization, traceparent: req.headers.traceparent, baggage: req.headers.baggage, session: req.headers['x-opencode-session'], userAgent: req.headers['user-agent'] });
+      requests.push({ body, authorization: req.headers.authorization, traceparent: req.headers.traceparent, baggage: req.headers.baggage, userAgent: req.headers['user-agent'] });
       const input = body.input || [];
       let lastUser = -1;
       for (let index = 0; index < input.length; index++) if (input[index].role === 'user') lastUser = index;

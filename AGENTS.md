@@ -17,7 +17,7 @@ For coding agents only. Human readers should start with README.md and docs/.
 - `createApplication({ dataDir, provider })` exported by `app/server/application.mjs` returns `{ listen(port=0, host='127.0.0.1'), close(), baseUrl }`.
 - `createReplayProvider()` from `app/runtime/replay-provider.mjs` returns provider with `generate({ prompt, step, revision, attachments, ownerId }) -> { text, tools, usage }` and `close()`.
 - `attachments` passed to provider: `[{path,content,sha256}]`. `tools` must include explicit `skillName` for skill_read; `usage` has inputTokens/outputTokens/estimatedCost/currency and source.
-- API uses Bearer token login. Demo accounts alice, bob, admin and eval_slot_01..04; demo password local-demo. Only admin can annotate or read the global queue.
+- API uses Bearer token login. Loopback demo accounts are alice, bob and admin; demo password local-demo. Only admin can annotate, read the global queue or provision isolated evaluation trials.
 - POST /auth/login `{username,password}` -> `{token,user:{id,username,role}}`; GET /auth/me -> user; POST /auth/logout revokes token.
 - POST /sessions `{name?}` -> `{id}`; GET /sessions -> `{sessions}`; GET /state?threadId= -> `{session:{id,turns},queue:{jobs}}`.
 - POST /messages `{threadId,clientMessageId,text,attachments?}` -> `{taskId}`; tasks use id=clientMessageId, status running/waiting/completed/cancelled/failed, stepIndex 0/1, reviseCount. Per-owner serial execution, max 4 concurrent owners.

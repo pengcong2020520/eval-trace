@@ -16,7 +16,7 @@ import { digest } from '../app/eval/validation.mjs';
 // No artifact from this test is human gold, a live model result, or release acceptance evidence.
 const rubric={id:'synthetic-text-scope',version:'protocol-v1',instruction:'Require an answer in this synthetic protocol response.'};
 const judge={baseUrl:'http://synthetic-judge.invalid/v1',apiKey:'synthetic-judge-password',model:'synthetic-judge',modelRevision:'synthetic-revision'};
-const appConfig={baseUrl:'http://synthetic-runtime.invalid',slotPassword:'synthetic-slot-password',resetSecret:'synthetic-reset-secret'};
+const appConfig={baseUrl:'http://synthetic-runtime.invalid',adminPassword:'synthetic-admin-password'};
 const cases=Array.from({length:2},(_,i)=>({id:`synthetic-case-${i}`,prompt:`Synthetic protocol question ${i}`,source:'human-reviewed',
   review:{source:'human-review',reviewerId:'synthetic-review-metadata-not-human-gold',reviewedAt:'2026-12-01T00:00:00Z'},
   rubricIds:[rubric.id],l1Assertions:{expectedStatus:'completed',mustInclude:['answer']}}));
@@ -26,7 +26,7 @@ function syntheticCalibration(){
     return{id:`synthetic-gold-${i}`,input,candidateOutput,humanPass:pass,review:cases[0].review,judgment:{source:'live-model',pass,agreement:true,rubricId:rubric.id,
       judgeFingerprint:judgeFingerprint({...judge,rubric}),inputSha256:digest(input),candidateSha256:digest(candidateOutput),requestIds,
       judgments:[{order:'candidate-first',candidate:{pass,evidenceQuotes:[candidateOutput]}},{order:'baseline-first',candidate:{pass,evidenceQuotes:[candidateOutput]}}],
-      revisionEvidence:{kind:'response-revision',model:judge.model,modelRevision:judge.modelRevision,responses:requestIds.map(requestId=>({requestId,modelRevision:judge.modelRevision}))}}};
+      revisionEvidence:{kind:'response-revision',model:judge.model,modelRevision:judge.modelRevision,responses:requestIds.map(requestId=>({requestId,model:judge.model,modelRevision:judge.modelRevision}))}}};
   });
   return calibrateJudge(records,{...judge,rubric,mode:'live'});
 }
@@ -36,9 +36,9 @@ function syntheticHttp({missingJudgePricing=false,judgeFails=false,fixtureRuntim
     const parsed=new URL(url),route=parsed.pathname,body=options.body?JSON.parse(options.body):{};
     calls.push({route,method:options.method||'GET'});
     let data,status=200;
-    if(route==='/health')data={mode:'native',evidenceMode:fixtureRuntime?'protocol-fixture':'live-model',availableVariants:['synthetic-baseline','synthetic-candidate'],capabilities:{evalLease:true,evalReset:true}};
+    if(route==='/health')data={mode:'native',evidenceMode:fixtureRuntime?'protocol-fixture':'live-model',availableVariants:['synthetic-baseline','synthetic-candidate'],capabilities:{isolatedTrials:true}};
     else if(route==='/auth/login')data={token:`synthetic-auth-${randomUUID()}`};
-    else if(route==='/eval/lease')data={leaseId:body.leaseId,expiresAt:Date.now()+60000};
+    else if(route==='/admin/eval-trials')data={id:randomUUID(),username:`eval_trial_${randomUUID().replaceAll('-','')}`,password:'synthetic-trial-password'};
     else if(route==='/sessions'){const id=`synthetic-session-${randomUUID()}`;sessions.set(id,{caseId:body.name});data={id};}
     else if(route==='/messages'){const session=sessions.get(body.threadId);session.taskId=body.clientMessageId;session.variant=options.headers['x-eval-agent-variant'];data={accepted:true};}
     else if(route==='/state'){
@@ -84,14 +84,14 @@ test('offline preflight CLI reports missing gold and admits bound protocol artif
     APP_RUBRIC_FILE: config.rubricPath, APP_LIVE_DATASET_FILE: config.datasetPath,
     EVAL_JUDGE_URL: judge.baseUrl, EVAL_JUDGE_API_KEY: judge.apiKey, EVAL_JUDGE_MODEL: judge.model,
     EVAL_JUDGE_MODEL_REVISION: judge.modelRevision, EVAL_APP_URL: appConfig.baseUrl,
-    APP_EVAL_PASSWORD: appConfig.slotPassword, AGENT_EVAL_RESET_SECRET: appConfig.resetSecret,
+    APP_ADMIN_PASSWORD: appConfig.adminPassword,
     EVAL_BASELINE_VARIANT: config.baselineVariant, EVAL_CANDIDATE_VARIANT: config.candidateVariant });
   assert.equal(ready.status, 0, ready.stderr);
   const admitted = JSON.parse(ready.stdout);
   assert.equal(admitted.available, true); assert.equal(admitted.modelApiCalls, 0);
   assert.match(admitted.scope, /Artifact and configuration admission only/);
   assert.equal(admitted.stages.L3.available, true);
-  for (const secret of [judge.apiKey, appConfig.slotPassword, appConfig.resetSecret, config.calibrationPath, cases[0].prompt]) assert.equal(ready.stdout.includes(secret), false);
+  for (const secret of [judge.apiKey, appConfig.adminPassword, config.calibrationPath, cases[0].prompt]) assert.equal(ready.stdout.includes(secret), false);
   assert.deepEqual(JSON.parse(await readFile(filename)), admitted);
 });
 test('missing artifacts and invalid provenance block jobs before any HTTP/model call',async(t)=>{
@@ -123,7 +123,7 @@ test('synthetic HTTP L2/L3 integration reruns both variants and executes two-ord
     assert.equal('points'in result.pareto,false);
     assert.equal(result.judgments.length,2*repeat);assert.ok(result.totalCost>.04);assert.ok(result.totalEconomicCost>0);
     if(stage==='L3')assert.equal(result.metrics.candidate.passHatK,1);
-    assert.equal(JSON.stringify(result).includes(config.judge.apiKey),false);assert.equal(JSON.stringify(result).includes(config.app.slotPassword),false);
+    assert.equal(JSON.stringify(result).includes(config.judge.apiKey),false);assert.equal(JSON.stringify(result).includes(config.app.adminPassword),false);
   }
 });
 

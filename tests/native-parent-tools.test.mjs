@@ -2,9 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp,rm,readdir,lstat,chown } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { mkdtemp,rm } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,11 +37,11 @@ async function gatewayFixture(sequence){
 async function setup(t,sequence){
  const dataDir=await mkdtemp(path.join(os.tmpdir(),'native-parent-tools-')),gateway=await gatewayFixture(sequence),calls=[];let app;
  const parent=createParentToolHandler(()=>app);
- const config={dataDir,upstreamBaseUrl:gateway.url,gatewayApiKey:'parent-tools-handwritten-fixture-key',model:'native-parent-tools-fixture',requireIsolation:process.platform==='linux'&&process.getuid()===0,usageSource:'native-protocol-fixture',pricing:{inputPerMillion:3,cachedInputPerMillion:0.3,outputPerMillion:12,currency:'CNY'},timeoutMs:15000};
+ const config={dataDir,upstreamBaseUrl:gateway.url,gatewayApiKey:'parent-tools-handwritten-fixture-key',model:'native-parent-tools-fixture',usageSource:'native-protocol-fixture',pricing:{inputPerMillion:3,cachedInputPerMillion:0.3,outputPerMillion:12,currency:'CNY'},timeoutMs:15000};
  const observability=createObservability({endpoint:gateway.url+'/traces',secrets:[config.gatewayApiKey],flushIntervalMs:0});
  const provider=createNativeProvider({...config,observability,extraTools:nativeToolSpecs,onToolCall:async(call,context)=>{const received={call,context};calls.push(received);received.result=await parent(call,context);return received.result;}});
  app=createApplication({dataDir,provider,allowDemoAccounts:true});await app.listen();
- t.after(async()=>{gateway.release();await app.close();await gateway.close();if(process.platform==='linux'&&process.getuid()===0){for(const name of await readdir(path.join(dataDir,'native'))){const home=path.join(dataDir,'native',name,'codex'),stat=await lstat(home).catch(()=>null);if(!stat?.isDirectory())continue;await promisify(execFile)(process.execPath,['-e','const fs=require("node:fs"),p=require("node:path");for(const name of fs.readdirSync(process.argv[1]))fs.rmSync(p.join(process.argv[1],name),{recursive:true,force:true})',home],{uid:stat.uid,gid:stat.uid,env:{}});await chown(home,0,0);}}await rm(dataDir,{recursive:true,force:true});});
+ t.after(async()=>{gateway.release();await app.close();await gateway.close();await rm(dataDir,{recursive:true,force:true});});
  const request=async(route,{token,method='GET',body,raw}={})=>{const response=await fetch(app.baseUrl+route,{method,headers:{...(token?{authorization:`Bearer ${token}`} :{}),...(body?{'content-type':'application/json'}:{})},body:raw??(body?JSON.stringify(body):undefined)});return {status:response.status,data:await response.json()};};
  const login=async username=>(await request('/auth/login',{method:'POST',body:{username,password:'local-demo'}})).data;
  const session=async token=>(await request('/sessions',{token,method:'POST',body:{}})).data.id;

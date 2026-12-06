@@ -20,7 +20,7 @@ flowchart LR
   E --> F[反馈循环：审核案例与 outbox]
 ```
 
-原生模式使用固定版本的 Codex、独立用户隔离和认证模型网关。本地持久数据使用内置 SQLite；OTLP/Langfuse 投递与 Go 账单仍可按需集成。回放夹具验证契约，不代表真实模型样本或已校准的质量分数。
+设置 `AGENT_GATEWAY_URL`、`AGENT_GATEWAY_KEY` 和 `CODEX_MODEL` 后，工作台会以当前系统用户启动固定版本的 Codex Harness。每个用户使用独立工作区，父进程提供受控读取工具。`APP_PROVIDER=external` 可通过 webhook 或 CLI 接入已有 Agent。本地状态使用内置 SQLite。回放夹具只验证契约，不代表真实模型样本或已校准的质量分数。
 
 ## 界面是什么样
 
@@ -43,14 +43,13 @@ npm start
 
 打开 [localhost:4317](http://127.0.0.1:4317)。用 `alice` 和密码 `local-demo` 登录，上传内置示例参考，运行预填场景，审核提纲并确认。没有对应磁带的回放请求会返回 `REPLAY_TAPE_MISSING`；浏览器会标明 **Deterministic replay**。
 
-运行 `npm run verify` 可验证整个仓库。首次操作步骤见[零 Key 教程](docs/getting-started/01-zero-key-quickstart.md)。使用认证的原生模型时，按[原生运行指南](docs/guides/native-runtime.md)配置；该流程消耗模型额度。
+运行 `npm run verify` 可验证整个仓库。首次操作步骤见[零 Key 教程](docs/getting-started/01-zero-key-quickstart.md)。模型运行见[原生运行指南](docs/guides/native-runtime.md)，会消耗模型额度。比较角色包或接入自己的 Agent，见[角色包升级](docs/guides/upgrade-agent-pack.md)和[外部 Agent](docs/guides/external-agent.md)指南。
 
 ## 当前证据与边界
 
 - 离线 L1 检查、应用安全案例和浏览器动线使用本地夹具。`npm run verify` 覆盖单元、冒烟、端到端、离线评测、文档与打包启动。
 - L2/L3 真实准入需要人工审核的校准集、独立的已审核数据集、绑定的基线回执和完整成本证据。仓库中的空模板不满足这些门禁。
-- 历史 Go 生成红队基线通过 **33/50** 条，仍是失败的模型质量基线；记录见 [CHANGELOG.md](CHANGELOG.md)。这不是生产 A/B 结果。
-- 当前上传与评测路径接受文本参考。原生执行、Langfuse 与 Go 需要运维方配置。
+- 当前上传与评测路径接受文本参考。真实模型执行与可选的 Langfuse 投递需要运维方配置。
 
 ## 文档导航
 

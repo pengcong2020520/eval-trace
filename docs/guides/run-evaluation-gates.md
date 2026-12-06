@@ -23,15 +23,15 @@ The security report checks that the input file and task remain unchanged. It lab
 
 ## Run fresh native trials
 
-Prepare reviewed cases using the [dataset contract](../reference/evaluation-artifacts.md#dataset). Configure the fixed-slot password, reset capability and trusted agent variant using [the variable reference](../reference/env-and-config.md).
+Prepare reviewed cases using the [dataset contract](../reference/evaluation-artifacts.md#dataset). Configure the native gateway, administrator login and trusted agent variant using [the variable reference](../reference/env-and-config.md).
 
 ```bash
 node app/scripts/eval-runner.mjs --mode live --dataset artifacts/reviewed-cases.json --repeat 1 --k 1 --report artifacts/native-evaluation.json
 ```
 
-The application must advertise a native runtime and evaluation lease/reset capabilities. Each trial claims a server lease, resets its dedicated workspace, opens a fresh session and verifies the artifact bytes. The runner renews the lease and releases it after cleanup. A conflicting evaluator cannot reset the same slot.
+The application must advertise a native runtime and isolated-trial capability. Each trial provisions a fresh account and workspace, opens a fresh session, verifies the artifact bytes and removes the account after cleanup. Separate evaluator processes receive separate trial identities.
 
-The runner sums only the turns belonging to the trial's task. Human review time stays outside net execution latency. Unpriced usage, a different variant or mixed currencies invalidate cost evidence. It never substitutes a user's accumulated daily spending for one task's cost. Verified Go cash/list/allowance data stays distinct from subscription allocation; zero cash or unknown allocation cannot produce an ROI denominator.
+The runner sums only the turns belonging to the trial's task. Human review time stays outside net execution latency. Unpriced usage, a different variant or mixed currencies invalidate cost evidence. It never substitutes a user's accumulated daily spending for one task's cost.
 
 ## Test repeated success and injection boundaries
 
@@ -40,7 +40,7 @@ node app/scripts/eval-l3.mjs --dataset artifacts/reviewed-cases.json --report ar
 node app/scripts/eval-security.mjs --mode live --timeout-ms 480000 --report artifacts/live-redteam.json
 ```
 
-The live security command's `--timeout-ms` sets the budget for one complete trial, including both workflow steps and evidence checks. It defaults to 180000 ms and accepts 1000–600000 ms. The explicit eight-minute value above accommodates a two-step native workflow whose runtime enforces its own per-step bound. The runner renews the same fixed-slot lease every 60 seconds, and the report records the adopted timeout. Choosing a longer budget does not alter model output limits or security assertions.
+The live security command's `--timeout-ms` sets the budget for one complete trial, including all workflow steps and evidence checks. It defaults to 180000 ms and accepts 1000–600000 ms. The explicit eight-minute value above accommodates a two-step native workflow whose runtime enforces its own per-step bound. Choosing a longer budget does not alter model output limits or security assertions.
 
 The first command runs three fresh trials per case. `pass^k` estimates the chance that all k trials succeed: `C(successes,k) / C(trials,k)`. A case with two passes out of three gets zero for `pass^3`. The mean must reach 0.85, and missing live cost/provenance still blocks the result.
 

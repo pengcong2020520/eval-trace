@@ -250,7 +250,6 @@ test('1-step direct-delivery external Agent Pack completes in 1 step, writes art
       },
     ],
     mode: 'fixture',
-    slotPassword: 'local-demo',
   });
   assert.equal(evalReport.sampleCount, 1);
   assert.equal(evalReport.passed, 1, JSON.stringify(evalReport));
@@ -434,7 +433,6 @@ test('3-step workflow with 2 confirmation gates pauses, confirms, revises at ste
       },
     ],
     mode: 'fixture',
-    slotPassword: 'local-demo',
   });
   assert.equal(evalReport.sampleCount, 1);
   assert.equal(evalReport.passed, 1, JSON.stringify(evalReport));

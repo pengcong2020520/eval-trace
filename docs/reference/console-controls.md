@@ -14,7 +14,7 @@ The feedback shortcut opens the Diagnostics review section. It is not a fourth e
 
 ## State and reconnection
 
-Login uses a username input with replay-only demonstration suggestions. `GET /health` supplies the execution and authentication mode before login defaults are applied. Native/preprovisioned accounts default to `admin` without a demo password; credentials entered for an arbitrary provisioned username go to the existing server login endpoint. Password fields are cleared after successful login and native logout.
+Login uses a username input with local demonstration suggestions when `GET /health` reports `authMode: demo`, including loopback native runs. Preprovisioned deployments default to `admin` without a demo password. Credentials entered for any username go to the server login endpoint. Password fields are cleared after successful login and logout.
 
 The browser opens authenticated fetch-based SSE. Numbered state/snapshot events update the selected session; `{ownerId,threadId,taskId,turnId,text}` deltas are applied only to the current authenticated owner's running task and turn. Duplicate event IDs are discarded. Reconnection sends `Last-Event-ID`; a 30-second heartbeat watchdog reconnects a stalled stream, and state polling remains a recovery path.
 
