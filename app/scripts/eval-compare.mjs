@@ -677,6 +677,18 @@ export async function compareVariants({
   return { report, markdown };
 }
 
+export function detectRegressions(report) {
+  const reasons = [];
+  if (report.candidate.l1PassRate < report.baseline.l1PassRate) reasons.push('L1_PASS_RATE_REGRESSED');
+  if (report.candidate.passAllK < report.baseline.passAllK) reasons.push('PASS_ALL_K_REGRESSED');
+  const baseRetention = report.baseline.reviseMetrics?.reviseRetentionRate;
+  const candRetention = report.candidate.reviseMetrics?.reviseRetentionRate;
+  if (Number.isFinite(baseRetention) && Number.isFinite(candRetention) && candRetention < baseRetention) {
+    reasons.push('REVISE_RETENTION_REGRESSED');
+  }
+  return reasons;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const { values } = parseArgs({
@@ -690,6 +702,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         'out-json': { type: 'string', default: 'artifacts/eval-compare.json' },
         'out-md': { type: 'string', default: 'artifacts/eval-compare.md' },
         provider: { type: 'string', default: 'replay' },
+        'fail-on-regression': { type: 'boolean', default: false },
       },
       strict: true,
     });
@@ -705,6 +718,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       outMd: values['out-md'],
       providerName: values.provider,
     });
+
+    const regressionReasons = detectRegressions(report);
 
     console.log(
       JSON.stringify(
@@ -727,6 +742,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
             reviseRetentionRate: report.candidate.reviseMetrics.reviseRetentionRate,
           },
           pareto: report.pareto,
+          regressed: regressionReasons.length > 0,
+          regressionReasons,
           outJson: values['out-json'],
           outMd: values['out-md'],
         },
@@ -734,6 +751,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         2,
       ),
     );
+    if (values['fail-on-regression'] && regressionReasons.length > 0) {
+      process.exitCode = 1;
+    }
   } catch (error) {
     console.error(error.code ? `${error.code}: ${error.message}` : error.message);
     process.exitCode = 1;

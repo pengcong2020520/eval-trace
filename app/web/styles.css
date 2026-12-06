@@ -132,5 +132,8 @@
 .ab-arm-card strong{display:block;font-size:12px;margin-bottom:6px;overflow-wrap:anywhere}
 .ab-stat-line{display:flex;justify-content:space-between;gap:8px;margin-top:4px;font-size:10px;color:var(--muted)}
 .ab-stat-line span:last-child{color:var(--ink);font-weight:600;text-align:right}
+.queue-controls{display:inline-flex;align-items:center;gap:6px;flex-shrink:0}
+.compact-select{width:auto;padding:4px 8px;font-size:11px;min-height:28px;border-radius:6px}
+#saturation-flags .radio-label{font-size:11px;align-items:flex-start}
 @media(max-width:900px){.funnel-grid{grid-template-columns:1fr}.rollout-card .fact-list{grid-template-columns:repeat(2,minmax(0,1fr))}.rollout-grid{grid-template-columns:1fr}}
 @media(max-width:650px){.demo-switcher{padding:1px}.switcher-btn{font-size:10px;padding:3px 6px}.lang-toggle{min-height:26px;padding:3px 7px;font-size:10px}.rollout-form-row,.ab-arm-grid{grid-template-columns:1fr}.triage-summary-card{padding:16px}.rollout-panel{padding:14px}}

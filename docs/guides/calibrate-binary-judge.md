@@ -41,10 +41,10 @@ Set `EVAL_JUDGE_REVISION_POLICY=response-revision` and `EVAL_JUDGE_MODEL_REVISIO
 
 ## Check the set
 
-Supply your reviewed JSON records and rubric file, then run:
+Supply your reviewed JSON or JSONL records and rubric file, then run:
 
 ```bash
-node app/scripts/eval-calibration.mjs --mode live --input artifacts/reviewed-gold.json --rubric artifacts/rubric.json --model your-judge-model --model-revision your-immutable-revision --report artifacts/calibration.json
+npm run eval:calibrate -- --annotations artifacts/reviewed-gold.json --rubric artifacts/rubric.json --out artifacts/calibration.json
 ```
 
 The command rejects duplicate examples, mismatched content hashes, reused request receipts, missing quoted evidence and order disagreement. It also rejects sensitivity or specificity below 0.90. Sensitivity is the fraction of human passes the judge accepts; specificity is the fraction of human failures it rejects.

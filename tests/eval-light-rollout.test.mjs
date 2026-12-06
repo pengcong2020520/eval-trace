@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createApplication } from '../app/server/application.mjs';
@@ -10,16 +11,16 @@ import { loadVersionedCatalogue } from '../app/agents/catalogue.mjs';
 const catalogue = loadVersionedCatalogue();
 const replayProvider = () => createReplayProvider({ catalogue });
 
-async function setup(t, provider = replayProvider()) {
+async function setup(t, provider = replayProvider(), appOptions = {}) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'eval-light-rollout-'));
-  const app = createApplication({ dataDir, provider });
+  const app = createApplication({ dataDir, provider, ...appOptions });
   await app.listen();
   t.after(async () => { await app.close(); await rm(dataDir, { recursive: true, force: true }); });
-  const req = async (endpoint, { token, method = 'GET', body } = {}) => {
-    const response = await fetch(app.baseUrl + endpoint, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const req = async (endpoint, { token, method = 'GET', body, raw } = {}) => {
+    const response = await fetch(app.baseUrl + endpoint, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined && raw === undefined ? { 'content-type': 'application/json' } : {}) }, body: raw !== undefined ? raw : body !== undefined ? JSON.stringify(body) : undefined });
     return { status: response.status, data: await response.json() };
   };
-  const login = async (username) => (await req('/auth/login', { method: 'POST', body: { username, password: 'local-demo' } })).data.token;
+  const login = async (username, password = 'local-demo') => (await req('/auth/login', { method: 'POST', body: { username, password } })).data.token;
   return { app, dataDir, provider, req, login };
 }
 
@@ -104,11 +105,14 @@ test('emergency rollback increments the epoch and halts an existing canary sessi
   await waitFor(s, alice, fresh.id, 'stable-task', 'waiting');
 });
 
-test('a guardrail breach triggers automatic rollback before the next dispatch', async (t) => {
+test('a guardrail breach triggers automatic rollback with native-provider live-model usage and fails closed when unpriced', async (t) => {
   const base = replayProvider();
   const provider = {
     ...base, mode: 'native',
-    async generate(args) { const result = await base.generate(args); return { ...result, usage: { ...result.usage, source: 'live', estimatedCost: 0.1, currency: 'CNY', priceKnown: true } }; },
+    async generate(args) {
+      const result = await base.generate(args);
+      return { ...result, usage: { ...result.usage, source: 'live-model', estimatedCost: 0.1, currency: 'CNY', priced: true, pricingSource: 'configured-model-rates' } };
+    },
   };
   const s = await setup(t, provider);
   const admin = await s.login('admin'), alice = await s.login('alice');
@@ -125,6 +129,209 @@ test('a guardrail breach triggers automatic rollback before the next dispatch', 
   assert.equal(policy.rollbackEpoch, 1);
   assert.equal(policy.guardrails.status, 'measured');
   assert.equal(policy.guardrails.report.breached, true);
+
+  // Unpriced live-model usage must still fail closed with GUARDRAIL_PROVENANCE_UNKNOWN.
+  const unpricedBase = replayProvider();
+  const unpricedProvider = {
+    ...unpricedBase, mode: 'native',
+    async generate(args) {
+      const result = await unpricedBase.generate(args);
+      return { ...result, usage: { ...result.usage, source: 'live-model', estimatedCost: 0.1, currency: 'CNY', priced: false } };
+    },
+  };
+  const s2 = await setup(t, unpricedProvider);
+  const admin2 = await s2.login('admin'), alice2 = await s2.login('alice');
+  assert.equal((await s2.req('/admin/rollout', { token: admin2, method: 'POST', body: canaryPolicy({ thresholds: { minSamples: 5, maxAvgCost: 0.05 } }) })).status, 200);
+  const thread2 = (await s2.req('/sessions', { token: alice2, method: 'POST', body: {} })).data.id;
+  for (let i = 0; i < 5; i++) await finalTask(s2, alice2, thread2, `unpriced-task-${i}`);
+  const unpricedPolicy = (await s2.req('/admin/rollout', { token: admin2 })).data;
+  assert.equal(unpricedPolicy.guardrails.status, 'unavailable');
+  assert.deepEqual(unpricedPolicy.guardrails.reasonCodes, ['GUARDRAIL_PROVENANCE_UNKNOWN']);
+});
+
+test('live-model usage produces measured A/B cohort evidence in GET /admin/ab-metrics', async (t) => {
+  const base = replayProvider();
+  const provider = {
+    ...base, mode: 'native',
+    async generate(args) {
+      const result = await base.generate(args);
+      return { ...result, usage: { ...result.usage, source: 'live-model', estimatedCost: 0.05, currency: 'CNY', priced: true, pricingSource: 'configured-model-rates' } };
+    },
+  };
+  const pass = 'ab-test-password-16chars';
+  const perArm = 12;
+  const accounts = [
+    { username: 'admin', role: 'admin', password: pass },
+    ...Array.from({ length: perArm * 2 }, (_, i) => ({ username: `ab_user_${String(i).padStart(2, '0')}`, role: 'user', password: pass })),
+  ];
+  const s = await setup(t, provider, { allowDemoAccounts: false, accounts });
+  const admin = await s.login('admin', pass);
+  const startIso = new Date(Date.now() - 60000).toISOString();
+  const futureEndIso = new Date(Date.now() + 600000).toISOString();
+  const configured = await s.req('/admin/rollout', {
+    token: admin,
+    method: 'POST',
+    body: {
+      experimentId: 'exp-live-ab',
+      mode: 'canary',
+      canaryWeightPct: 0,
+      currency: 'CNY',
+      minUsersPerArm: 5,
+      minTasksPerArm: 5,
+      baselineRate: 0.02,
+      mde: 0.5,
+      windowStart: startIso,
+      windowEnd: futureEndIso,
+    },
+  });
+  assert.equal(configured.status, 200);
+  const { stableVersion, canaryVersion } = configured.data;
+
+  // Assign first 12 users deterministically to stable arm (canaryWeightPct: 0), then next 12 to canary arm (canaryWeightPct: 100).
+  for (let i = 0; i < perArm * 2; i++) {
+    if (i === perArm) {
+      assert.equal((await s.req('/admin/rollout', { token: admin, method: 'POST', body: { canaryWeightPct: 100 } })).status, 200);
+    }
+    const username = `ab_user_${String(i).padStart(2, '0')}`;
+    const tok = await s.login(username, pass);
+    const session = (await s.req('/sessions', { token: tok, method: 'POST', body: { name: `ab-${i}` } })).data;
+    assert.equal(session.variant, i < perArm ? stableVersion : canaryVersion);
+    const taskId = `ab-task-${i}`;
+    const job = await finalTask(s, tok, session.id, taskId);
+    const armIndex = i < perArm ? i : i - perArm;
+    const shouldAdopt = i < perArm ? armIndex < 2 : armIndex < 10;
+    if (shouldAdopt) {
+      const artifact = job.artifacts[0];
+      const adopted = await s.req('/tasks/adopt', { token: tok, method: 'POST', body: { threadId: session.id, taskId, path: artifact.path, sha256: artifact.sha256 } });
+      assert.equal(adopted.status, 200);
+    }
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  const frozenEndIso = new Date(Date.now() - 5).toISOString();
+  assert.equal((await s.req('/admin/rollout', { token: admin, method: 'POST', body: { windowEnd: frozenEndIso } })).status, 200);
+
+  const metrics = await s.req('/admin/ab-metrics', { token: admin });
+  assert.equal(metrics.status, 200);
+  assert.equal(metrics.data.status, 'measured', JSON.stringify(metrics.data));
+  assert.equal(metrics.data.guardrails.status, 'measured');
+  assert.equal(metrics.data.evidence.provenance, 'live-ledger');
+  assert.equal(metrics.data.evidence.arms[0].users, perArm);
+  assert.equal(metrics.data.evidence.arms[1].users, perArm);
+  assert.ok(metrics.data.evidence.significance.pValue < 0.05);
+  assert.equal(metrics.data.evidence.canPromote, true);
+});
+
+test('runShadow obeys native provider contract with isolated identity, staged attachments and shadow_runs telemetry', async (t) => {
+  const base = replayProvider();
+  const shadowCalls = [];
+  const activeOwners = new Set();
+  let failNextShadow = false;
+  const provider = {
+    ...base,
+    mode: 'native',
+    async generate(args) {
+      // Enforce strict native-provider.mjs contract on every call (including shadow).
+      if (!args.ownerId || !args.threadId || !args.taskId || typeof args.step !== 'string') {
+        throw new TypeError('Trusted owner/thread/task/step identity is required');
+      }
+      if (activeOwners.has(args.ownerId)) {
+        throw Object.assign(new Error('Owner already executing'), { code: 'RUNTIME_BUSY' });
+      }
+      activeOwners.add(args.ownerId);
+      try {
+        if (args.isShadow) {
+          const stagedOnDisk = await Promise.all((args.attachments || []).map(async (item) => ({
+            path: item.path,
+            exists: Boolean(args.isolateDir && existsSync(path.join(args.isolateDir, item.path))),
+            content: args.isolateDir ? await readFile(path.join(args.isolateDir, item.path), 'utf8') : null,
+          })));
+          shadowCalls.push({
+            ownerId: args.ownerId,
+            threadId: args.threadId,
+            taskId: args.taskId,
+            step: args.step,
+            variant: args.variant,
+            attachments: args.attachments,
+            isolateDir: args.isolateDir,
+            stagedOnDisk,
+          });
+          if (failNextShadow) {
+            failNextShadow = false;
+            throw Object.assign(new Error('Simulated shadow timeout'), { code: 'NATIVE_SHADOW_TIMEOUT' });
+          }
+        } else {
+          // Hold the main owner lock briefly to ensure shadow runs concurrently with an isolated shadow ownerId.
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        return await base.generate(args);
+      } finally {
+        activeOwners.delete(args.ownerId);
+      }
+    },
+  };
+  const s = await setup(t, provider);
+  const admin = await s.login('admin'), alice = await s.login('alice');
+  const aliceId = (await s.req('/auth/me', { token: alice })).data.user.id;
+  const configured = await s.req('/admin/rollout', {
+    token: admin,
+    method: 'POST',
+    body: { experimentId: 'exp-shadow', mode: 'shadow', canaryWeightPct: 0, currency: 'CNY' },
+  });
+  assert.equal(configured.status, 200);
+
+  const ref = base.scenario.attachments[0];
+  assert.equal((await s.req(`/workspace/files?path=${encodeURIComponent(ref.path)}`, { token: alice, method: 'PUT', raw: ref.content })).status, 201);
+
+  const session = (await s.req('/sessions', { token: alice, method: 'POST', body: { name: 'shadow-test' } })).data;
+  assert.equal((await s.req('/messages', {
+    token: alice,
+    method: 'POST',
+    body: { threadId: session.id, clientMessageId: 'shadow-src-1', text: base.scenario.prompt, attachments: [ref.path] },
+  })).status, 202);
+  await waitFor(s, alice, session.id, 'shadow-src-1', 'waiting');
+
+  const waitShadowTotal = async (expectedTotal) => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const rolloutData = (await s.req('/admin/rollout', { token: admin })).data;
+      if (rolloutData.shadow?.total >= expectedTotal) return rolloutData;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    assert.fail(`shadow total did not reach ${expectedTotal}`);
+  };
+
+  const firstRollout = await waitShadowTotal(1);
+  assert.deepEqual(firstRollout.shadow, { total: 1, completed: 1, failed: 0, lastErrorCode: null });
+  assert.equal(shadowCalls.length, 1);
+  assert.equal(shadowCalls[0].ownerId, `shadow:${aliceId}`);
+  assert.notEqual(shadowCalls[0].ownerId, aliceId);
+  assert.equal(shadowCalls[0].threadId, 'shadow-thread-shadow-src-1');
+  assert.equal(shadowCalls[0].taskId, 'shadow-task-shadow-src-1');
+  assert.equal(shadowCalls[0].variant, configured.data.canaryVersion);
+  assert.equal(shadowCalls[0].attachments.length, 1);
+  assert.equal(shadowCalls[0].attachments[0].path, ref.path);
+  assert.equal(shadowCalls[0].attachments[0].content, ref.content);
+  assert.equal(shadowCalls[0].stagedOnDisk[0].exists, true);
+  assert.equal(shadowCalls[0].stagedOnDisk[0].content, ref.content);
+  assert.equal(existsSync(shadowCalls[0].isolateDir), false, 'ephemeral shadow dir must be cleaned up');
+
+  // Verify user task table and workspace were not polluted by shadow execution.
+  const aliceState = (await s.req(`/state?threadId=${session.id}`, { token: alice })).data;
+  assert.equal(aliceState.queue.jobs.length, 1);
+  assert.equal(aliceState.queue.jobs[0].id, 'shadow-src-1');
+
+  // Second request triggers a recorded shadow failure without affecting the user task.
+  failNextShadow = true;
+  assert.equal((await s.req('/messages', {
+    token: alice,
+    method: 'POST',
+    body: { threadId: session.id, clientMessageId: 'shadow-src-2', text: base.scenario.prompt, attachments: [ref.path] },
+  })).status, 202);
+  await waitFor(s, alice, session.id, 'shadow-src-2', 'waiting');
+
+  const secondRollout = await waitShadowTotal(2);
+  assert.deepEqual(secondRollout.shadow, { total: 2, completed: 1, failed: 1, lastErrorCode: 'NATIVE_SHADOW_TIMEOUT' });
 });
 
 test('simulated A/B analysis exercises Wilson intervals, permutation significance and ROI without promotion', async (t) => {

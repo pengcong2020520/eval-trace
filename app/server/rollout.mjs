@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { summarizeGuardrails } from '../eval/guardrails.mjs';
@@ -22,6 +22,16 @@ export function ensureRolloutSchema(db) {
   for (const [name, type] of [['agent_variant', 'TEXT'], ['agent_hash', 'TEXT'], ['experiment_id', 'TEXT'], ['is_whitelist', 'INTEGER NOT NULL DEFAULT 0']])
     if (!db.prepare('PRAGMA table_info(sessions)').all().some((column) => column.name === name)) db.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${type}`);
   if (!db.prepare('PRAGMA table_info(tasks)').all().some((column) => column.name === 'is_shadow')) db.exec('ALTER TABLE tasks ADD COLUMN is_shadow INTEGER NOT NULL DEFAULT 0');
+  db.exec(`CREATE TABLE IF NOT EXISTS shadow_runs(
+    id TEXT PRIMARY KEY,
+    experiment_id TEXT,
+    canary_version TEXT,
+    canary_hash TEXT,
+    source_task_id TEXT,
+    status TEXT NOT NULL,
+    elapsed_ms INTEGER NOT NULL,
+    error_code TEXT,
+    created_ms INTEGER NOT NULL)`);
 }
 
 /** A deterministic Canary/Shadow/A-B funnel over the unified eval-trace.sqlite. */
@@ -135,17 +145,25 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
   }
   function costOf(task) {
     const turns = all('SELECT result_json, elapsed_ms FROM turns WHERE owner_id=? AND task_id=?', task.owner_id, task.id);
-    let cost = 0, currency = null, source = 'fixture', priceKnown = turns.length > 0, elapsedMs = 0;
+    let cost = 0, currency = null, allLive = turns.length > 0, priceKnown = turns.length > 0, elapsedMs = 0;
     for (const turn of turns) {
       elapsedMs += turn.elapsed_ms;
       const usage = parse(turn.result_json, {}).usage;
-      if (!usage) { priceKnown = false; continue; }
+      if (!usage) { allLive = false; priceKnown = false; continue; }
       if (Number.isFinite(usage.estimatedCost)) cost += usage.estimatedCost; else priceKnown = false;
-      if (usage.currency) currency = usage.currency;
-      if (usage.source === 'live') source = 'live';
-      if (usage.priceKnown === false || usage.priced === false) priceKnown = false;
+      if (usage.currency) {
+        if (currency && currency !== usage.currency) priceKnown = false;
+        currency = usage.currency;
+      } else {
+        priceKnown = false;
+      }
+      const isLive = usage.source === 'live' || usage.source === 'live-model';
+      if (!isLive) allLive = false;
+      if (usage.priceKnown === false || usage.priced === false || (isLive && usage.priceKnown !== true && usage.priced !== true)) {
+        priceKnown = false;
+      }
     }
-    return { cost, currency, source, priceKnown, elapsedMs };
+    return { cost, currency, source: allLive ? 'live' : 'fixture', priceKnown, elapsedMs };
   }
   const TRACKED = new Set(['completed', 'failed', 'needs-review']);
   function guardrailRows(row) {
@@ -237,15 +255,123 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
       whitelistExcluded: tasks.filter((task) => task.is_whitelist).length };
   }
 
-  async function runShadow({ prompt, ownerId, activeOwners = 0, revision = '' }) {
-    const row = rows();
-    if (!row || row.mode !== 'shadow' || activeOwners >= 4) return null;
-    const descriptor = catalogue?.variants?.[row.canary_version];
-    const step = descriptor?.steps?.[0]?.id || 'outline';
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-shadow-'));
-    try { return await provider.generate({ prompt, step, revision, attachments: [], ownerId, variant: row.canary_version, isShadow: true, isolateDir: dir }); }
-    finally { await rm(dir, { recursive: true, force: true }); }
+  const pendingShadows = new Set();
+  let engineClosed = false;
+
+  function shadowSummary(row = rawPolicy()) {
+    if (!row.experiment_id) return { total: 0, completed: 0, failed: 0, lastErrorCode: null };
+    const stats = q(
+      `SELECT COUNT(*) AS total,
+        SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed,
+        SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed
+      FROM shadow_runs WHERE experiment_id=?`,
+      row.experiment_id,
+    );
+    const lastError = q(
+      "SELECT error_code FROM shadow_runs WHERE experiment_id=? AND status='failed' ORDER BY created_ms DESC, rowid DESC LIMIT 1",
+      row.experiment_id,
+    );
+    return {
+      total: stats?.total || 0,
+      completed: stats?.completed || 0,
+      failed: stats?.failed || 0,
+      lastErrorCode: lastError?.error_code || null,
+    };
   }
 
-  return { agentId, versions, policy: () => policyView(), configure, rollback, resolveSession, dispatchBlock, guardrailReport, maybeAutoRollback, abMetrics, simulate, cohortSummary, runShadow };
+  function recordShadowRun(entry) {
+    if (engineClosed) return;
+    try {
+      run(
+        `INSERT INTO shadow_runs(id,experiment_id,canary_version,canary_hash,source_task_id,status,elapsed_ms,error_code,created_ms)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+        entry.id, entry.experimentId, entry.canaryVersion, entry.canaryHash, entry.sourceTaskId,
+        entry.status, entry.elapsedMs, entry.errorCode, entry.createdMs,
+      );
+    } catch {}
+  }
+
+  async function runShadow({ prompt, ownerId, taskId = null, attachments = [], activeOwners = 0, revision = '' }) {
+    const row = rows();
+    if (engineClosed || !row || row.mode !== 'shadow' || !row.canary_version || activeOwners >= 4) return null;
+    const descriptor = catalogue?.variants?.[row.canary_version];
+    const step = descriptor?.steps?.[0]?.id || 'outline';
+    const sourceTaskId = taskId || randomUUID();
+    const shadowOwnerId = `shadow:${ownerId}`;
+    const shadowThreadId = `shadow-thread-${sourceTaskId}`;
+    const shadowTaskId = `shadow-task-${sourceTaskId}`;
+    const runId = randomUUID();
+    const started = now();
+    const task = (async () => {
+      const dir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-shadow-'));
+      try {
+        const stagedAttachments = [];
+        for (const attachment of Array.isArray(attachments) ? attachments : []) {
+          if (!attachment || typeof attachment.path !== 'string' || typeof attachment.content !== 'string') continue;
+          const normalizedPath = attachment.path.replace(/^\/+/, '');
+          if (!/^inputs\/uploads\/[^/]+\.(md|txt|json|csv)$/i.test(normalizedPath)) continue;
+          const target = path.join(dir, normalizedPath);
+          await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+          await writeFile(target, attachment.content, { mode: 0o440, flag: 'wx' });
+          stagedAttachments.push({
+            path: normalizedPath,
+            content: attachment.content,
+            sha256: attachment.sha256 || hash(attachment.content),
+          });
+        }
+        const result = await provider.generate({
+          prompt,
+          step,
+          revision,
+          attachments: stagedAttachments,
+          ownerId: shadowOwnerId,
+          threadId: shadowThreadId,
+          taskId: shadowTaskId,
+          variant: row.canary_version,
+          isShadow: true,
+          isolateDir: dir,
+        });
+        const elapsedMs = Math.max(0, Math.round(now() - started));
+        recordShadowRun({
+          id: runId,
+          experimentId: row.experiment_id,
+          canaryVersion: row.canary_version,
+          canaryHash: row.canary_hash,
+          sourceTaskId,
+          status: 'completed',
+          elapsedMs,
+          errorCode: null,
+          createdMs: now(),
+        });
+        return { id: runId, status: 'completed', elapsedMs, result };
+      } catch (error) {
+        const elapsedMs = Math.max(0, Math.round(now() - started));
+        const errorCode = typeof error?.code === 'string' && error.code ? error.code : (error?.name || 'SHADOW_RUN_FAILED');
+        recordShadowRun({
+          id: runId,
+          experimentId: row.experiment_id,
+          canaryVersion: row.canary_version,
+          canaryHash: row.canary_hash,
+          sourceTaskId,
+          status: 'failed',
+          elapsedMs,
+          errorCode,
+          createdMs: now(),
+        });
+        return { id: runId, status: 'failed', elapsedMs, errorCode };
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    })();
+    pendingShadows.add(task);
+    try { return await task; }
+    finally { pendingShadows.delete(task); }
+  }
+
+  async function close() {
+    engineClosed = true;
+    await Promise.allSettled([...pendingShadows]);
+  }
+
+  return { agentId, versions, policy: () => policyView(), configure, rollback, resolveSession, dispatchBlock, guardrailReport, maybeAutoRollback, abMetrics, simulate, cohortSummary, shadowSummary, runShadow, close };
 }

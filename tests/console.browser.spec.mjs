@@ -433,6 +433,10 @@ test('Diagnostics displays context bloat badges, saturation funnel, and 1-click 
     await expect(page.getByLabel('Task instructions', { exact: true })).not.toHaveValue('');
 
     const taskId = await runTask(page);
+    await expect(page.locator('#runtime-facts')).not.toContainText('Runtime uid');
+    await expect(page.locator('#runtime-facts')).not.toContainText('OS isolation verified');
+    await expect(page.locator('#runtime-facts')).toContainText('Active owners / limit');
+    await expect(page.locator('#runtime-facts')).toContainText('Isolation');
     await page.getByRole('button', { name: 'Confirm & finish', exact: true }).click();
     await expect(page.getByTestId('task-status')).toHaveText('Completed');
     await page.getByRole('button', { name: 'Report a problem', exact: true }).click();
@@ -470,6 +474,15 @@ test('Diagnostics displays context bloat badges, saturation funnel, and 1-click 
     await expect(page.locator('#saturation-progress-text')).toContainText('Convergent streak:');
     await expect(page.getByTestId('saturation-badge')).toBeVisible();
 
+    // Verify queue sort defaults to priority (?sort=priority) and toggling to fifo requests /admin/queue without sort=priority.
+    await expect(page.getByTestId('queue-sort')).toHaveValue('priority');
+    const fifoReq = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/queue' && !new URL(res.url()).searchParams.has('sort'));
+    await page.getByTestId('queue-sort').selectOption('fifo');
+    expect((await fifoReq).status()).toBe(200);
+    const priorityReq = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/queue' && new URL(res.url()).searchParams.get('sort') === 'priority');
+    await page.getByTestId('queue-sort').selectOption('priority');
+    expect((await priorityReq).status()).toBe(200);
+
     const sampleResp = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/triage/sample-green' && res.request().method() === 'POST');
     await page.getByTestId('sample-green-btn').click();
     expect((await sampleResp).status()).toBe(200);
@@ -478,7 +491,13 @@ test('Diagnostics displays context bloat badges, saturation funnel, and 1-click 
     const queued = page.locator('.queue-item').filter({ hasText: taskId });
     await expect(queued).toHaveCount(1);
     await queued.click();
+    await expect(page.getByTestId('ann-added-category')).toBeHidden();
+    await expect(page.getByTestId('ann-modified-boundary')).toBeHidden();
     await page.getByLabel('Review mode', { exact: true }).selectOption('convergent');
+    await expect(page.getByTestId('ann-added-category')).toBeVisible();
+    await expect(page.getByTestId('ann-modified-boundary')).toBeVisible();
+    await page.getByTestId('ann-added-category').check();
+    await page.getByTestId('ann-modified-boundary').check();
     await page.getByRole('radio', { name: 'Fail — needs a correction', exact: true }).check();
     await page.getByRole('radio', { name: 'F2 · Tool/required-skill contract', exact: true }).check();
     await page.getByLabel('Open review note', { exact: true }).fill('Missing explicit acceptance token.');
@@ -489,7 +508,11 @@ test('Diagnostics displays context bloat badges, saturation funnel, and 1-click 
     await page.getByRole('button', { name: 'Save regression case', exact: true }).click();
     const saved = await saveResp;
     expect(saved.status()).toBe(201);
+    const submittedBody = JSON.parse(saved.request().postData());
+    expect(submittedBody.addedNewCategory).toBe(true);
+    expect(submittedBody.modifiedCategoryBoundary).toBe(true);
     const savedCaseId = (await saved.json()).case.id;
+    await expect(page.locator('#saturation-progress-text')).toContainText('Convergent streak: 0 / 18');
 
     const verifyBtn = page.getByTestId('verify-tdd-btn');
     await expect(verifyBtn).toBeVisible();
@@ -536,7 +559,7 @@ test('Evaluation rollout card configures canary, halts in <1ms rollback, and run
     await page.locator('#rollout-weight').fill('25');
     await page.locator('#rollout-experiment').fill('exp-browser-canary');
     await page.locator('#rollout-stable').fill('doc-architect@1.0.0');
-    await page.locator('#rollout-canary').fill('doc-architect@1.1.0');
+    await page.locator('#rollout-canary').fill('doc-architect@2.0.0');
     const saveRollout = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/rollout' && res.request().method() === 'POST');
     await page.getByTestId('rollout-save-btn').click();
     expect((await saveRollout).status()).toBe(200);

@@ -718,3 +718,50 @@ test('eval-compare distinguishes pass^3 < pass@3 under flaky provider across rep
   assert.ok(report.candidate.passAllK <= report.candidate.passAtK);
   assert.equal(report.pareto.available, true);
 });
+
+test('eval-compare --fail-on-regression exits 0 on improvement and 1 on regression', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-compare-gate-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const improved = spawnSync(
+    process.execPath,
+    [
+      'app/scripts/eval-compare.mjs',
+      '--baseline', 'doc-architect@1.0.0',
+      '--candidate', 'doc-architect@2.0.0',
+      '--dataset', 'app/eval/datasets/showcase-v1-to-v2.jsonl',
+      '--repeat', '1',
+      '--provider', 'replay',
+      '--out-json', path.join(root, 'improved.json'),
+      '--out-md', path.join(root, 'improved.md'),
+      '--fail-on-regression',
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(improved.status, 0, improved.stderr + '\n' + improved.stdout);
+  const improvedOut = JSON.parse(improved.stdout);
+  assert.equal(improvedOut.regressed, false);
+  assert.deepEqual(improvedOut.regressionReasons, []);
+
+  const regressed = spawnSync(
+    process.execPath,
+    [
+      'app/scripts/eval-compare.mjs',
+      '--baseline', 'doc-architect@2.0.0',
+      '--candidate', 'doc-architect@1.0.0',
+      '--dataset', 'app/eval/datasets/showcase-v1-to-v2.jsonl',
+      '--repeat', '1',
+      '--provider', 'replay',
+      '--out-json', path.join(root, 'regressed.json'),
+      '--out-md', path.join(root, 'regressed.md'),
+      '--fail-on-regression',
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(regressed.status, 1, regressed.stderr + '\n' + regressed.stdout);
+  const regressedOut = JSON.parse(regressed.stdout);
+  assert.equal(regressedOut.regressed, true);
+  assert.ok(regressedOut.regressionReasons.includes('L1_PASS_RATE_REGRESSED'));
+  assert.ok(regressedOut.regressionReasons.includes('PASS_ALL_K_REGRESSED'));
+  assert.ok(regressedOut.regressionReasons.includes('REVISE_RETENTION_REGRESSED'));
+});

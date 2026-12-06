@@ -176,7 +176,7 @@
         </section>
 
         <div class="review-grid">
-          <section class="queue-panel"><div class="section-heading"><h2 data-i18n="review.queueHeading">Review queue</h2><span id="queue-count" class="pill subtle">0</span></div><div id="review-queue"></div></section>
+          <section class="queue-panel"><div class="section-heading"><h2 data-i18n="review.queueHeading">Review queue</h2><div class="queue-controls"><label class="sr-only" for="queue-sort" data-i18n="review.sortLabel">Queue sort</label><select id="queue-sort" data-testid="queue-sort" class="compact-select"><option value="priority" data-i18n="review.sortPriority" selected>Priority</option><option value="fifo" data-i18n="review.sortFifo">Oldest first</option></select><span id="queue-count" class="pill subtle">0</span></div></div><div id="review-queue"></div></section>
           <form id="annotation-form" class="annotation-panel">
             <span class="eyebrow" data-i18n="review.noteEyebrow">REVIEWER'S NOTE</span><h2 id="annotation-title" data-i18n="review.selectItem">Select a review item</h2><pre id="queue-context" class="queue-context"></pre>
             <label for="review-mode" data-i18n="review.modeLabel">Review mode</label>
@@ -196,6 +196,11 @@
               <label class="radio-label"><input type="radio" name="primary-failure" value="F3"><span data-i18n="review.f3">F3 · Rules or confirmation boundary</span></label>
               <label class="radio-label"><input type="radio" name="primary-failure" value="F4"><span data-i18n="review.f4">F4 · Lost state or revision</span></label>
               <label class="radio-label"><input type="radio" name="primary-failure" value="F5"><span data-i18n="review.f5">F5 · Reasoning with complete inputs</span></label>
+            </fieldset>
+            <fieldset id="saturation-flags" hidden>
+              <legend data-i18n="review.saturationLegend">Taxonomy saturation change</legend>
+              <label class="radio-label"><input id="ann-added-category" type="checkbox" data-testid="ann-added-category"><span data-i18n="review.addedNewCategory">Added new failure category (resets saturation streak)</span></label>
+              <label class="radio-label"><input id="ann-modified-boundary" type="checkbox" data-testid="ann-modified-boundary"><span data-i18n="review.modifiedCategoryBoundary">Modified category boundary (resets saturation streak)</span></label>
             </fieldset>
             <label for="secondary-tags" data-i18n="review.secondaryTags">Secondary tags</label><input id="secondary-tags" placeholder="Optional comma-separated tags" data-i18n-placeholder="review.secondaryTagsPlaceholder">
             <label for="open-note" data-i18n="review.openNote">Open review note</label><textarea id="open-note" rows="2" required placeholder="Describe the first failure in plain language." data-i18n-placeholder="review.openNotePlaceholder"></textarea>
@@ -292,7 +297,7 @@
               </div>
               <div>
                 <label for="rollout-canary" data-i18n="rollout.canaryLabel">Canary version</label>
-                <input id="rollout-canary" type="text" list="rollout-versions" placeholder="doc-architect@1.1.0" maxlength="120">
+                <input id="rollout-canary" type="text" list="rollout-versions" placeholder="doc-architect@2.0.0" maxlength="120">
               </div>
             </div>
             <datalist id="rollout-versions"></datalist>

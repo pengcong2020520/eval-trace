@@ -578,7 +578,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         run('UPDATE sessions SET updated_ms=? WHERE id=?', Date.now(), session.id);
         platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,id));
       });
-      rollout.runShadow({ prompt, ownerId: user.id, activeOwners: active.size }).catch(() => {});
+      rollout.runShadow({ prompt, ownerId: user.id, taskId: id, attachments, activeOwners: active.size }).catch(() => {});
       emitState(session.id); queueMicrotask(pump);
       return send(res, 202, { taskId: id });
     }
@@ -681,7 +681,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /admin/rollout') {
       requireAdmin(user);
-      return send(res, 200, { ...rollout.policy(), versions: rollout.versions(), guardrails: rollout.guardrailReport(), cohort: rollout.cohortSummary() });
+      return send(res, 200, { ...rollout.policy(), versions: rollout.versions(), guardrails: rollout.guardrailReport(), cohort: rollout.cohortSummary(), shadow: rollout.shadowSummary() });
     }
     if (route === 'POST /admin/rollout') {
       requireAdmin(user);
@@ -917,7 +917,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         // A failed journal update must still stop all service timers and drains.
         try {
           previews.clear();
-          const cleanup = await Promise.allSettled([() => evaluationJobs?.close?.(), () => platform.close()].map(close => Promise.resolve().then(close)));
+          const cleanup = await Promise.allSettled([() => rollout.close(), () => evaluationJobs?.close?.(), () => platform.close()].map(close => Promise.resolve().then(close)));
           failure ||= cleanup.find(result => result.status === 'rejected')?.reason;
           try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch (error) { failure ||= error; }
         } finally {

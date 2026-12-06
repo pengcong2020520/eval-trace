@@ -164,8 +164,13 @@ export function createReplayProvider({
       : null;
   const defaultVariant = resolvedCatalogue ? resolvedCatalogue.variants[resolvedCatalogue.stable] : null;
   const packTapeDir =
-    !tapeDir && resolvedCatalogue?.root && existsSync(path.join(resolvedCatalogue.root, 'replay-tapes'))
-      ? path.join(resolvedCatalogue.root, 'replay-tapes')
+    !tapeDir && resolvedCatalogue?.root
+      ? existsSync(path.join(resolvedCatalogue.root, 'replay-tapes'))
+        ? path.join(resolvedCatalogue.root, 'replay-tapes')
+        : existsSync(path.join(path.dirname(resolvedCatalogue.root), 'catalogue.json')) &&
+            existsSync(path.join(path.dirname(resolvedCatalogue.root), 'replay-tapes'))
+          ? path.join(path.dirname(resolvedCatalogue.root), 'replay-tapes')
+          : null
       : null;
   const tap = createReplayTap({ tapeDir: tapeDir || packTapeDir || defaultTapeDir });
   const fallbackTap =

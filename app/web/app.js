@@ -656,6 +656,8 @@ function renderQueueAndDataset() {
       if (previousId !== id) {
         for (const key of ['open-note', 'corrected-output', 'secondary-tags', 'must-include', 'must-exclude', 'must-read-skill']) $(key).value = '';
         for (const radio of document.querySelectorAll('input[name="verdict"],input[name="primary-failure"]')) radio.checked = false;
+        if ($('ann-added-category')) $('ann-added-category').checked = false;
+        if ($('ann-modified-boundary')) $('ann-modified-boundary').checked = false;
         app.queueDetail = null;
         if ($('post-save-tdd')) $('post-save-tdd').hidden = true;
       }
@@ -717,8 +719,10 @@ function renderQueueAndDataset() {
 async function refreshReview() {
   if (app.user?.role !== 'admin') return;
   const token = app.token;
+  const sortMode = $('queue-sort')?.value || 'priority';
+  const queueUrl = sortMode === 'priority' ? '/admin/queue?sort=priority' : '/admin/queue';
   const [queueRes, datasetRes, summaryRes] = await Promise.allSettled([
-    api('/admin/queue'),
+    api(queueUrl),
     api('/admin/dataset'),
     api('/admin/triage/summary'),
   ]);
@@ -736,9 +740,17 @@ function renderQueueContext() {
   $('queue-context').textContent = consoles.jsonText(context);
 }
 function updateReviewFields() {
-  const convergentFail = $('review-mode').value === 'convergent' && document.querySelector('input[name="verdict"]:checked')?.value === '0';
+  const convergent = $('review-mode').value === 'convergent';
+  const convergentFail = convergent && document.querySelector('input[name="verdict"]:checked')?.value === '0';
   $('failure-taxonomy').hidden = !convergentFail;
   for (const input of document.querySelectorAll('input[name="primary-failure"]')) { input.required = convergentFail; if (!convergentFail) input.checked = false; }
+  if ($('saturation-flags')) {
+    $('saturation-flags').hidden = !convergent;
+    if (!convergent) {
+      if ($('ann-added-category')) $('ann-added-category').checked = false;
+      if ($('ann-modified-boundary')) $('ann-modified-boundary').checked = false;
+    }
+  }
   const calibration = $('target-dataset').value === 'calibration';
   $('calibration-rubric').hidden = !calibration;
   $('regression-assertion').hidden = calibration;
@@ -816,6 +828,7 @@ $('diagnostics-tab').addEventListener('click', () => setView('diagnostics'));
 $('eval-tab').addEventListener('click', () => setView('eval'));
 $('review-tab').addEventListener('click', () => { setView('diagnostics'); $('admin-review-section').scrollIntoView({ block: 'start' }); });
 $('refresh-review').addEventListener('click', () => refreshReview().catch((error) => notice(error.message, true)));
+$('queue-sort')?.addEventListener('change', () => refreshReview().catch((error) => notice(error.message, true)));
 $('new-session').addEventListener('click', () => action(async () => {
   const { id } = await api('/sessions', { method: 'POST', body: { name: `${app.context.mode === 'replay' ? 'Replay' : 'Agent'} session ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` } });
   app.threadId = id;
@@ -848,7 +861,7 @@ $('message-form').addEventListener('submit', (event) => {
 });
 $('confirm-task').addEventListener('click', () => action(() => api('/tasks/confirm', { method: 'POST', body: taskBody() })));
 $('revise-task').addEventListener('click', () => action(async () => {
-  if (!$('revision-text').value.trim()) throw new Error('Add revision instructions before revising.');
+  if (!$('revision-text').value.trim()) throw new Error(t('review.revisionRequired'));
   app.liveReply = ''; app.liveTask = app.taskId; app.liveTurn = null;
   await api('/tasks/revise', { method: 'POST', body: taskBody({ text: $('revision-text').value }) });
 }));
@@ -858,7 +871,7 @@ $('cancel-recovery-task').addEventListener('click', () => action(() => api('/tas
 for (const [id, rating] of [['feedback-up', 'up'], ['feedback-down', 'down']]) {
   $(id).addEventListener('click', () => action(async () => {
     const result = await api('/tasks/feedback', { method: 'POST', body: taskBody({ rating, text: $('feedback-text').value }) });
-    $('feedback-result').textContent = result.queued ? 'Feedback saved. One review item is queued.' : 'Feedback saved.';
+    $('feedback-result').textContent = result.queued ? t('review.feedbackSavedQueued') : t('review.feedbackSaved');
   }));
 }
 $('demo-reference').addEventListener('click', () => action(async () => {
@@ -900,9 +913,12 @@ $('adopt-artifact').addEventListener('click', () => action(async () => {
   if (!app.artifact) return;
   const result = await api('/tasks/adopt', { method: 'POST', body: taskBody({ path: app.artifact.path, sha256: app.artifact.sha256 }) });
   if (result.adopted !== true || result.sha256 !== app.artifact.sha256) throw new Error('The adoption receipt did not confirm this artifact hash.');
-  $('adoption-result').textContent = `Artifact adopted. Edit distance: ${result.editDistance === null || result.editDistance === undefined ? 'Unavailable' : result.editDistance} · ${result.editDistanceMethod || 'method not supplied'}.`;
+  $('adoption-result').textContent = t('review.artifactAdopted', {
+    distance: result.editDistance === null || result.editDistance === undefined ? consoles.scalar(null) : result.editDistance,
+    method: result.editDistanceMethod || t('review.methodNotSupplied'),
+  });
 }));
-$('export-dataset').addEventListener('click', async () => { $('export-dataset').disabled = true; try { await authenticatedDownload('/admin/dataset/export', 'eval-trace-reviewed-dataset.json'); $('export-result').textContent = 'Executable dataset downloaded with server provenance.'; } catch (error) { $('export-result').textContent = error.message; } finally { $('export-dataset').disabled = false; } });
+$('export-dataset').addEventListener('click', async () => { $('export-dataset').disabled = true; try { await authenticatedDownload('/admin/dataset/export', 'eval-trace-reviewed-dataset.json'); $('export-result').textContent = t('review.exportDownloaded'); } catch (error) { $('export-result').textContent = error.message; } finally { $('export-dataset').disabled = false; } });
 for (const id of ['review-mode', 'target-dataset']) $(id).addEventListener('change', updateReviewFields);
 for (const radio of document.querySelectorAll('input[name="verdict"]')) radio.addEventListener('change', updateReviewFields);
 let searchTimer;
@@ -917,20 +933,24 @@ $('annotation-form').addEventListener('submit', async (event) => {
     const calibration = $('target-dataset').value === 'calibration';
     let assertionSpec;
     if (calibration) {
-      for (const id of ['rubric-id', 'rubric-version', 'rubric-instruction']) if (!$(id).value.trim()) throw new Error('A rubric ID, version and instruction are required.');
+      for (const id of ['rubric-id', 'rubric-version', 'rubric-instruction']) if (!$(id).value.trim()) throw new Error(t('review.rubricRequired'));
       assertionSpec = { layer: 'L2', rubric: { id: $('rubric-id').value.trim(), version: $('rubric-version').value.trim(), instruction: $('rubric-instruction').value.trim() } };
     } else {
       assertionSpec = { layer: 'L1', expectedStatus: 'completed' };
       if ($('must-include').value.trim()) assertionSpec.mustInclude = [$('must-include').value.trim()];
       if ($('must-exclude').value.trim()) assertionSpec.mustExclude = [$('must-exclude').value.trim()];
       if ($('must-read-skill').value.trim()) assertionSpec.mustReadSkill = $('must-read-skill').value.trim();
-      if (!assertionSpec.mustInclude && !assertionSpec.mustExclude && !assertionSpec.mustReadSkill) throw new Error('Add a required phrase, excluded phrase, or required skill to make this regression specific.');
+      if (!assertionSpec.mustInclude && !assertionSpec.mustExclude && !assertionSpec.mustReadSkill) throw new Error(t('review.assertionRequired'));
     }
-    const verdict = document.querySelector('input[name="verdict"]:checked'); if (!verdict) throw new Error('Choose a binary verdict.');
+    const verdict = document.querySelector('input[name="verdict"]:checked'); if (!verdict) throw new Error(t('review.verdictRequired'));
     const body = { queueId: app.queueItem.queueId || app.queueItem.id, verdict: Number(verdict.value), mode: $('review-mode').value, targetDataset: $('target-dataset').value, secondaryTags: $('secondary-tags').value.split(',').map((tag) => tag.trim()).filter(Boolean), openNote: $('open-note').value, correctedOutput: $('corrected-output').value, assertionSpec };
-    if (body.mode === 'convergent' && body.verdict === 0) { const failure = document.querySelector('input[name="primary-failure"]:checked'); if (!failure) throw new Error('Choose one first failure.'); body.primaryFailure = failure.value; }
+    if (body.mode === 'convergent') {
+      body.addedNewCategory = Boolean($('ann-added-category')?.checked);
+      body.modifiedCategoryBoundary = Boolean($('ann-modified-boundary')?.checked);
+      if (body.verdict === 0) { const failure = document.querySelector('input[name="primary-failure"]:checked'); if (!failure) throw new Error(t('review.primaryFailureRequired')); body.primaryFailure = failure.value; }
+    }
     const saved = await api('/admin/annotations', { method: 'POST', body });
-    $('annotation-result').textContent = calibration ? 'Calibration case saved with a human binary verdict and rubric.' : 'Regression case saved with an executable L1 assertion.';
+    $('annotation-result').textContent = calibration ? t('review.calibrationSaved') : t('review.regressionSaved');
     const savedCase = saved?.case;
     if (!calibration && savedCase?.id && $('post-save-tdd')) {
       app.lastSavedCaseId = savedCase.id;
