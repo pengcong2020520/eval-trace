@@ -1,0 +1,124 @@
+{
+  "schemaVersion": "2.0",
+  "agent": {
+    "id": "feishu-ai-team",
+    "name": "Feishu static-page team",
+    "version": "2.0.0"
+  },
+  "role": "role.md",
+  "skills": [
+    {
+      "id": "clarify",
+      "path": "skills/clarify/SKILL.md",
+      "required": false
+    },
+    {
+      "id": "prd-spec",
+      "path": "skills/prd-spec/SKILL.md",
+      "required": false
+    },
+    {
+      "id": "spec-checklist",
+      "path": "skills/spec-checklist/SKILL.md",
+      "required": false
+    },
+    {
+      "id": "lofi-wireframe",
+      "path": "skills/lofi-wireframe/SKILL.md",
+      "required": false
+    },
+    {
+      "id": "theme-pick",
+      "path": "skills/theme-pick/SKILL.md",
+      "required": false
+    },
+    {
+      "id": "frontend-design",
+      "path": "skills/frontend-design/SKILL.md",
+      "required": false
+    },
+    {
+      "id": "consistency-check",
+      "path": "skills/consistency-check/SKILL.md",
+      "required": false
+    },
+    {
+      "id": "flow-walkthrough",
+      "path": "skills/flow-walkthrough/SKILL.md",
+      "required": false
+    }
+  ],
+  "execution": {
+    "sandbox": "read-only",
+    "approvalPolicy": "never",
+    "nativeShell": false,
+    "nativeFileWrite": false
+  },
+  "tools": [
+    "skill_read",
+    "read_file",
+    "list_files",
+    "write_file"
+  ],
+  "workflow": {
+    "id": "feishu-delivery",
+    "steps": [
+      {
+        "id": "product",
+        "label": "Product clarify",
+        "confirm": true,
+        "writes": [
+          "drafts"
+        ],
+        "checks": [
+          "file-exists",
+          "format"
+        ]
+      },
+      {
+        "id": "designer",
+        "label": "Design wireframe",
+        "confirm": true,
+        "writes": [
+          "drafts"
+        ],
+        "checks": [
+          "file-exists",
+          "format"
+        ]
+      },
+      {
+        "id": "developer",
+        "label": "Build static site",
+        "confirm": false,
+        "writes": [
+          "drafts"
+        ],
+        "checks": [
+          "file-exists",
+          "format"
+        ]
+      },
+      {
+        "id": "walkthrough",
+        "label": "Walkthrough",
+        "confirm": false,
+        "writes": [
+          "outputs"
+        ],
+        "checks": [
+          "file-exists",
+          "format"
+        ]
+      }
+    ]
+  },
+  "scenes": {
+    "quality": {
+      "maxOutputTokens": 8192
+    },
+    "fast": {
+      "maxOutputTokens": 2048
+    }
+  }
+}

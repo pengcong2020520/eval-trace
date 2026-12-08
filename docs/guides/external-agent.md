@@ -17,3 +17,11 @@ APP_PROVIDER=external APP_AGENT_DIR=./my-pack EXTERNAL_AGENT_URL=https://agent.e
 ```
 
 The adapter sends one request per declared step; your program owns any internal agent loop. The workbench validates input hashes, checks read-only `inputs/` after each trial, records observation spans, and caps each transport payload at 1 MiB. The CLI runs with a temporary working directory and without gateway or administrator credentials. External agents need their own deployment and secret management. See the [pack upgrade guide](upgrade-agent-pack.md) to compare revisions.
+
+## Score the Feishu team pack offline
+
+`examples/feishu-ai-team` is a standalone pack for a four-step static-page team: product, designer, developer, then walkthrough. It publishes `feishu-ai-team@1.0.0` and `feishu-ai-team@2.0.0`. Six cases live in `examples/feishu-ai-team/dataset-core-6.jsonl`.
+
+`scripts/feishu-team-adapter.mjs` is the command bridge. The workbench starts it in a temporary directory, so `node scripts/feishu-team-adapter.mjs` works only when that command resolves from an arbitrary working directory. Use an absolute script path, or put a `node` shim on `PATH`.
+
+`FEISHU_TEAM_EVAL_MODE=replay` is the default. It returns fixture text, tool reads, zero CNY usage, and `telemetry.roleStep` without a model call and without a sibling checkout. Set `FEISHU_TEAM_REPO` only when you also want the sibling contract checker. `FEISHU_TEAM_EVAL_MODE=live` imports that repository and needs `FEISHU_TEAM_MODEL_BASE_URL`, `FEISHU_TEAM_MODEL_API_KEY`, and `FEISHU_TEAM_MODEL_NAME` (or `MODEL_BASE_URL`, `MODEL_API_KEY`, and `MODEL_NAME`). Each external step waits at most 180 seconds. Names and defaults are in [environment and configuration](../reference/env-and-config.md).

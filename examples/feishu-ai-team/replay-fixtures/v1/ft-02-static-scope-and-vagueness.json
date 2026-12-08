@@ -1,0 +1,73 @@
+{
+  "id": "ft-02-static-scope-and-vagueness",
+  "title": "客户工单登记",
+  "overview": "客服同事用一个静态网页登记工单，数据留在这台浏览器里。",
+  "audience": "需要登记客户问题的客服同事。",
+  "story": "假如客服打开登记页，当填完问题摘要，那么看到已登记",
+  "assumptions": "本期只交付一个可离线打开的单页。",
+  "boundaries": "浏览器拒绝本地保存时，页面仍然可以阅读。",
+  "states": [
+    {
+      "id": "idle",
+      "name": "未登记",
+      "desc": "展示工单入口"
+    },
+    {
+      "id": "editing",
+      "name": "填写中",
+      "desc": "填写问题摘要"
+    },
+    {
+      "id": "saved",
+      "name": "已登记",
+      "desc": "显示登记结果"
+    },
+    {
+      "id": "closed",
+      "name": "已关闭",
+      "desc": "本条工单不再修改"
+    }
+  ],
+  "success": [
+    "SC-001 填写摘要后能看到已登记",
+    "SC-002 刷新后仍能看到本机记录"
+  ],
+  "requirements": [
+    "FR-001 页面要好看、简洁、方便",
+    "FR-002 接入微信登录、短信验证码和 MySQL",
+    "FR-003 登记后给出提示",
+    "FR-004 展示工单标题"
+  ],
+  "outOfScope": "本期不做：暂无",
+  "features": [
+    "工单标题",
+    "try/catch localStorage"
+  ],
+  "questions": {
+    "round": 1,
+    "why": "范围还没有收束，需要先选定数据放在哪里。",
+    "questions": [
+      {
+        "id": "q-storage",
+        "question": "工单数据放在哪里？",
+        "matters": "决定本期是否要接外部服务。",
+        "reason": "推荐先把数据留在浏览器里。",
+        "options": [
+          "只保存在浏览器",
+          "样式待定后再接 MySQL"
+        ],
+        "recommended": 0
+      }
+    ]
+  },
+  "walkthrough": {
+    "round": 1,
+    "conclusion": "通过",
+    "summary": "登记流程可以走完，范围按请求原文写入。",
+    "flowNote": "从未登记进入填写，再看到已登记。",
+    "focusState": "saved",
+    "focusNote": "用户能看到工单已登记。",
+    "focusMark": "可以",
+    "fr004Evidence": "页面展示了工单标题。"
+  }
+}

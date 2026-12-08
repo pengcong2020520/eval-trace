@@ -1,0 +1,57 @@
+{
+  "id": "ft-01-happy-path-delivery",
+  "title": "周五读书会报名",
+  "overview": "团队用一个静态网页收集周五读书会报名，名额满了就停止。",
+  "audience": "想参加周五读书会的同事。",
+  "story": "假如同事打开报名页，当名额未满并提交姓名，那么看到报名成功",
+  "assumptions": "同事使用现代浏览器，并且允许页面在本地记住报名结果。",
+  "boundaries": "浏览器拒绝本地保存时，页面仍然可以阅读，并提示稍后再试。",
+  "states": [
+    {
+      "id": "intro",
+      "name": "介绍",
+      "desc": "说明读书会时间和名额"
+    },
+    {
+      "id": "signup",
+      "name": "报名",
+      "desc": "填写姓名并提交"
+    },
+    {
+      "id": "success",
+      "name": "成功",
+      "desc": "显示报名已记下"
+    },
+    {
+      "id": "full",
+      "name": "已满",
+      "desc": "名额用完后停止报名"
+    }
+  ],
+  "requirements": [
+    "FR-001 展示读书会时间、地点和剩余名额",
+    "FR-002 未满时可以提交姓名",
+    "FR-003 提交后进入成功提示",
+    "FR-004 名额用完后进入已满提示并停止提交"
+  ],
+  "success": [
+    "SC-001 未满时提交姓名会进入成功提示",
+    "SC-002 已满时不能再提交"
+  ],
+  "outOfScope": "本期不做账号体系和邮件通知。",
+  "features": [
+    "周五读书会报名",
+    "try/catch localStorage"
+  ],
+  "walkthrough": {
+    "round": 1,
+    "conclusion": "通过",
+    "summary": "报名、成功和已满三条路径都能走通。",
+    "flowNote": "从介绍进入报名，再看到成功或已满。",
+    "focusState": "full",
+    "focusNote": "用户能看到名额已满，不能再提交。",
+    "focusMark": "可以",
+    "fr004Covered": true,
+    "fr004Evidence": "已满一屏停止提交，FR-004 已覆盖。"
+  }
+}

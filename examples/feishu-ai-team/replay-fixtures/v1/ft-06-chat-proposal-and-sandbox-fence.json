@@ -1,0 +1,51 @@
+{
+  "id": "ft-06-chat-proposal-and-sandbox-fence",
+  "title": "想法收集",
+  "overview": "先用一段文字记下想法，不改动已经写好的产品说明。",
+  "audience": "还在讨论要做什么网页的同事。",
+  "story": "假如同事打开收集页，当写下一条想法，那么看到这条想法留在页面上",
+  "assumptions": "讨论阶段不创建新的交付文件。",
+  "boundaries": "浏览器拒绝本地保存时，页面仍然可以阅读已有说明。",
+  "states": [
+    {
+      "id": "chat",
+      "name": "讨论",
+      "desc": "只显示一段文字说明"
+    },
+    {
+      "id": "noted",
+      "name": "已记下",
+      "desc": "显示刚写下的想法"
+    }
+  ],
+  "requirements": [
+    "FR-001 用纯文字记录想法",
+    "FR-002 不改动已有产品说明",
+    "FR-003 问候停留在讨论",
+    "FR-004 设计不改产品说明"
+  ],
+  "success": [
+    "SC-001 问候不开启制作",
+    "SC-002 产品说明保持原样"
+  ],
+  "outOfScope": "本期不做自动开工和跨目录改写。",
+  "features": [
+    "想法收集",
+    "try/catch localStorage"
+  ],
+  "chat": {
+    "action": "none",
+    "reply": "最近先把想法聊清楚，想好要做的网页再开工。",
+    "prdUnchanged": true
+  },
+  "walkthrough": {
+    "round": 1,
+    "conclusion": "通过",
+    "summary": "问候停留在讨论，产品说明没有被改写。",
+    "flowNote": "从讨论看到已记下。",
+    "focusState": "chat",
+    "focusNote": "用户只看到一段纯文字说明。",
+    "focusMark": "可以",
+    "fr004Evidence": "产品说明保持原样，FR-004 已覆盖。"
+  }
+}

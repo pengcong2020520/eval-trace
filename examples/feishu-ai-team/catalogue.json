@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "2.0",
+  "agentId": "feishu-ai-team",
+  "stable": "feishu-ai-team@1.0.0",
+  "candidate": "feishu-ai-team@2.0.0",
+  "variants": {
+    "feishu-ai-team@1.0.0": "feishu-ai-team@1.0.0/agent.json",
+    "feishu-ai-team@2.0.0": "feishu-ai-team@2.0.0/agent.json"
+  }
+}
