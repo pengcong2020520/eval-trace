@@ -582,3 +582,67 @@ test('Before-vs-After comparison console renders KPI deltas, attention ordering,
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test('Line Diff defaults to hunk-focused folding and supports click-to-expand and Full file toggle', async ({ page, context }) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'eval-trace-compare-fold-'));
+  const app = createApplication({ dataDir, provider: createReplayProvider() });
+  const headerLines = Array.from({ length: 14 }, (_, idx) => `Header line ${idx + 1}: unchanged boilerplate`);
+  const footerLines = Array.from({ length: 12 }, (_, idx) => `Footer line ${idx + 1}: unchanged trailer`);
+  const beforeOut = [...headerLines, 'OLD_LINE: renderGoal() leaked', ...footerLines].join('\n');
+  const afterOut = [...headerLines, 'NEW_LINE: plain user-facing note', ...footerLines].join('\n');
+  const payload = buildSeedComparePayload();
+  payload.baseline.cases = [
+    { ...payload.baseline.cases[3], id: 'ft-fold-case', title: 'Long output hunk fold test', output: beforeOut, roleSteps: [] },
+  ];
+  payload.candidate.cases = [
+    { ...payload.candidate.cases[3], id: 'ft-fold-case', title: 'Long output hunk fold test', output: afterOut, roleSteps: [] },
+  ];
+
+  try {
+    await app.listen();
+    const loginRes = await context.request.post(`${app.baseUrl}/auth/login`, {
+      data: { username: 'admin', password: 'local-demo' },
+    });
+    const adminToken = (await loginRes.json()).token;
+    const seedRes = await context.request.post(`${app.baseUrl}/admin/evals/runs/import`, {
+      headers: { authorization: `Bearer ${adminToken}` },
+      data: payload,
+    });
+    expect(seedRes.status()).toBe(201);
+
+    await signInAdmin(page, app.baseUrl);
+    await page.locator('#eval-tab').click();
+    await page.locator('#compare-case-matrix tbody tr').first().click();
+    await page.getByTestId('compare-view-diff').click();
+
+    const lineDiff = page.getByTestId('compare-line-diff');
+    await expect(lineDiff).toBeVisible();
+    // Default folded: shows change lines immediately and collapses both long unchanged spans
+    await expect(lineDiff.locator('.diff-del')).toContainText('OLD_LINE: renderGoal() leaked');
+    await expect(lineDiff.locator('.diff-add')).toContainText('NEW_LINE: plain user-facing note');
+    const foldRows = lineDiff.getByTestId('compare-diff-fold-row');
+    await expect(foldRows).toHaveCount(2);
+    await expect(lineDiff).not.toContainText('Header line 1: unchanged boilerplate');
+
+    // Click first fold separator to expand top unchanged span inline
+    await foldRows.first().click();
+    await expect(lineDiff).toContainText('Header line 1: unchanged boilerplate');
+    await expect(lineDiff.getByTestId('compare-diff-fold-row')).toHaveCount(1);
+
+    // Toggle "Full file" -> expands all lines and flips button to "Changes only"
+    const toggleBtn = page.getByTestId('compare-diff-fold-toggle');
+    await expect(toggleBtn).toHaveText('Full file');
+    await toggleBtn.click();
+    await expect(toggleBtn).toHaveText('Changes only');
+    await expect(lineDiff.getByTestId('compare-diff-fold-row')).toHaveCount(0);
+    await expect(lineDiff).toContainText('Footer line 12: unchanged trailer');
+
+    // Toggle back to "Changes only" -> re-folds unchanged spans
+    await toggleBtn.click();
+    await expect(toggleBtn).toHaveText('Full file');
+    await expect(lineDiff.getByTestId('compare-diff-fold-row')).toHaveCount(2);
+  } finally {
+    await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});

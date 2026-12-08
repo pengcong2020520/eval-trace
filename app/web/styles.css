@@ -369,6 +369,16 @@ textarea {
 
 select {
   min-height: 36px;
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 36px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%23505f5a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 12px;
 }
 
 textarea {
@@ -411,7 +421,8 @@ code {
 .compact-select {
   width: auto;
   min-height: 30px;
-  padding: 4px 10px;
+  padding: 4px 32px 4px 10px;
+  background-position: right 10px center;
   font-size: 12.5px;
   border-radius: var(--radius-md);
 }
@@ -1353,7 +1364,7 @@ code {
 #workspace-root {
   font-size: 12.5px;
   margin-top: 12px;
-  padding: 7px 10px;
+  padding: 7px 34px 7px 10px;
 }
 
 .artifact-list {
@@ -1747,7 +1758,8 @@ code {
 .trace-inspector pre {
   font: 12px/1.65 var(--font-mono);
   background: var(--bg-code);
-  padding: 12px;
+  padding: 12px 14px 18px;
+  scroll-padding-bottom: 18px;
   border-radius: var(--radius-md);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1916,13 +1928,15 @@ code {
 .queue-context {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: 12px/1.6 var(--font-mono);
-  max-height: 180px;
+  font: 12px/1.65 var(--font-mono);
+  max-height: 210px;
   overflow: auto;
   color: var(--ink-secondary);
   background: var(--bg-subtle);
   border-left: 2px solid var(--line-strong);
-  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 14px 20px;
+  scroll-padding-bottom: 20px;
   margin: 12px 0 4px;
 }
 
@@ -2553,6 +2567,7 @@ legend {
 .cmp-badge-unreviewed {
   background: transparent;
   color: var(--ink-muted);
+  padding-inline: 0;
 }
 
 /* ---- Case Comparison Diff Drawer (#compare-drawer) ---- */
@@ -2789,7 +2804,8 @@ legend {
   font: 12.5px/1.65 var(--font-mono);
   background: var(--bg-code);
   border-top: 1px solid var(--line-subtle);
-  padding: 12px 14px;
+  padding: 12px 14px 18px;
+  scroll-padding-bottom: 18px;
   max-height: 400px;
   overflow: auto;
   color: var(--ink);
@@ -2816,10 +2832,52 @@ legend {
   border-top-color: var(--accent);
 }
 
-.compare-diff-summary {
+.compare-diff-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
   margin-bottom: 8px;
+}
+
+.compare-diff-summary {
+  margin-bottom: 0;
   font-weight: 500;
   color: var(--ink-secondary);
+}
+
+.compare-diff-fold-btn {
+  color: var(--accent);
+  border: 1px solid var(--line);
+  background: var(--bg-canvas);
+}
+
+.compare-diff-fold-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-hover);
+}
+
+.diff-fold-row {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+  font: 400 12px/1.6 var(--font-sans);
+  padding: 6px 12px;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-expo),
+    color var(--dur-fast) var(--ease-out-expo);
+}
+
+.diff-fold-row:hover {
+  background: var(--bg-muted);
+  color: var(--ink);
 }
 
 .compare-diff-box {
@@ -3486,7 +3544,7 @@ legend {
     height: auto;
     min-height: 0;
     flex-wrap: wrap;
-    padding: 10px 14px;
+    padding: 8px 14px;
     gap: 6px 8px;
   }
 
@@ -3512,28 +3570,34 @@ legend {
   }
 
   #viewer-name {
+    display: none;
+  }
+
+  .topbar-mode {
     order: 4;
-    flex: 1 0 110px;
+    flex: 1 1 120px;
+    min-width: 0;
+    width: auto;
+    justify-content: flex-start;
     font-size: 12px;
-    font-weight: 500;
-    color: var(--ink-secondary);
+    padding: 3px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .topbar-mode #mode-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   #review-tab,
   #logout {
     order: 5;
     font-size: 12px;
-    padding: 4px 7px;
-    min-height: 28px;
-  }
-
-  .topbar-mode {
-    order: 6;
-    width: 100%;
-    justify-content: flex-start;
-    font-size: 12px;
-    padding: 4px 8px;
-    white-space: normal;
+    padding: 3px 6px;
+    min-height: 26px;
   }
 
   .demo-switcher {
@@ -3547,7 +3611,7 @@ legend {
 
   .view-tabs {
     padding: 0 14px;
-    height: 40px;
+    height: 38px;
     gap: 12px;
     justify-content: space-between;
   }
@@ -3567,7 +3631,7 @@ legend {
 
   .sidebar {
     grid-row: auto;
-    padding: 16px 14px;
+    padding: 12px 14px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
@@ -3577,31 +3641,36 @@ legend {
   }
 
   .session-list {
-    margin-top: 10px;
-    flex-direction: row;
-    overflow-x: auto;
-    gap: 8px;
+    margin-top: 8px;
+    flex-direction: column;
+    overflow: visible;
+    gap: 6px;
   }
 
   .session-item {
-    min-width: 156px;
-    max-width: 210px;
-    width: auto;
-    padding: 8px 10px;
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    padding: 9px 12px;
     flex-shrink: 0;
     background: var(--bg-canvas);
     border-radius: var(--radius-md);
   }
 
   .runtime-card {
-    margin-top: 14px;
-    padding-top: 12px;
+    margin-top: 10px;
+    padding-top: 10px;
+  }
+
+  .runtime-card .eyebrow {
+    margin-bottom: 4px;
   }
 
   .runtime-card .fact-list {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 8px 14px;
+    gap: 4px 12px;
+    margin: 6px 0;
   }
 
   .runtime-card .fact-row {
@@ -3673,7 +3742,7 @@ legend {
   /* Diagnostics & Review Mobile */
   .review-view,
   .eval-view {
-    padding: 16px 14px 32px;
+    padding: 12px 14px 28px;
   }
 
   .review-view > .workspace-heading,
@@ -3683,7 +3752,7 @@ legend {
     flex-wrap: wrap;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 8px 12px;
+    gap: 6px 10px;
   }
 
   .review-view > .workspace-heading > .button,
@@ -3693,12 +3762,31 @@ legend {
   }
 
   .eval-view > .workspace-heading {
-    margin-bottom: 14px;
-    padding-bottom: 12px;
+    margin-bottom: 10px;
+    padding-bottom: 10px;
+  }
+
+  .eval-view > .workspace-heading .eyebrow {
+    margin-bottom: 2px;
+  }
+
+  .eval-view > .workspace-heading h1 {
+    font-size: 19px;
+  }
+
+  .eval-view > .workspace-heading p {
+    font-size: 12.5px;
+    margin-top: 2px;
   }
 
   .compare-header {
-    margin-bottom: 10px;
+    margin-bottom: 8px;
+    gap: 8px;
+  }
+
+  .compare-header p {
+    font-size: 12.5px;
+    margin-top: 2px;
   }
 
   .diagnostics-grid,
@@ -3738,12 +3826,35 @@ legend {
 
   /* Evaluation & Compare Mobile */
   .compare-selectors {
-    padding: 10px 12px;
-    gap: 8px;
+    padding: 8px 10px;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+
+  .compare-selectors select {
+    min-height: 36px;
+    padding: 6px 36px 6px 10px;
+  }
+
+  .compare-swap-btn {
+    min-height: 32px;
+    padding: 4px 10px;
+  }
+
+  .compare-compat-banner {
+    padding: 6px 10px;
+    margin-bottom: 8px;
+    font-size: 12px;
   }
 
   .compare-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: 12px;
+  }
+
+  .compare-kpi-card {
+    padding: 9px 10px;
+    gap: 2px;
   }
 
   .compare-kpi-card:last-child {
@@ -3777,15 +3888,15 @@ legend {
 
   .data-table tbody {
     display: grid;
-    gap: 10px;
+    gap: 8px;
   }
 
   .data-table tr {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px 10px;
+    gap: 4px 10px;
     border-bottom: 1px solid var(--line);
-    padding: 10px 4px 12px;
+    padding: 8px 4px 10px;
   }
 
   .data-table td {
@@ -3794,7 +3905,9 @@ legend {
     max-width: none;
     width: auto !important;
     border-bottom: 0;
-    padding: 3px 0;
+    padding: 2px 0;
+    text-align: left;
+    justify-self: start;
   }
 
   .data-table td:nth-child(-n+2) {
@@ -3864,6 +3977,7 @@ legend {
   .compare-case-row,
   .compare-role-tab,
   .compare-decision-btn,
+  .diff-fold-row,
   .upload-button,
   input,
   select,
