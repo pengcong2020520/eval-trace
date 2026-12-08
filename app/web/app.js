@@ -17,6 +17,7 @@ const app = {
   timer: null,
   requestSeq: 0,
   polling: false,
+  lastStatePollMs: 0,
   action: false,
   artifact: null,
   queueItem: null,
@@ -236,7 +237,10 @@ async function startSession(user, { preserveView = false } = {}) {
   clearInterval(app.timer);
   app.timer = setInterval(() => {
     if (!app.token) return;
-    if (app.view === 'work') { refreshState().catch((error) => notice(error.message, true)); consoles.refreshContext().catch((error) => notice(error.message, true)); }
+    if (app.view === 'work') {
+      if (!app.action && Date.now() - app.lastStatePollMs >= 2000) refreshState().catch((error) => notice(error.message, true));
+      consoles.refreshContext().catch((error) => notice(error.message, true));
+    }
     if (app.view === 'eval') consoles.refreshEvaluation();
   }, 2500);
 }
@@ -281,10 +285,12 @@ async function refreshState(force = false) {
   if (app.polling && !force) return;
   if (!app.threadId) { renderTask(null, []); await refreshArtifacts(); return; }
   app.polling = true;
+  app.lastStatePollMs = Date.now();
   const seq = ++app.requestSeq;
   const threadId = app.threadId;
   try {
     const state = await api(`/state?threadId=${encodeURIComponent(threadId)}`);
+    app.lastStatePollMs = Date.now();
     if (seq !== app.requestSeq || threadId !== app.threadId || !app.token) return;
     applyState(state);
     await refreshArtifacts();
@@ -329,7 +335,7 @@ async function connectEvents(attempt = 0) {
         const value = JSON.parse(text);
         if (!Number.isSafeInteger(id) || id < 0 || (id <= app.lastEventId && !value.snapshot)) continue;
         app.lastEventId = id;
-        if (['state', 'snapshot'].includes(type)) { applyState(value); refreshArtifacts().catch((error) => notice(error.message, true)); }
+        if (['state', 'snapshot'].includes(type)) { app.requestSeq++; applyState(value); refreshArtifacts().catch((error) => notice(error.message, true)); }
         if (type === 'delta' && value.ownerId === app.user?.id && value.threadId === thread && thread === app.threadId && value.taskId === app.taskId && app.task?.threadId === thread && app.task?.status === 'running' && typeof value.turnId === 'string' && value.turnId && typeof value.text === 'string') {
           if (app.liveTask !== value.taskId) { app.liveReply = ''; app.liveTask = value.taskId; app.liveTurn = value.turnId; }
           if (app.liveTurn && app.liveTurn !== value.turnId) continue;
