@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { roleStepsFromTurns } from '../runtime/external-adapter.mjs';
 import { validateDataset } from './dataset.mjs';
 import { endpoint, nonempty, finite, digest, fail } from './validation.mjs';
 import { passHatK, percentile } from './metrics.mjs';
@@ -101,6 +102,12 @@ function quantiles(values, levels) {
 
 function errorCode(value, fallback = 'EVAL_TRIAL_FAILED') {
   return typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,80}$/.test(value) ? value : fallback;
+}
+
+function assignRoleSteps(outcome, turns, taskId) {
+  const roleSteps = roleStepsFromTurns(turns, taskId);
+  if (roleSteps.length) outcome.roleSteps = roleSteps;
+  return outcome;
 }
 
 function sleep(ms, signal = null) {
@@ -713,7 +720,7 @@ export async function executeTrial({
       inputBindingSha256: digest(inputBinding),
       artifactHashes: artifacts.map((artifact) => artifact.sha256),
     };
-    return outcome;
+    return assignRoleSteps(outcome, turns, clientMessageId);
   } catch (error) {
     const failureCode = trialSignal.aborted ? (signal?.aborted ? 'EVAL_CANCELLED' : 'EVAL_TRIAL_TIMEOUT') : errorCode(error.code);
     if (token && threadId) {
@@ -759,7 +766,7 @@ export async function executeTrial({
       inputBindingSha256: digest({ prompt: scenario.prompt, revision, attachments }),
       artifactHashes: [],
     };
-    return outcome;
+    return assignRoleSteps(outcome, turns, clientMessageId);
   } finally {
     clearTimeout(timer);
     if (token) {
