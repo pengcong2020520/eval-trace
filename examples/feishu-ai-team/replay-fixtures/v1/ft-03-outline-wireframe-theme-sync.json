@@ -1,0 +1,67 @@
+{
+  "id": "ft-03-outline-wireframe-theme-sync",
+  "title": "年度体检预约",
+  "overview": "医疗健康团队用一个静态网页预约年度体检，并查看名额状态。",
+  "audience": "需要预约年度体检的团队成员。",
+  "story": "假如成员打开预约页，当填完日期并确认，那么看到预约结果",
+  "assumptions": "成员使用现代浏览器，预约记录保存在本机。",
+  "boundaries": "浏览器拒绝本地保存时，页面仍然可以阅读预约说明。",
+  "states": [
+    {
+      "id": "unbooked",
+      "name": "未预约",
+      "desc": "展示可预约的日期"
+    },
+    {
+      "id": "editing",
+      "name": "填写中",
+      "desc": "填写体检日期"
+    },
+    {
+      "id": "invalid",
+      "name": "校验失败",
+      "desc": "日期为空时停在表单"
+    },
+    {
+      "id": "booked",
+      "name": "预约成功",
+      "desc": "显示已记下的日期"
+    },
+    {
+      "id": "full",
+      "name": "名额已满",
+      "desc": "停止新的预约"
+    }
+  ],
+  "requirements": [
+    "FR-001 展示未预约时的日期说明",
+    "FR-002 填写中可以修改日期",
+    "FR-003 日期无效时停在校验失败",
+    "FR-004 名额已满时停止新的预约"
+  ],
+  "success": [
+    "SC-001 有效日期会进入预约成功",
+    "SC-002 五个状态都能从地址直达"
+  ],
+  "outOfScope": "本期不做医院账号和检验报告下载。",
+  "theme": {
+    "preset": "forest-canopy",
+    "name": "林荫",
+    "reason": "绿色更贴近健康场景，适合长时间阅读。",
+    "primary": "#2f6b4f"
+  },
+  "features": [
+    "年度体检预约",
+    "try/catch localStorage"
+  ],
+  "walkthrough": {
+    "round": 1,
+    "conclusion": "通过",
+    "summary": "五个预约状态和主题令牌一致。",
+    "flowNote": "从未预约走到填写、校验、成功和名额已满。",
+    "focusState": "full",
+    "focusNote": "用户能看到名额已满，不能再预约。",
+    "focusMark": "可以",
+    "fr004Evidence": "名额已满一屏停止新预约，FR-004 已覆盖。"
+  }
+}

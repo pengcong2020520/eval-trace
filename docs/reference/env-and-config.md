@@ -98,3 +98,20 @@ Set `APP_AGENT_DIR` to a pack/catalogue and `APP_PROVIDER=external`, then choose
 Requests contain `{prompt,step,stepConfig,revision,attachments,agent,ownerId,threadId,taskId}` and responses contain nonempty `text` with optional `tools`, `usage`, and `telemetry`. External usage is marked `external-agent`; missing usage leaves cost unavailable. CLI children run in a temporary directory without gateway or administrator credentials.
 
 Use `npm run eval:pack-upgrade -- --baseline-dir ./v1 --candidate-dir ./v2 --dataset ./cases.json --provider external` for the isolated comparison. Follow the [30-minute BYO guide](../guides/byo-agent-and-pack-upgrade.md) and [command reference](cli-commands.md) for all flags.
+
+### Feishu team adapter
+
+`scripts/feishu-team-adapter.mjs` reads one JSON line from stdin and writes one JSON line to stdout. Replay is the default and does not call a model. Live mode is for a local checkout of the sibling static-page team.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `FEISHU_TEAM_EVAL_MODE` | `replay` | `replay` loads checked-in fixtures; `live` runs the sibling repository |
+| `FEISHU_TEAM_REPO` | None | Sibling repository root for live mode, and an optional real-contract cross-check during replay |
+| `FEISHU_TEAM_REPO_BEFORE` | None | Optional root for agent version `1.0.0` when it differs from `FEISHU_TEAM_REPO` |
+| `FEISHU_TEAM_KEEP_WORKSPACE` | unset | Set to `1` to keep the live workspace after walkthrough or failure |
+| `FEISHU_TEAM_MODEL_BASE_URL` | None | Live model base URL; falls back to `MODEL_BASE_URL` |
+| `FEISHU_TEAM_MODEL_API_KEY` | None | Live model credential; falls back to `MODEL_API_KEY`. Never written to stdout |
+| `FEISHU_TEAM_MODEL_NAME` | None | Live model name; falls back to `MODEL_NAME` |
+| `MODEL_BASE_URL` | None | Fallback live model base URL copied into the sibling process |
+| `MODEL_API_KEY` | None | Fallback live model credential. Never written to stdout |
+| `MODEL_NAME` | None | Fallback live model name copied into the sibling process |

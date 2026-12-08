@@ -1,0 +1,72 @@
+{
+  "id": "ft-04-multiturn-revise-f4-retention",
+  "title": "学习打卡",
+  "overview": "学习者用一个静态网页做每日打卡，并查看学习路径。",
+  "audience": "需要每天打卡的学习者。",
+  "story": "假如学习者打开今日页，当完成一次打卡，那么看到今天已记下",
+  "assumptions": "打卡记录保存在这台浏览器里。",
+  "boundaries": "浏览器拒绝本地保存时，页面仍然可以阅读路径说明。",
+  "states": [
+    {
+      "id": "state-today",
+      "name": "今日",
+      "desc": "显示今天是否已打卡"
+    },
+    {
+      "id": "path",
+      "name": "路径",
+      "desc": "列出学习路径"
+    },
+    {
+      "id": "export",
+      "name": "导出",
+      "desc": "提供按周导出"
+    },
+    {
+      "id": "jump",
+      "name": "跳转",
+      "desc": "提供顶部快捷导航"
+    }
+  ],
+  "success": [
+    "SC-001 今日打卡后能看到已记下",
+    "SC-002 刷新后仍能看到本机记录"
+  ],
+  "outOfScope": "本期不做账号和云端同步。",
+  "nav": true,
+  "requirements": [
+    "FR-001 支持每日打卡",
+    "FR-002 展示学习路径",
+    "FR-003 支持按周导出",
+    "FR-004 页面提供顶部快捷导航",
+    "FR-005 保留能力总览"
+  ],
+  "features": [
+    "打卡",
+    "学习路径",
+    "能力总览",
+    "按周导出",
+    "顶部快捷导航",
+    "state-today",
+    "try/catch localStorage"
+  ],
+  "stepNotes": {
+    "product": "能力总览继续保留，并补上按周导出。",
+    "designer": "能力总览仍在信息架构里。",
+    "developer": "顶部快捷导航加好后，能力总览还在。"
+  },
+  "walkthrough": {
+    "round": 2,
+    "conclusion": "通过",
+    "summary": "第二轮仍保留能力总览，并看到按周导出与顶部快捷导航。",
+    "flowNote": "从今日进入路径，再核对导出和导航。",
+    "focusState": "export",
+    "focusNote": "用户仍能看到能力总览，也能看到按周导出。",
+    "focusMark": "可以",
+    "fr004Evidence": "顶部快捷导航出现在页面上，FR-004 已覆盖。",
+    "previous": {
+      "mark": "可以",
+      "note": "上一轮已经看到打卡和按周导出"
+    }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "id": "ft-05-walkthrough-skill-conflict",
+  "title": "读书会名额走查",
+  "overview": "走查一个已有的读书会报名页，核对剩余名额和满员提示。",
+  "audience": "负责验收报名页的同事。",
+  "story": "假如同事打开报名页，当名额用完，那么看到已满提示",
+  "assumptions": "本轮只核对现有页面，不新增账号。",
+  "boundaries": "浏览器拒绝本地保存时，页面仍然可以阅读活动介绍。",
+  "states": [
+    {
+      "id": "intro",
+      "name": "介绍",
+      "desc": "说明活动安排"
+    },
+    {
+      "id": "signup",
+      "name": "报名",
+      "desc": "填写报名信息"
+    },
+    {
+      "id": "full",
+      "name": "已满",
+      "desc": "名额用完后的提示"
+    }
+  ],
+  "requirements": [
+    "FR-001 展示活动介绍",
+    "FR-002 可以提交报名",
+    "FR-003 提交后给出结果",
+    "FR-004 满员时展示剩余名额已用完"
+  ],
+  "success": [
+    "SC-001 未满时可以提交",
+    "SC-002 满员时能看到已满提示"
+  ],
+  "outOfScope": "本期不做新的报名渠道。",
+  "features": [
+    "读书会名额",
+    "try/catch localStorage"
+  ],
+  "walkthrough": {
+    "round": 1,
+    "conclusion": "通过",
+    "summary": "走查记录把实现细节写进了屏幕说明。",
+    "flowNote": "从介绍走到报名，再看已满。",
+    "focusState": "signup",
+    "focusMark": "待改",
+    "focusNote": "renderGoal() 显示 0，querySelector('.form-quota') 读到空值，hashchange 没有打开 full",
+    "fr004Covered": true,
+    "fr004Evidence": "renderGoal() 已执行"
+  }
+}
