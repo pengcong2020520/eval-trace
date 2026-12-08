@@ -319,6 +319,9 @@ export const I18N = {
     'compare.diffSummary': '+{added} added · -{removed} removed · {same} unchanged',
     'compare.diffIdentical': 'No line differences between Before and After.',
     'compare.diffTooLarge': 'Output exceeds the {cap}-line diff cap; showing side-by-side summary instead.',
+    'compare.diffExpandAll': 'Full file',
+    'compare.diffChangesOnly': 'Changes only',
+    'compare.diffFoldedLines': '··· {count} unchanged lines hidden (click to expand) ···',
     'compare.decisionLabel': 'Maintainer verdict',
     'compare.decImproved': '✓ Improved',
     'compare.decRegressed': '× Regressed',
@@ -657,6 +660,9 @@ export const I18N = {
     'compare.diffSummary': '新增 +{added} 行 · 删除 -{removed} 行 · 未变 {same} 行',
     'compare.diffIdentical': '修改前与修改后文本完全一致，无行级差异。',
     'compare.diffTooLarge': '文本超过 {cap} 行安全上限，已降级为左右并排视图以防页面卡顿。',
+    'compare.diffExpandAll': '展开全文',
+    'compare.diffChangesOnly': '仅看差异上下文',
+    'compare.diffFoldedLines': '··· 折叠 {count} 行未变内容（点击展开） ···',
     'compare.decisionLabel': '维护者判定',
     'compare.decImproved': '✓ 修改后变好',
     'compare.decRegressed': '× 修改后变差',
@@ -838,6 +844,58 @@ export function computeLineDiff(beforeText, afterText, maxLines = MAX_LCS_DIFF_L
   return { fallback: false, cap: maxLines, lines, added, removed, same };
 }
 
+/** Group diff lines into visible change hunks (+/- contextLines) and foldable unchanged spans. */
+export function buildDiffHunks(lines, contextLines = 3) {
+  if (!Array.isArray(lines) || !lines.length) return { foldable: false, blocks: [] };
+  const changed = [];
+  let unchangedCount = 0;
+  for (let idx = 0; idx < lines.length; idx++) {
+    if (lines[idx].type !== 'same') changed.push(idx);
+    else unchangedCount++;
+  }
+  if (!changed.length || unchangedCount <= 8) {
+    return { foldable: false, blocks: [{ kind: 'lines', lines }] };
+  }
+  const ranges = [];
+  for (const idx of changed) {
+    const start = Math.max(0, idx - contextLines);
+    const end = Math.min(lines.length - 1, idx + contextLines);
+    const prev = ranges.at(-1);
+    if (prev && start <= prev.end + 2) {
+      prev.end = Math.max(prev.end, end);
+    } else {
+      ranges.push({ start, end });
+    }
+  }
+  const blocks = [];
+  let cursor = 0;
+  let foldId = 0;
+  let hasFold = false;
+  for (const range of ranges) {
+    if (range.start > cursor) {
+      const gap = lines.slice(cursor, range.start);
+      if (gap.length >= 2) {
+        blocks.push({ kind: 'fold', id: foldId++, count: gap.length, lines: gap });
+        hasFold = true;
+      } else {
+        blocks.push({ kind: 'lines', lines: gap });
+      }
+    }
+    blocks.push({ kind: 'lines', lines: lines.slice(range.start, range.end + 1) });
+    cursor = range.end + 1;
+  }
+  if (cursor < lines.length) {
+    const tail = lines.slice(cursor);
+    if (tail.length >= 2) {
+      blocks.push({ kind: 'fold', id: foldId++, count: tail.length, lines: tail });
+      hasFold = true;
+    } else {
+      blocks.push({ kind: 'lines', lines: tail });
+    }
+  }
+  return { foldable: hasFold, blocks };
+}
+
 export function createConsoleViews({ $, app, api, element, notice, i18n, onContextUpdated = null }) {
   let traces = [], selectedTrace = null, evaluationBusy = false;
   let lastWorkbench = null, lastUsage = null, lastTraceSource = null;
@@ -857,6 +915,8 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     caseRole: 'all',
     artifactPath: '__output__',
     viewMode: 'side-by-side',
+    diffFolded: true,
+    expandedFolds: new Set(),
     reviewDecision: null,
     reviewDirty: false,
     compareSeq: 0,
@@ -891,7 +951,7 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     cmp.runs = []; cmp.runsSignature = ''; cmp.baselineRunId = null; cmp.candidateRunId = null;
     cmp.bucket = 'all'; cmp.role = 'all'; cmp.unreviewedOnly = false; cmp.comparison = null;
     cmp.selectedCaseId = null; cmp.caseDetail = null; cmp.caseRole = 'all'; cmp.artifactPath = '__output__';
-    cmp.viewMode = 'side-by-side'; cmp.reviewDecision = null; cmp.reviewDirty = false;
+    cmp.viewMode = 'side-by-side'; cmp.diffFolded = true; cmp.expandedFolds = new Set(); cmp.reviewDecision = null; cmp.reviewDirty = false;
     cmp.compareSeq++; cmp.caseSeq++;
     for (const id of ['runtime-facts', 'usage-facts', 'model-routing', 'trace-list', 'eval-runs', 'eval-stage-controls', 'flywheel-facts', 'pareto-evidence', 'rollout-facts', 'ab-sim-result', 'compare-empty', 'compare-compat-banner', 'compare-kpi-grid', 'compare-bucket-filters', 'compare-case-matrix', 'compare-role-tabs', 'compare-assertions', 'compare-diff-stage']) $(id)?.replaceChildren();
     if ($('compare-body')) $('compare-body').hidden = true;
@@ -2005,14 +2065,32 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     const summaryText = diff.added === 0 && diff.removed === 0
       ? t('compare.diffIdentical')
       : t('compare.diffSummary', { added: diff.added, removed: diff.removed, same: diff.same });
-    stage.append(element('div', summaryText, 'compare-diff-summary small muted'));
+    const hunks = buildDiffHunks(diff.lines, 3);
+    const diffHeader = element('div', undefined, 'compare-diff-header');
+    diffHeader.append(element('div', summaryText, 'compare-diff-summary small muted'));
+    if (hunks.foldable) {
+      const toggleBtn = element(
+        'button',
+        cmp.diffFolded ? t('compare.diffExpandAll') : t('compare.diffChangesOnly'),
+        'button quiet compact-btn compare-diff-fold-btn',
+      );
+      toggleBtn.type = 'button';
+      toggleBtn.id = 'compare-diff-fold-toggle';
+      toggleBtn.dataset.testid = 'compare-diff-fold-toggle';
+      toggleBtn.setAttribute('aria-pressed', String(!cmp.diffFolded));
+      toggleBtn.addEventListener('click', () => {
+        cmp.diffFolded = !cmp.diffFolded;
+        cmp.expandedFolds.clear();
+        renderDiffStage();
+      });
+      diffHeader.append(toggleBtn);
+    }
+    stage.append(diffHeader);
 
     const diffBox = element('div', undefined, 'compare-diff-box');
     diffBox.dataset.testid = 'compare-line-diff';
-    if (!diff.lines.length) {
-      diffBox.append(element('p', t('compare.noOutput'), 'small muted'));
-    } else {
-      for (const entry of diff.lines) {
+    const appendDiffLines = (entries) => {
+      for (const entry of entries) {
         const lineEl = element('div', undefined, `diff-line diff-${entry.type}`);
         const gutter = element('span', entry.type === 'add' ? '+' : entry.type === 'del' ? '-' : ' ', 'diff-gutter');
         const oldNum = element('span', entry.oldLine === null ? '' : String(entry.oldLine), 'diff-lno');
@@ -2020,6 +2098,27 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
         const code = element('span', entry.text, 'diff-text');
         lineEl.append(oldNum, newNum, gutter, code);
         diffBox.append(lineEl);
+      }
+    };
+    if (!diff.lines.length) {
+      diffBox.append(element('p', t('compare.noOutput'), 'small muted'));
+    } else if (!cmp.diffFolded || !hunks.foldable) {
+      appendDiffLines(diff.lines);
+    } else {
+      for (const block of hunks.blocks) {
+        if (block.kind === 'lines' || cmp.expandedFolds.has(block.id)) {
+          appendDiffLines(block.lines);
+        } else {
+          const foldBtn = element('button', t('compare.diffFoldedLines', { count: block.count }), 'diff-fold-row');
+          foldBtn.type = 'button';
+          foldBtn.dataset.testid = 'compare-diff-fold-row';
+          foldBtn.dataset.foldId = String(block.id);
+          foldBtn.addEventListener('click', () => {
+            cmp.expandedFolds.add(block.id);
+            renderDiffStage();
+          });
+          diffBox.append(foldBtn);
+        }
       }
     }
     stage.append(diffBox);
@@ -2059,6 +2158,7 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
         if (cmp.caseRole === 'all') return;
         cmp.caseRole = 'all';
         cmp.artifactPath = '__output__';
+        cmp.expandedFolds.clear();
         renderCaseDrawer();
         syncReviewFormFromDetail();
       });
@@ -2077,6 +2177,7 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
           if (cmp.caseRole === role) return;
           cmp.caseRole = role;
           cmp.artifactPath = '__output__';
+          cmp.expandedFolds.clear();
           renderCaseDrawer();
           syncReviewFormFromDetail();
         });
@@ -2126,9 +2227,17 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     if (!isSameCase) {
       cmp.caseRole = cmp.role !== 'all' ? cmp.role : 'all';
       cmp.artifactPath = '__output__';
+      cmp.diffFolded = true;
+      cmp.expandedFolds.clear();
     }
     renderCaseMatrix();
-    if ($('compare-drawer')) $('compare-drawer').hidden = false;
+    const drawer = $('compare-drawer');
+    if (drawer) {
+      drawer.hidden = false;
+      const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+      const narrow = typeof window !== 'undefined' && window.innerWidth <= 768;
+      drawer.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: narrow ? 'start' : 'nearest' });
+    }
     if (!isSameCase && $('compare-diff-stage')) {
       $('compare-diff-stage').replaceChildren(element('p', t('compare.loadingCase'), 'small muted'));
     }
@@ -2317,14 +2426,21 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     cmp.unreviewedOnly = Boolean(event.target.checked);
     renderCaseMatrix();
   });
-  $('compare-drawer-close')?.addEventListener('click', () => {
+  const closeCompareDrawer = ({ restoreFocus = false } = {}) => {
+    const prevCaseId = cmp.selectedCaseId;
     cmp.selectedCaseId = null;
     cmp.caseDetail = null;
     renderCaseMatrix();
     if ($('compare-drawer')) $('compare-drawer').hidden = true;
-  });
+    if (restoreFocus && prevCaseId) {
+      const row = document.querySelector(`#compare-case-matrix tr[data-case-id="${CSS.escape(prevCaseId)}"]`);
+      row?.focus();
+    }
+  };
+  $('compare-drawer-close')?.addEventListener('click', () => closeCompareDrawer({ restoreFocus: true }));
   $('compare-artifact-select')?.addEventListener('change', (event) => {
     cmp.artifactPath = event.target.value || '__output__';
+    cmp.expandedFolds.clear();
     renderDiffStage();
   });
   for (const btnId of ['compare-view-split', 'compare-view-diff']) {
@@ -2356,16 +2472,31 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
   });
 
   // Import panel listeners
-  const setImportOpen = (open) => {
+  const setImportOpen = (open, { restoreFocus = false } = {}) => {
     if ($('compare-import-panel')) $('compare-import-panel').hidden = !open;
     if (!open && $('compare-import-status')) $('compare-import-status').textContent = '';
+    if (!open && restoreFocus) $('compare-import-btn')?.focus();
   };
   $('compare-import-btn')?.addEventListener('click', () => {
     const panel = $('compare-import-panel');
     if (panel) setImportOpen(panel.hidden);
   });
-  $('compare-import-close')?.addEventListener('click', () => setImportOpen(false));
-  $('compare-import-cancel')?.addEventListener('click', () => setImportOpen(false));
+  $('compare-import-close')?.addEventListener('click', () => setImportOpen(false, { restoreFocus: true }));
+  $('compare-import-cancel')?.addEventListener('click', () => setImportOpen(false, { restoreFocus: true }));
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || app.view !== 'eval') return;
+    const importPanel = $('compare-import-panel');
+    if (importPanel && !importPanel.hidden) {
+      event.preventDefault();
+      setImportOpen(false, { restoreFocus: true });
+      return;
+    }
+    const drawer = $('compare-drawer');
+    if (drawer && !drawer.hidden) {
+      event.preventDefault();
+      closeCompareDrawer({ restoreFocus: true });
+    }
+  });
   $('compare-import-file')?.addEventListener('change', async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
