@@ -17,6 +17,7 @@ const app = {
   timer: null,
   requestSeq: 0,
   polling: false,
+  lastStatePollMs: 0,
   action: false,
   artifact: null,
   queueItem: null,
@@ -236,7 +237,10 @@ async function startSession(user, { preserveView = false } = {}) {
   clearInterval(app.timer);
   app.timer = setInterval(() => {
     if (!app.token) return;
-    if (app.view === 'work') { refreshState().catch((error) => notice(error.message, true)); consoles.refreshContext().catch((error) => notice(error.message, true)); }
+    if (app.view === 'work') {
+      if (!app.action && Date.now() - app.lastStatePollMs >= 2000) refreshState().catch((error) => notice(error.message, true));
+      consoles.refreshContext().catch((error) => notice(error.message, true));
+    }
     if (app.view === 'eval') consoles.refreshEvaluation();
   }, 2500);
 }
@@ -281,10 +285,12 @@ async function refreshState(force = false) {
   if (app.polling && !force) return;
   if (!app.threadId) { renderTask(null, []); await refreshArtifacts(); return; }
   app.polling = true;
+  app.lastStatePollMs = Date.now();
   const seq = ++app.requestSeq;
   const threadId = app.threadId;
   try {
     const state = await api(`/state?threadId=${encodeURIComponent(threadId)}`);
+    app.lastStatePollMs = Date.now();
     if (seq !== app.requestSeq || threadId !== app.threadId || !app.token) return;
     applyState(state);
     await refreshArtifacts();
