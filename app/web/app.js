@@ -335,7 +335,7 @@ async function connectEvents(attempt = 0) {
         const value = JSON.parse(text);
         if (!Number.isSafeInteger(id) || id < 0 || (id <= app.lastEventId && !value.snapshot)) continue;
         app.lastEventId = id;
-        if (['state', 'snapshot'].includes(type)) { applyState(value); refreshArtifacts().catch((error) => notice(error.message, true)); }
+        if (['state', 'snapshot'].includes(type)) { app.requestSeq++; applyState(value); refreshArtifacts().catch((error) => notice(error.message, true)); }
         if (type === 'delta' && value.ownerId === app.user?.id && value.threadId === thread && thread === app.threadId && value.taskId === app.taskId && app.task?.threadId === thread && app.task?.status === 'running' && typeof value.turnId === 'string' && value.turnId && typeof value.text === 'string') {
           if (app.liveTask !== value.taskId) { app.liveReply = ''; app.liveTask = value.taskId; app.liveTurn = value.turnId; }
           if (app.liveTurn && app.liveTurn !== value.turnId) continue;
