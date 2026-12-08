@@ -23,6 +23,17 @@ import {
 } from './triage.mjs';
 import { verifyCaseRedGreen } from '../eval/tdd-verify.mjs';
 import { ensureRolloutSchema, createRolloutEngine } from './rollout.mjs';
+import {
+  MAX_IMPORT_BYTES,
+  ensureComparisonSchema,
+  importEvalRuns,
+  listEvalRuns,
+  compareRuns,
+  getComparisonCaseDetail,
+  saveComparisonReview,
+  getComparisonTriageContext,
+  linkComparisonReviewCase,
+} from './comparisons.mjs';
 import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile, lstat, readdir, realpath, rm } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
@@ -116,6 +127,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   }
   ensureTriageSchema(db);
   ensureRolloutSchema(db);
+  ensureComparisonSchema(db);
   const providerMode = provider.mode || 'replay';
   const rollout = createRolloutEngine({ db, provider, instanceId: hash(dataDir).slice(0, 16) });
   function transaction(fn) { db.exec('BEGIN IMMEDIATE'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } }
@@ -733,15 +745,20 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       if (existing) { if (existing.content_hash !== contentHash) fail(409, 'ALREADY_ANNOTATED'); return send(res, 200, { case: parse(existing.case_json), duplicate: true }); }
       const task = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', item.owner_id, item.task_id);
       const sourceTurn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
-      const capturedInput=parse(sourceTurn?.result_json).input || {text:task.prompt,revision:task.revision,attachments:parse(task.attachments_json,[])};
+      const sourceTurnResult = parse(sourceTurn?.result_json, {});
+      const comparisonContext = item.source_bucket === 'comparison_review' ? getComparisonTriageContext(db, item) : null;
+      const capturedInput = sourceTurnResult.input || (task ? { text: task.prompt, revision: task.revision, attachments: parse(task.attachments_json, []) } : { text: comparisonContext?.prompt || comparisonContext?.caseTitle || item.task_id, revision: '', attachments: [] });
       const createdAt = Date.now();
       const reviewedCase = { id: `${targetDataset}-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
-        candidateOutput:parse(sourceTurn?.result_json).reply || parse(sourceTurn?.result_json).rejectedOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date(createdAt).toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review,
+        candidateOutput: sourceTurnResult.reply || sourceTurnResult.rejectedOutput || comparisonContext?.candidateOutput || comparisonContext?.baselineOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date(createdAt).toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review,
         ...(reviewMode === 'convergent' ? { addedNewCategory, modifiedCategoryBoundary } : {}),
         tddStatus: 'unverified', annotatorId:user.id, input: capturedInput, createdAt, evidence: providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':providerMode==='external'?'authenticated-annotation-on-external-agent':'authenticated-annotation-on-live-model' };
       transaction(() => {
         run('INSERT INTO cases(id,queue_id,content_hash,case_json,tdd_status) VALUES(?,?,?,?,?)', reviewedCase.id, item.id, contentHash, json(reviewedCase), 'unverified');
         run("UPDATE triage SET status='annotated',updated_ms=? WHERE id=?", createdAt, item.id);
+        if (item.source_bucket === 'comparison_review') {
+          linkComparisonReviewCase(db, item.id, reviewedCase.id, createdAt);
+        }
         if (reviewMode === 'convergent') {
           recordSaturationAudit(db, { caseId: reviewedCase.id, queueId: item.id, reviewerId: user.id, reviewMode, verdict: input.verdict, primaryFailure: input.primaryFailure || null, addedNewCategory, modifiedCategoryBoundary, now: createdAt });
         }
@@ -775,7 +792,9 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     if(route.startsWith('GET /admin/queue/')){requireAdmin(user);const item=q('SELECT * FROM triage WHERE id=?',url.pathname.slice('/admin/queue/'.length));if(!item)fail(404,'QUEUE_ITEM_NOT_FOUND');
       const task=q('SELECT * FROM tasks WHERE owner_id=? AND id=?',item.owner_id,item.task_id);
       const turn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
-      return send(res,200,{item:platform.redactor.object({id:item.id,queueId:item.id,taskId:item.task_id,threadId:item.session_id,stepIndex:item.step_index,status:item.status,text:item.text,reasons:parse(item.reasons_json,[]),sourceBucket:item.source_bucket || 'anomaly_funnel',input:{text:parse(turn?.result_json).input?.text || task?.prompt,revision:parse(turn?.result_json).input?.revision ?? task?.revision,attachments:(parse(turn?.result_json).input?.attachments || []).map(({path,sha256})=>({path,sha256}))},output:parse(turn?.result_json).reply || parse(turn?.result_json).rejectedOutput || '',snapshot:turn?platform.snapshot(turn):null,source:providerMode})});}
+      const turnResult = parse(turn?.result_json, {});
+      const comparisonContext = item.source_bucket === 'comparison_review' ? getComparisonTriageContext(db, item) : null;
+      return send(res,200,{item:platform.redactor.object({id:item.id,queueId:item.id,taskId:item.task_id,threadId:item.session_id,stepIndex:item.step_index,status:item.status,text:item.text,reasons:parse(item.reasons_json,[]),sourceBucket:item.source_bucket || 'anomaly_funnel',input:comparisonContext?{text:comparisonContext.prompt || comparisonContext.caseTitle || comparisonContext.caseId,revision:'',attachments:[]}:{text:turnResult.input?.text || task?.prompt,revision:turnResult.input?.revision ?? task?.revision,attachments:(turnResult.input?.attachments || []).map(({path,sha256})=>({path,sha256}))},output:comparisonContext?(comparisonContext.candidateOutput || comparisonContext.baselineOutput || ''):(turnResult.reply || turnResult.rejectedOutput || ''),snapshot:turn?platform.snapshot(turn):null,source:comparisonContext?(comparisonContext.candidateRun?.provenance || comparisonContext.baselineRun?.provenance || providerMode):providerMode,...(comparisonContext?{comparison:comparisonContext}:{})})});}
     if (route === 'GET /admin/triage/summary') {
       requireAdmin(user);
       const rawMinBase = url.searchParams.get('minBase');
@@ -871,6 +890,46 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     if(route==='GET /admin/flywheel'){requireAdmin(user);return send(res,200,await platform.flywheel());}
     if(route==='GET /admin/evals'){requireAdmin(user);return send(res,200,evaluationJobs?.list() || {runs:[],capabilities:{L1:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},security:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},L2:{available:false,reasonCodes:['HUMAN_CALIBRATION_REQUIRED']},L3:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}},pareto:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}});}
     if(route==='POST /admin/evals'){requireAdmin(user);const input=await body(req);if(!evaluationJobs)fail(409,'EVALUATION_DRIVER_NOT_CONFIGURED');const result=await evaluationJobs.start(input.stage);platform.audit(user.id,'evaluation_started',{id:result.id,stage:input.stage});return send(res,202,{...result,run:result.run || result});}
+    if (route === 'GET /admin/evals/runs') {
+      requireAdmin(user);
+      const rawLimit = url.searchParams.get('limit');
+      const limit = rawLimit !== null && rawLimit !== '' ? Number(rawLimit) : 100;
+      if (!Number.isSafeInteger(limit) || limit < 1) fail(400, 'INVALID_REQUEST', 'limit must be a positive integer.');
+      return send(res, 200, listEvalRuns(db, {
+        agentId: url.searchParams.get('agentId'),
+        datasetSha256: url.searchParams.get('datasetSha256'),
+        limit,
+      }));
+    }
+    if (route === 'POST /admin/evals/runs/import') {
+      requireAdmin(user);
+      const input = await body(req, false, MAX_IMPORT_BYTES);
+      return send(res, 201, importEvalRuns(db, platform, user, input));
+    }
+    if (route === 'GET /admin/evals/compare') {
+      requireAdmin(user);
+      return send(res, 200, compareRuns(db, {
+        baselineRunId: url.searchParams.get('baselineRunId'),
+        candidateRunId: url.searchParams.get('candidateRunId'),
+        bucket: url.searchParams.get('bucket'),
+        role: url.searchParams.get('role'),
+      }));
+    }
+    if (route === 'GET /admin/evals/compare/case') {
+      requireAdmin(user);
+      return send(res, 200, getComparisonCaseDetail(db, {
+        baselineRunId: url.searchParams.get('baselineRunId'),
+        candidateRunId: url.searchParams.get('candidateRunId'),
+        caseId: url.searchParams.get('caseId'),
+      }));
+    }
+    if (route === 'POST /admin/evals/compare/review') {
+      requireAdmin(user);
+      const input = await body(req);
+      const saved = saveComparisonReview(db, platform, user, input);
+      const { created, ...payload } = saved;
+      return send(res, created ? 201 : 200, payload);
+    }
     fail(404, 'ROUTE_NOT_FOUND');
   }
 

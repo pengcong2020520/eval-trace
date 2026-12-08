@@ -5,6 +5,8 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { loadVersionedCatalogue } from '../agents/catalogue.mjs';
 import { createApplication } from '../server/application.mjs';
+import { openDatabase } from '../data/sqlite-store.mjs';
+import { ensureComparisonSchema, importEvalRuns } from '../server/comparisons.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
 import { createNativeProvider } from '../runtime/native-provider.mjs';
 import { createExternalAdapter } from '../runtime/external-adapter.mjs';
@@ -79,6 +81,7 @@ function normalizeDatasetRows(rows) {
 
     const normalized = {
       id: row.id,
+      ...(typeof row.title === 'string' && row.title.trim() ? { title: row.title.trim() } : {}),
       prompt,
       revision,
       attachments: rawAttachments,
@@ -226,12 +229,46 @@ async function evaluateVariant({
         const passAt = successes >= 1 ? 1 : 0;
         const totalReviseRounds = trials.reduce((sum, trial) => sum + (trial.reviseRounds || 0), 0);
         const stateRetentionPassed = trials.every((trial) => trial.stateRetentionPassed !== false);
+        const representative = trials.find((trial) => !trial.pass) || trials.at(-1) || {};
+        const trialLatencies = trials.map((trial) => trial.elapsedMs).filter((value) => Number.isFinite(value));
+        const caseElapsedMs = trialLatencies.length
+          ? Math.round((trialLatencies.reduce((sum, value) => sum + value, 0) / trialLatencies.length) * 10) / 10
+          : null;
+        const trialUsages = trials.map((trial) => trial.usage || trial.observedUsage).filter(Boolean);
+        const caseCurrencies = new Set(trialUsages.map((u) => u.currency).filter(Boolean));
+        const caseCurrency = caseCurrencies.size === 1 ? [...caseCurrencies][0] : null;
+        const caseUsage = trialUsages.length
+          ? {
+              ...(trialUsages.every((u) => Number.isFinite(u.inputTokens))
+                ? { inputTokens: trialUsages.reduce((sum, u) => sum + u.inputTokens, 0) }
+                : {}),
+              ...(trialUsages.every((u) => Number.isFinite(u.outputTokens))
+                ? { outputTokens: trialUsages.reduce((sum, u) => sum + u.outputTokens, 0) }
+                : {}),
+              estimatedCost:
+                trialUsages.length === trials.length &&
+                caseCurrency &&
+                trialUsages.every((u) => Number.isFinite(u.estimatedCost))
+                  ? trialUsages.reduce((sum, u) => sum + u.estimatedCost, 0)
+                  : null,
+              currency: caseCurrency,
+              ...(trialUsages[0]?.source ? { source: trialUsages[0].source } : {}),
+            }
+          : null;
+        const caseRoleSteps = Array.isArray(representative.roleSteps)
+          ? representative.roleSteps
+          : Array.isArray(representative.telemetry?.roleSteps)
+            ? representative.telemetry.roleSteps
+            : null;
 
         caseResults.push({
           id: scenario.id,
+          ...(scenario.title ? { title: scenario.title } : {}),
+          prompt: scenario.prompt,
           ...(scenario.tier ? { tier: scenario.tier } : {}),
           ...(scenario.tags ? { tags: scenario.tags } : {}),
           ...(scenario.caseType ? { caseType: scenario.caseType } : {}),
+          passed: passAll === 1,
           successes,
           total: repeat,
           passRate: successes / repeat,
@@ -241,6 +278,13 @@ async function evaluateVariant({
           reviseRoundsAvg: totalReviseRounds / repeat,
           stateRetentionPassed,
           hasRetentionCheck: Array.isArray(scenario.mustRetainAcrossRevisions) && scenario.mustRetainAcrossRevisions.length > 0,
+          elapsedMs: caseElapsedMs,
+          usage: caseUsage,
+          failureCode: representative.failureCode ?? null,
+          failures: Array.isArray(representative.failures) ? representative.failures : [],
+          checks: Array.isArray(representative.checks) ? representative.checks : [],
+          output: typeof representative.output === 'string' ? representative.output : '',
+          ...(caseRoleSteps ? { roleSteps: caseRoleSteps } : {}),
           trials,
         });
       }
@@ -285,6 +329,15 @@ async function evaluateVariant({
     const p95LatencyMs = latencies.length === sampleCount && latencies.length > 0 ? percentile(latencies, 0.95) : null;
 
     const usages = allTrials.map((trial) => trial.usage).filter(Boolean);
+    const allObservedUsages = allTrials.map((trial) => trial.usage || trial.observedUsage).filter(Boolean);
+    const totalInputTokens =
+      allObservedUsages.length > 0 && allObservedUsages.every((usage) => Number.isFinite(usage.inputTokens))
+        ? allObservedUsages.reduce((sum, usage) => sum + usage.inputTokens, 0)
+        : null;
+    const totalOutputTokens =
+      allObservedUsages.length > 0 && allObservedUsages.every((usage) => Number.isFinite(usage.outputTokens))
+        ? allObservedUsages.reduce((sum, usage) => sum + usage.outputTokens, 0)
+        : null;
     const completeCost = usages.length === sampleCount && usages.length > 0;
     const currencies = new Set(usages.map((usage) => usage.currency).filter(Boolean));
     const currency = completeCost && currencies.size === 1 ? [...currencies][0] : null;
@@ -310,6 +363,8 @@ async function evaluateVariant({
       passAllK: passAllKRate,
       passAtK: passAtKRate,
       p95LatencyMs,
+      totalInputTokens,
+      totalOutputTokens,
       totalCost,
       costPerValid,
       currency,
@@ -551,6 +606,38 @@ export function renderComparisonMarkdown(report) {
   return lines.join('\n');
 }
 
+function renderSingleRunMarkdown(report) {
+  const lines = [
+    '# Single Variant Evaluation Report',
+    '',
+    `- **Provenance**: \`${report.provenance}\` (provider: \`${report.provider}\`)`,
+    `- **Variant**: \`${report.variant}\`${report.label ? ` (${report.label})` : ''}`,
+    `- **Cases**: ${report.datasetCount} | **Repeats ($k$)**: ${report.repeat} | **L1 Pass Rate**: ${formatPct(report.summary.l1PassRate)} (${report.summary.passed}/${report.summary.sampleCount})`,
+    '',
+    '## Per-Case Breakdown',
+    '',
+    `| Case ID | Pass (${report.repeat}) | pass^${report.repeat} / pass@${report.repeat} | Elapsed (ms) |`,
+    '| --- | --- | --- | --- |',
+  ];
+  for (const row of report.cases) {
+    lines.push(
+      `| \`${row.id}\` | ${row.successes}/${row.total} | ${row.passAllK} / ${row.passAtK} | ${formatNum(row.elapsedMs, 1)} |`,
+    );
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+function persistReportToDb(saveDb, report) {
+  const db = openDatabase(path.resolve(saveDb));
+  try {
+    ensureComparisonSchema(db);
+    return importEvalRuns(db, null, { id: 'cli', role: 'admin' }, report);
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * Compare a baseline and candidate variant across k isolated trials per case,
  * computing L1 pass rate, multi-turn revise retention, optional calibrated L2,
@@ -568,6 +655,11 @@ export async function compareVariants({
   outMd = 'artifacts/eval-compare.md',
   providerName = 'replay',
   timeoutMs = 180000,
+  saveDb = null,
+  baselineLabel = null,
+  candidateLabel = null,
+  gitRef = null,
+  single = false,
   env = process.env,
   fetchImpl = globalThis.fetch,
   providerFactory = null,
@@ -587,19 +679,90 @@ export async function compareVariants({
   if (!catalogue.variants[baselineVariant]) {
     fail('EVAL_VARIANT_NOT_FOUND', `Baseline variant not found in catalogue: ${baselineVariant}`);
   }
-  if (!catalogue.variants[candidateVariant]) {
+  if (!single && !catalogue.variants[candidateVariant]) {
     fail('EVAL_VARIANT_NOT_FOUND', `Candidate variant not found in catalogue: ${candidateVariant}`);
   }
 
   let rawRows;
+  let datasetId = null;
   if (Array.isArray(dataset)) {
     rawRows = dataset;
   } else {
     const resolvedDatasetFile = datasetFile || DEFAULT_DATASET_FILE;
+    datasetId = path.basename(resolvedDatasetFile, path.extname(resolvedDatasetFile));
     const rawText = await readFile(resolvedDatasetFile, 'utf8');
     rawRows = parseJsonOrJsonlText(rawText, 'dataset');
   }
   const normalizedDataset = normalizeDatasetRows(rawRows);
+  const datasetSha256 = digest(normalizedDataset);
+  const agentId = catalogue.agentId || baselineVariant.split('@')[0];
+  const provenance =
+    providerName === 'replay' ? 'replay-fixture' : providerName === 'native' ? 'live-model' : 'external-agent';
+
+  if (single) {
+    const singleSummary = await evaluateVariant({
+      variant: baselineVariant,
+      role: 'baseline',
+      catalogue,
+      agentDir: resolvedAgentDir,
+      dataset: normalizedDataset,
+      providerName,
+      repeat,
+      timeoutMs,
+      env,
+      providerFactory,
+      reviseSimulator,
+    });
+    const report = {
+      schemaVersion: 1,
+      kind: 'eval-run',
+      provenance,
+      provider: providerName,
+      agentId,
+      variant: baselineVariant,
+      label: baselineLabel || baselineVariant,
+      ...(gitRef ? { gitRef } : {}),
+      ...(datasetId ? { datasetId } : {}),
+      datasetCount: normalizedDataset.length,
+      datasetSha256,
+      repeat,
+      repeatK: repeat,
+      k: repeat,
+      summary: {
+        caseCount: singleSummary.caseCount,
+        repeatK: repeat,
+        sampleCount: singleSummary.sampleCount,
+        passed: singleSummary.passed,
+        failed: singleSummary.failed,
+        l1PassRate: singleSummary.l1PassRate,
+        passAllK: singleSummary.passAllK,
+        passAtK: singleSummary.passAtK,
+        reviseRetentionRate: singleSummary.reviseMetrics.reviseRetentionRate,
+        p95LatencyMs: singleSummary.p95LatencyMs,
+        totalInputTokens: singleSummary.totalInputTokens,
+        totalOutputTokens: singleSummary.totalOutputTokens,
+        totalCost: singleSummary.totalCost,
+        costPerValid: singleSummary.costPerValid,
+        currency: singleSummary.currency,
+      },
+      cases: singleSummary.cases,
+    };
+    const markdown = renderSingleRunMarkdown(report);
+    if (outJson) {
+      await mkdir(path.dirname(outJson), { recursive: true });
+      await writeFile(outJson, JSON.stringify(report, null, 2) + '\n');
+    }
+    if (outMd) {
+      await mkdir(path.dirname(outMd), { recursive: true });
+      await writeFile(outMd, markdown);
+    }
+    const saved = saveDb ? persistReportToDb(saveDb, report) : null;
+    return {
+      report,
+      markdown,
+      ...(saved ? { savedRuns: { runId: saved.runId } } : {}),
+    };
+  }
 
   const baselineSummary = await evaluateVariant({
     variant: baselineVariant,
@@ -639,18 +802,20 @@ export async function compareVariants({
   });
   const pareto = buildParetoSummary(baselineSummary, candidateSummary, l2, calibrationData);
 
-  const provenance =
-    providerName === 'replay' ? 'replay-fixture' : providerName === 'native' ? 'live-model' : 'external-agent';
-
   const report = {
     schemaVersion: 1,
     kind: 'eval-compare',
     provenance,
     provider: providerName,
+    agentId,
+    ...(datasetId ? { datasetId } : {}),
+    ...(gitRef ? { gitRef } : {}),
+    ...(baselineLabel ? { baselineLabel } : {}),
+    ...(candidateLabel ? { candidateLabel } : {}),
     repeat,
     k: repeat,
     datasetCount: normalizedDataset.length,
-    datasetSha256: digest(normalizedDataset),
+    datasetSha256,
     baseline: baselineSummary,
     candidate: candidateSummary,
     l2,
@@ -674,10 +839,17 @@ export async function compareVariants({
     await writeFile(outMd, markdown);
   }
 
-  return { report, markdown };
+  const saved = saveDb ? persistReportToDb(saveDb, report) : null;
+
+  return {
+    report,
+    markdown,
+    ...(saved ? { savedRuns: { baselineRunId: saved.baselineRunId, candidateRunId: saved.candidateRunId } } : {}),
+  };
 }
 
 export function detectRegressions(report) {
+  if (!report || report.kind === 'eval-run') return [];
   const reasons = [];
   if (report.candidate.l1PassRate < report.baseline.l1PassRate) reasons.push('L1_PASS_RATE_REGRESSED');
   if (report.candidate.passAllK < report.baseline.passAllK) reasons.push('PASS_ALL_K_REGRESSED');
@@ -703,11 +875,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         'out-md': { type: 'string', default: 'artifacts/eval-compare.md' },
         provider: { type: 'string', default: 'replay' },
         'fail-on-regression': { type: 'boolean', default: false },
+        'save-db': { type: 'string' },
+        'baseline-label': { type: 'string' },
+        'candidate-label': { type: 'string' },
+        'git-ref': { type: 'string' },
+        single: { type: 'boolean', default: false },
       },
       strict: true,
     });
 
-    const { report } = await compareVariants({
+    const { report, savedRuns } = await compareVariants({
       agentDir: values['agent-dir'] || null,
       baseline: values.baseline || null,
       candidate: values.candidate || null,
@@ -717,42 +894,69 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       outJson: values['out-json'],
       outMd: values['out-md'],
       providerName: values.provider,
+      saveDb: values['save-db'] || null,
+      baselineLabel: values['baseline-label'] || null,
+      candidateLabel: values['candidate-label'] || null,
+      gitRef: values['git-ref'] || null,
+      single: values.single,
     });
 
-    const regressionReasons = detectRegressions(report);
+    if (report.kind === 'eval-run') {
+      console.log(
+        JSON.stringify(
+          {
+            kind: report.kind,
+            provenance: report.provenance,
+            provider: report.provider,
+            repeat: report.repeat,
+            variant: report.variant,
+            label: report.label,
+            summary: report.summary,
+            ...(savedRuns ? { savedRuns } : {}),
+            outJson: values['out-json'],
+            outMd: values['out-md'],
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      const regressionReasons = detectRegressions(report);
 
-    console.log(
-      JSON.stringify(
-        {
-          provenance: report.provenance,
-          provider: report.provider,
-          repeat: report.repeat,
-          baseline: {
-            variant: report.baseline.variant,
-            l1PassRate: report.baseline.l1PassRate,
-            passAllK: report.baseline.passAllK,
-            passAtK: report.baseline.passAtK,
-            reviseRetentionRate: report.baseline.reviseMetrics.reviseRetentionRate,
+      console.log(
+        JSON.stringify(
+          {
+            provenance: report.provenance,
+            provider: report.provider,
+            repeat: report.repeat,
+            baseline: {
+              variant: report.baseline.variant,
+              l1PassRate: report.baseline.l1PassRate,
+              passAllK: report.baseline.passAllK,
+              passAtK: report.baseline.passAtK,
+              reviseRetentionRate: report.baseline.reviseMetrics.reviseRetentionRate,
+            },
+            candidate: {
+              variant: report.candidate.variant,
+              l1PassRate: report.candidate.l1PassRate,
+              passAllK: report.candidate.passAllK,
+              passAtK: report.candidate.passAtK,
+              reviseRetentionRate: report.candidate.reviseMetrics.reviseRetentionRate,
+            },
+            pareto: report.pareto,
+            regressed: regressionReasons.length > 0,
+            regressionReasons,
+            ...(savedRuns ? { savedRuns } : {}),
+            outJson: values['out-json'],
+            outMd: values['out-md'],
           },
-          candidate: {
-            variant: report.candidate.variant,
-            l1PassRate: report.candidate.l1PassRate,
-            passAllK: report.candidate.passAllK,
-            passAtK: report.candidate.passAtK,
-            reviseRetentionRate: report.candidate.reviseMetrics.reviseRetentionRate,
-          },
-          pareto: report.pareto,
-          regressed: regressionReasons.length > 0,
-          regressionReasons,
-          outJson: values['out-json'],
-          outMd: values['out-md'],
-        },
-        null,
-        2,
-      ),
-    );
-    if (values['fail-on-regression'] && regressionReasons.length > 0) {
-      process.exitCode = 1;
+          null,
+          2,
+        ),
+      );
+      if (values['fail-on-regression'] && regressionReasons.length > 0) {
+        process.exitCode = 1;
+      }
     }
   } catch (error) {
     console.error(error.code ? `${error.code}: ${error.message}` : error.message);
