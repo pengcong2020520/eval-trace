@@ -2317,12 +2317,18 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     cmp.unreviewedOnly = Boolean(event.target.checked);
     renderCaseMatrix();
   });
-  $('compare-drawer-close')?.addEventListener('click', () => {
+  const closeCompareDrawer = ({ restoreFocus = false } = {}) => {
+    const prevCaseId = cmp.selectedCaseId;
     cmp.selectedCaseId = null;
     cmp.caseDetail = null;
     renderCaseMatrix();
     if ($('compare-drawer')) $('compare-drawer').hidden = true;
-  });
+    if (restoreFocus && prevCaseId) {
+      const row = document.querySelector(`#compare-case-matrix tr[data-case-id="${CSS.escape(prevCaseId)}"]`);
+      row?.focus();
+    }
+  };
+  $('compare-drawer-close')?.addEventListener('click', () => closeCompareDrawer({ restoreFocus: true }));
   $('compare-artifact-select')?.addEventListener('change', (event) => {
     cmp.artifactPath = event.target.value || '__output__';
     renderDiffStage();
@@ -2356,16 +2362,31 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
   });
 
   // Import panel listeners
-  const setImportOpen = (open) => {
+  const setImportOpen = (open, { restoreFocus = false } = {}) => {
     if ($('compare-import-panel')) $('compare-import-panel').hidden = !open;
     if (!open && $('compare-import-status')) $('compare-import-status').textContent = '';
+    if (!open && restoreFocus) $('compare-import-btn')?.focus();
   };
   $('compare-import-btn')?.addEventListener('click', () => {
     const panel = $('compare-import-panel');
     if (panel) setImportOpen(panel.hidden);
   });
-  $('compare-import-close')?.addEventListener('click', () => setImportOpen(false));
-  $('compare-import-cancel')?.addEventListener('click', () => setImportOpen(false));
+  $('compare-import-close')?.addEventListener('click', () => setImportOpen(false, { restoreFocus: true }));
+  $('compare-import-cancel')?.addEventListener('click', () => setImportOpen(false, { restoreFocus: true }));
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || app.view !== 'eval') return;
+    const importPanel = $('compare-import-panel');
+    if (importPanel && !importPanel.hidden) {
+      event.preventDefault();
+      setImportOpen(false, { restoreFocus: true });
+      return;
+    }
+    const drawer = $('compare-drawer');
+    if (drawer && !drawer.hidden) {
+      event.preventDefault();
+      closeCompareDrawer({ restoreFocus: true });
+    }
+  });
   $('compare-import-file')?.addEventListener('change', async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
