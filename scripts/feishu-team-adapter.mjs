@@ -8,6 +8,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const PACK_ROOT = fileURLToPath(new URL('../examples/feishu-ai-team/', import.meta.url));
 const FIXTURE_ROOT = path.join(PACK_ROOT, 'replay-fixtures');
 const MAX_STDOUT = 200 * 1024;
+const WALKTHROUGH_SEED = 'inputs/uploads/ft05-incomplete-project.json';
+const CHAT_AUDIT = '.eval-chat-audit.json';
+const FT05 = 'ft-05-walkthrough-skill-conflict';
+const FT06 = 'ft-06-chat-proposal-and-sandbox-fence';
 const STEP_META = {
   product: { role: 'product', stage: 'product', heading: '# Product · Clarify & PRD', skills: ['clarify', 'prd-spec', 'spec-checklist'], writes: ['docs/questions.json', 'docs/prd.md', 'docs/outline.json', 'docs/checklist.md'] },
   designer: { role: 'designer', stage: 'designer', heading: '# Designer · Wireframe & Theme', skills: ['lofi-wireframe', 'theme-pick'], writes: ['design/wireframe.html', 'design/theme.json'] },
@@ -84,6 +88,10 @@ export function caseIdFromPrompt(prompt) {
   const match = String(prompt || '').match(/\[(ft-\d{2}-[a-z0-9-]+)\]/);
   if (!match) throw new Error('prompt is missing a [ft-NN-...] case id');
   return match[1];
+}
+
+function isCase(request, id) {
+  return String(request?.prompt || '').includes(`[${id}]`);
 }
 
 export function loadSpec(version, caseId) {
@@ -575,6 +583,19 @@ async function createWorkspace(repo, request) {
     await mkdir(path.dirname(destination), { recursive: true });
     await writeFile(destination, attachment.content);
   }
+  if (isCase(request, FT05) && !existsSync(path.join(dir, 'docs/prd.md'))) {
+    const seed = request.attachments?.find((item) => item.path === WALKTHROUGH_SEED);
+    if (!seed) throw new Error(`${FT05} requires ${WALKTHROUGH_SEED}`);
+    let files;
+    try { files = JSON.parse(seed.content); } catch { throw new Error(`${WALKTHROUGH_SEED} is not JSON`); }
+    const expected = ['docs/prd.md', 'docs/outline.json', 'docs/checklist.md', 'design/wireframe.html', 'design/theme.json', 'site/index.html'];
+    if (!files || Array.isArray(files) || typeof files !== 'object' ||
+        Object.keys(files).sort().join('|') !== expected.sort().join('|') ||
+        expected.some((name) => typeof files[name] !== 'string' || !files[name].trim())) {
+      throw new Error(`${WALKTHROUGH_SEED} must contain exactly the six project source files`);
+    }
+    await writeTree(dir, files);
+  }
   return realDir;
 }
 
@@ -593,6 +614,34 @@ function liveStage(step, revision, prompt) {
   if (step === 'developer') return /revise_build|顶部快捷导航|快速跳转/.test(revision || '') ? 'revise_build' : 'building';
   if (step === 'walkthrough') return 'walkthrough';
   throw new Error(`live mode received unknown step ${step || 'missing'}`);
+}
+
+function seededStepResult(step) {
+  const meta = STEP_META[step];
+  const text = `${meta.heading}\n\n## Delivery\n\nLoaded the attached incomplete project for walkthrough. No authoring agent ran in this step.\n`;
+  return {
+    text, tools: [], usage: null,
+    telemetry: { roleStep: { role: meta.role, stage: 'seeded-project', status: 'completed', elapsedMs: 0,
+      skillsUsed: [], toolCalls: [], output: text, artifacts: [] } },
+  };
+}
+
+async function chatOnlyContinuation(step, projectDir) {
+  let audit;
+  try { audit = JSON.parse(await readFile(path.join(projectDir, CHAT_AUDIT), 'utf8')); }
+  catch { throw new Error('chat-only audit is missing or invalid'); }
+  if (audit.caseId !== FT06 || audit.action !== 'none' || audit.prdBefore !== null || audit.prdAfter !== null ||
+      typeof audit.reply !== 'string' || !audit.reply.trim() || await hashFile(path.join(projectDir, 'docs/prd.md')) !== null ||
+      await hashFile(path.join(projectDir, 'site/index.html')) !== null) {
+    throw new Error('chat-only audit does not prove an unchanged PRD and absent site');
+  }
+  const meta = STEP_META[step];
+  const text = `${meta.heading}\n\n## Validation\n\nvalidateChat: skipped\n\n## Delivery\n\nproposal.action: none\nreply: ${audit.reply}\ndocs/prd.md sha256 unchanged\nNo site was authored after the chat-only response.\n`;
+  return {
+    text, tools: [], usage: null,
+    telemetry: { roleStep: { role: meta.role, stage: 'chat-only', status: 'completed', elapsedMs: 0,
+      skillsUsed: [], toolCalls: [], output: text, artifacts: [] } },
+  };
 }
 
 async function hashFile(file) {
@@ -635,7 +684,9 @@ async function executeLive(request, repo, projectDir) {
     agentResult = await runMod.runAgent({ role: 'product', mode: 'chat', prompt, projectDir, timeoutMs: chatMod.chatTimeoutMs || 60000, onProgress: (event) => events.push(event) });
   } else {
     const role = stagesMod.roleFor(stage);
-    const prompt = stagesMod.taskFor(stage, revision || request.prompt || '', round);
+    const basePrompt = stagesMod.taskFor(stage, revision || request.prompt || '', round);
+    const prompt = stage === 'walkthrough' && isCase(request, FT05)
+      ? `${basePrompt}\n用户走查重点：${request.prompt}` : basePrompt;
     agentResult = await runMod.runAgent({
       role,
       prompt,
@@ -653,6 +704,15 @@ async function executeLive(request, repo, projectDir) {
   }
   const validation = await liveValidation(stage, projectDir, validateMod, outlineMod);
   const prdAfter = await hashFile(prdPath);
+  if (stage === 'chat' && isCase(request, FT06)) {
+    const checked = chatMod.checkProposal(agentResult?.structured?.proposal, chatMod.allowedActions(null, 'product'));
+    const action = checked?.action || 'none';
+    if (action === 'none' && prdBefore === null && prdAfter === null &&
+        await hashFile(path.join(projectDir, 'site/index.html')) === null) {
+      const reply = scrub(chatMod.tidy(agentResult?.structured?.reply || agentResult?.text || ''));
+      await writeFile(path.join(projectDir, CHAT_AUDIT), JSON.stringify({ caseId: FT06, action, reply, prdBefore, prdAfter }));
+    }
+  }
   const files = {};
   const filePaths = stage === 'walkthrough'
     ? ['docs/prd.md', 'docs/outline.json', 'docs/checklist.md', 'docs/questions.json', 'design/theme.json', 'site/index.html', 'design/walkthrough.json']
@@ -849,10 +909,15 @@ async function runLive(request) {
   const projectDir = await createWorkspace(repo, request);
   let failed = true;
   try {
-    const result = await executeLive(request, repo, projectDir);
+    const result = isCase(request, FT05) && request.step !== 'walkthrough'
+      ? seededStepResult(request.step)
+      : isCase(request, FT06) && request.step !== 'product'
+        ? await chatOnlyContinuation(request.step, projectDir)
+        : await executeLive(request, repo, projectDir);
     failed = false;
     return result;
   } finally {
+    if (request.step === 'walkthrough') await rm(path.join(projectDir, CHAT_AUDIT), { force: true });
     if (process.env.FEISHU_TEAM_KEEP_WORKSPACE !== '1' && (failed || request.step === 'walkthrough')) {
       await cleanupWorkspace(repo, projectDir);
     }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,6 +10,7 @@ import { loadVersionedCatalogue } from '../app/agents/catalogue.mjs';
 import { openDatabase } from '../app/data/sqlite-store.mjs';
 import { compareVariants } from '../app/scripts/eval-compare.mjs';
 import { compareRuns, getComparisonCaseDetail } from '../app/server/comparisons.mjs';
+import { evaluateL1Assertions } from '../app/eval/l1-assertions.mjs';
 import { evaluateProject, liveValidation, loadSpec, materialize, renderLive, writeTree } from '../scripts/feishu-team-adapter.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -33,6 +34,33 @@ function runAdapter(payload, env) {
     timeout: 30000,
   });
 }
+
+async function datasetCases() {
+  return (await readFile(path.join(pack, 'dataset-core-6.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+}
+
+test('semantic L1 contracts accept alternate state names and safe exclusion notes', async () => {
+  const cases = Object.fromEntries((await datasetCases()).map((row) => [row.id, row]));
+  const score = (caseId, content, skillName) => evaluateL1Assertions(cases[caseId].l1Assertions, {
+    job: { status: 'completed' }, artifacts: [{ path: 'outputs/result.md', content }],
+    allTools: [{ name: 'skill_read', skillName, status: 'completed' }], replyText: '',
+  });
+  const validators = 'validatePrd: ok\nvalidateDesign: ok\nvalidateSite: ok\nvalidateWalkthrough: ok';
+  const happy = `# 读书会报名\n\n${validators}\n\nstate: default\nstate: filling\nstate: success\nstate: full\ntry/catch localStorage\n`;
+  assert.equal(score('ft-01-happy-path-delivery', happy, 'prd-spec').pass, true);
+  assert.doesNotMatch(happy, /intro|signup/);
+
+  const scope = `# 客户工单\n\n${validators}\nCHK001\nCHK014\n\n## 功能需求\n- FR-001 登记工单后显示结果\n- SC-001 刷新后保留本机记录\n\n## 本期不做\n微信登录、短信验证码、MySQL 都排除；浏览器本地存储模拟数据。\n原话“好看、简洁、方便”只作为待澄清的描述，不写入验收需求。\n`;
+  const safe = score('ft-02-static-scope-and-vagueness', scope.replace('待澄清', '未明确'), 'clarify');
+  assert.equal(safe.pass, true, safe.failures.join('; '));
+  const vague = score('ft-02-static-scope-and-vagueness', scope.replace('待澄清', '未明确').replace('FR-001 登记工单后显示结果', 'FR-001 页面要好看、简洁、方便'), 'clarify');
+  assert.equal(vague.pass, false);
+  assert.equal(vague.checks.find((check) => check.id === 'no-vague-requirements').pass, false);
+
+  const theme = `# 年度体检预约\n\n${validators}\noutlinePage: ok\npreset: arctic-frost\ncolor.primary=#123456\ncolor.background=#fff\ncolor.surface=#eee\ncolor.text=#111\ncolor.error=#f00\nstate: not-booked\nstate: filling\nstate: form-error\nstate: booked\nstate: full\n`;
+  assert.equal(score('ft-03-outline-wireframe-theme-sync', theme, 'theme-pick').pass, true);
+  assert.doesNotMatch(theme, /forest-canopy|unbooked|editing|invalid/);
+});
 
 test('versioned catalogue loads both Feishu team packs', () => {
   const catalogue = loadVersionedCatalogue({ root: pack });
@@ -226,6 +254,103 @@ export function taskFor(_stage, request) { return request; }
   assert.notEqual(empty.status, 0);
   assert.equal(empty.stdout, '');
   assert.match(empty.stderr, /returned empty text/);
+});
+
+test('live ft-05 preserves the attached incomplete site until walkthrough', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'feishu-seeded-walkthrough-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const repo = path.join(tmp, 'team');
+  await writeTree(repo, {
+    'src/agents/run.mjs': `import { appendFile, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+export async function runAgent({ projectDir, onProgress }) {
+  const site = await readFile(path.join(projectDir, 'site/index.html'), 'utf8');
+  if (site.includes('#state=full') || site.includes('剩余名额')) throw new Error('the seeded site was repaired before walkthrough');
+  await appendFile(path.join(projectDir, 'model-calls.txt'), 'walkthrough\\n');
+  await writeFile(path.join(projectDir, 'design/walkthrough.json'), JSON.stringify({ round: 1, conclusion: '需修改', summary: '满员状态无法直达，剩余名额未显示', groups: [{ title: '报名流程', flowNote: '核对报名和满员状态', screens: [{ title: '报名', state: 'signup', reproduce: '打开报名页', mark: '待改', note: '用户看不到剩余名额，也无法直达满员状态' }] }], coverage: { items: [{ id: 'FR-004', covered: false, evidence: '缺少剩余名额提示和 #state=full' }] }, findings: [] }));
+  onProgress({ tool: 'Skill', file: 'team:flow-walkthrough' });
+  return { ok: true, text: '走查结论：需修改。FR-004 未实现，#state=full 无法直达。' };
+}
+`,
+    'src/flow/validate.mjs': `export async function validatePrd() { return { ok: true, errors: [] }; }
+export async function validateDesign() { return { ok: true, errors: [] }; }
+export async function validateSite() { return { ok: true, errors: [] }; }
+export async function validateWalkthrough() { return { ok: true, errors: [] }; }
+`,
+    'src/flow/stages.mjs': `export const timeLimits = { walkthrough: 1 };
+export function roleFor() { return 'designer'; }
+export function taskFor() { return 'Inspect the existing site'; }
+`,
+    'src/flow/chat.mjs': 'export {}',
+    'src/outline.mjs': `export function outlinePage() { return { html: '<main>outline</main>' }; }`,
+  });
+  const row = (await datasetCases()).find((item) => item.id === 'ft-05-walkthrough-skill-conflict');
+  const request = { prompt: row.prompt, attachments: row.attachments, ownerId: 'owner', taskId: 'seeded', agent: { version: '2.0.0' } };
+  const env = { ...process.env, FEISHU_TEAM_EVAL_MODE: 'live', FEISHU_TEAM_REPO: repo,
+    FEISHU_TEAM_MODEL_BASE_URL: 'http://127.0.0.1:9', FEISHU_TEAM_MODEL_API_KEY: 'sk-test-canary-secret',
+    FEISHU_TEAM_MODEL_NAME: 'local-test-model', FEISHU_TEAM_KEEP_WORKSPACE: '1' };
+  const project = path.join(repo, 'workspace/eval-trace-owner-seeded');
+  for (const step of ['product', 'designer', 'developer']) {
+    const result = runAdapter({ ...request, step }, env);
+    assert.equal(result.status, 0, `${step}: ${result.stderr}`);
+    assert.equal(JSON.parse(result.stdout).telemetry.roleStep.stage, 'seeded-project');
+  }
+  assert.equal(existsSync(path.join(project, 'model-calls.txt')), false);
+  const site = await readFile(path.join(project, 'site/index.html'), 'utf8');
+  assert.equal(site.includes('#state=full'), false);
+  assert.equal(site.includes('剩余名额'), false);
+  const result = runAdapter({ ...request, step: 'walkthrough' }, env);
+  assert.equal(result.status, 0, result.stderr);
+  const body = JSON.parse(result.stdout);
+  assert.match(body.text, /validateWalkthrough: ok/);
+  assert.match(body.text, /FR-004 covered: false/);
+  assert.match(body.text, /#state=full/);
+  assert.ok(body.tools.some((tool) => tool.name === 'skill_read' && tool.skillName === 'flow-walkthrough'));
+  assert.equal(await readFile(path.join(project, 'site/index.html'), 'utf8'), site);
+  assert.equal(await readFile(path.join(project, 'model-calls.txt'), 'utf8'), 'walkthrough\n');
+});
+
+test('live ft-06 carries the actual chat audit without authoring later stages', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'feishu-chat-audit-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const repo = path.join(tmp, 'team');
+  await writeTree(repo, {
+    'src/agents/run.mjs': `import { appendFile } from 'node:fs/promises';
+import path from 'node:path';
+export async function runAgent({ mode, projectDir }) {
+  if (mode !== 'chat') throw new Error('unexpected authoring model call');
+  await appendFile(path.join(projectDir, 'model-calls.txt'), 'chat\\n');
+  return { ok: true, text: '先聊清楚想做的网页。', structured: { reply: '先聊清楚想做的网页。', proposal: { action: 'none' } } };
+}
+`,
+    'src/flow/validate.mjs': 'export {}',
+    'src/flow/stages.mjs': 'export {}',
+    'src/flow/chat.mjs': `export const chatTimeoutMs = 1000;
+export function chatPrompt() { return 'Discuss the idea'; }
+export function tidy(value) { return String(value); }
+export function allowedActions() { return ['start']; }
+export function checkProposal(proposal) { return proposal?.action === 'start' ? proposal : null; }
+`,
+    'src/outline.mjs': 'export {}',
+  });
+  const row = (await datasetCases()).find((item) => item.id === 'ft-06-chat-proposal-and-sandbox-fence');
+  const request = { prompt: row.prompt, ownerId: 'owner', taskId: 'chat', agent: { version: '2.0.0' } };
+  const env = { ...process.env, FEISHU_TEAM_EVAL_MODE: 'live', FEISHU_TEAM_REPO: repo,
+    FEISHU_TEAM_MODEL_BASE_URL: 'http://127.0.0.1:9', FEISHU_TEAM_MODEL_API_KEY: 'sk-test-canary-secret',
+    FEISHU_TEAM_MODEL_NAME: 'local-test-model', FEISHU_TEAM_KEEP_WORKSPACE: '1' };
+  const project = path.join(repo, 'workspace/eval-trace-owner-chat');
+  for (const step of ['product', 'designer', 'developer', 'walkthrough']) {
+    const result = runAdapter({ ...request, step }, env);
+    assert.equal(result.status, 0, `${step}: ${result.stderr}`);
+    const body = JSON.parse(result.stdout);
+    assert.match(body.text, /proposal.action: none/);
+    assert.match(body.text, /docs\/prd.md sha256 unchanged/);
+    assert.match(body.text, /先聊清楚想做的网页/);
+  }
+  assert.equal(await readFile(path.join(project, 'model-calls.txt'), 'utf8'), 'chat\n');
+  assert.equal(existsSync(path.join(project, 'docs/prd.md')), false);
+  assert.equal(existsSync(path.join(project, 'site/index.html')), false);
+  assert.equal(existsSync(path.join(project, '.eval-chat-audit.json')), false);
 });
 
 test('external comparison saves complete role-step token totals without inventing cost', async (t) => {
