@@ -227,21 +227,15 @@ test('eval-compare CLI on showcase-v1-to-v2.jsonl proves v1.0.0 F1/F2/F3/F4 fail
     `Expected v1.0.0 tokens (${baselineTokens.totalTokens}) > v2.0.0 tokens (${candidateTokens.totalTokens})`,
   );
 
-  // 4D Pareto dominance: doc-architect@2.0.0 is the sole frontier winner and strictly dominates doc-architect@1.0.0
-  assert.equal(report.pareto.available, true);
+  // Synthetic replay cannot establish a Pareto frontier, even with numeric fixture metrics.
+  assert.equal(report.pareto.available, false);
   assert.deepEqual(report.pareto.dimensions, ['accuracy', 'coverage', 'p95LatencyMs', 'costPerValid']);
-  assert.deepEqual(report.pareto.frontierIds, ['doc-architect@2.0.0']);
-  const paretoV1 = report.pareto.candidates.find((row) => row.variant === 'doc-architect@1.0.0');
-  const paretoV2 = report.pareto.candidates.find((row) => row.variant === 'doc-architect@2.0.0');
-  assert.equal(paretoV2.isFrontier, true);
-  assert.equal(paretoV2.dominatedBy, null);
-  assert.equal(paretoV1.isFrontier, false);
-  assert.equal(paretoV1.dominatedBy, 'doc-architect@2.0.0');
+  assert.ok(report.pareto.reasonCodes.includes('SYNTHETIC_EVIDENCE'));
 
   assert.match(markdown, /replay-fixture/);
   assert.match(markdown, /doc-architect@1\.0\.0/);
   assert.match(markdown, /doc-architect@2\.0\.0/);
-  assert.match(markdown, /Dominated by `doc-architect@2\.0\.0`/);
+  assert.match(markdown, /unavailable \(SYNTHETIC_EVIDENCE\)/);
 });
 
 test('verifyCaseRedGreen confirms verified_red_green (1.0.0 RED -> 2.0.0 GREEN) across Cases 2, 3, and 4', async (t) => {

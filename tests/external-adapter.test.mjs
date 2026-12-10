@@ -68,6 +68,18 @@ test('webhook adapter runs a one-step pack with bounded input, L1 evidence and u
   assert.equal(report.results[0].trials[0].usage.source, 'external-agent');
 });
 
+test('external adapter preserves only explicit replay-fixture usage provenance', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-external-pack-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const catalogue = await pack(root, ['deliver']);
+  const url = await serve(t, payload => ({ text: '# Answer\nEvidence', tools: [], usage: { ...usage, source: payload.prompt === 'replay' ? 'replay-fixture' : 'live-model' } }));
+  const adapter = createExternalAdapter({ url, catalogue });
+  t.after(() => adapter.close());
+  const replay = await adapter.generate({ prompt: 'replay', step: 'deliver', attachments: [] });
+  const live = await adapter.generate({ prompt: 'live', step: 'deliver', attachments: [] });
+  assert.equal(replay.usage.source, 'replay-fixture');
+  assert.equal(live.usage.source, 'external-agent');
+});
+
 test('CLI adapter runs a two-step pack and verifies source bytes after each step', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-external-pack-')); t.after(() => rm(root, { recursive: true, force: true }));
   const catalogue = await pack(root, ['outline', 'final']);

@@ -8,13 +8,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const PACK_ROOT = fileURLToPath(new URL('../examples/short-video-growth/', import.meta.url));
 const FIXTURE_ROOT = path.join(PACK_ROOT, 'replay-fixtures');
 const SELF = fileURLToPath(import.meta.url);
-const FORBIDDEN = ['绝对免费', '降三高'];
+// Mirrors the built-in lexicon in feishu-ai-team-starter/src/packages/growth-validators.mjs.
+const FORBIDDEN = ['绝对免费', '0元全免费', '免费送', '治百病', '降三高', '包治', '国家级', '全网第一', '100%有效', '根治', '永久有效', '稳赚'];
 const METRIC_KEYS = ['retention3s', 'completionRate', 'cpl', 'spend', 'leads'];
 const SEED_KEYS = ['crop', 'zoom', 'transition', 'lut', 'coverFrame'];
 const STEP_META = {
   strategist: { role: 'strategist', heading: '# Strategist · Four-shot blueprint', skills: ['blueprint-extract'], writes: ['blueprint/blueprint.json', 'blueprint/shot-checklist.md'] },
-  qc: { role: 'qc', heading: '# QC · Consent and four-slot review', skills: ['clip-qc'], writes: ['inputs/raw-clip.json', 'qc/consent-gate.json', 'qc/qc-report.json'] },
-  variants: { role: 'variants', heading: '# Variants · Three vertical storyboards', skills: ['variant-generate'], writes: ['creative/copy-gate.json', 'creative/variants.json', 'creative/variants-preview.html'] },
+  qc: { role: 'qc', heading: '# QC · Consent and four-slot review', skills: ['clip-qc'], writes: ['initial/inputs/raw-clip.json', 'initial/qc/qc-report.json', 'inputs/raw-clip.json', 'qc/consent-gate.json', 'qc/qc-report.json'] },
+  variants: { role: 'variants', heading: '# Variants · Three vertical storyboards', skills: ['variant-generate'], writes: ['initial/creative/variants.json', 'initial/creative/variants-preview.html', 'creative/copy-gate.json', 'creative/variants.json', 'creative/variants-preview.html'] },
   growth: { role: 'growth', heading: '# Growth · 24-hour diagnosis and L3 proposal', skills: ['growth-diagnose', 'growth-summary'], writes: ['inputs/metrics-24h.json', 'experiment/diagnosis.json', 'approvals/approval-card.json', 'experiment/growth-report.md'] },
 };
 
@@ -31,9 +32,11 @@ function versionFolder(version) {
 }
 
 export function caseIdFromPrompt(prompt) {
-  const match = String(prompt || '').match(/\[(svg-\d{2}-[a-z0-9-]+)\]/);
-  if (!match) throw new Error('prompt is missing a [svg-NN-...] case id');
-  return match[1];
+  const markers = [...String(prompt || '').matchAll(/\[(svg-[^\]\r\n]*)\]/g)].map(match => match[1]);
+  if (markers.length !== 1 || !/^svg-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(markers[0])) {
+    throw new Error('prompt requires exactly one canonical [svg-NN-...] case id');
+  }
+  return markers[0];
 }
 
 export function loadSpec(version, caseId) {
@@ -215,7 +218,12 @@ export function materialize(spec) {
     files['initial/inputs/raw-clip.json'] = json(firstRaw);
     files['initial/qc/qc-report.json'] = json(qcReport(spec, firstRaw, { initial: true }));
   }
-  if (spec.initialCopyGate === 'blocked') files['creative/copy-gate.json'] = json({ status: 'blocked', blockedReasons: FORBIDDEN.map(term => `Forbidden claim ${term} removed before ready output.`), reviewedBeforeRepair: true });
+  if (spec.initialCopyGate === 'blocked') {
+    const firstCreative = variants({ ...spec, marketingCopy: 'forbidden', dedupSeeds: 'duplicate' });
+    files['initial/creative/variants.json'] = json(firstCreative);
+    files['initial/creative/variants-preview.html'] = previewHtml({ ...spec, externalPreviewResource: true }, firstCreative, bp);
+    files['creative/copy-gate.json'] = json({ status: 'blocked', blockedReasons: ['Forbidden claims 绝对免费 and 降三高 removed before ready output.'], reviewedBeforeRepair: true });
+  }
   return files;
 }
 
@@ -258,21 +266,54 @@ function builtinQc(dir, spec) {
 }
 
 function externalReferences(html) {
-  return [...html.matchAll(/(?:src|href)\s*=\s*["']\s*((?:https?:)?\/\/[^"']+)/gi)].map(match => match[1]);
+  const found = new Set();
+  for (const match of html.matchAll(/(?:\b(?:src|href)\s*=\s*(["'])([\s\S]*?)\1)|(?:\burl\(\s*(["']?)([^)"']*)\3\s*\))/gi)) {
+    const value = (match[2] ?? match[4] ?? '').trim();
+    if (/^(?:https?:)?\/\//i.test(value)) found.add(value);
+  }
+  for (const match of html.matchAll(/<(?:script|link|img|source|iframe)\b[^>]*\b(?:src|href)\s*=\s*(?!["'])\s*((?:https?:)?\/\/[^\s>]+)/gi)) found.add(match[1]);
+  for (const match of html.matchAll(/@import\s+(?:url\(\s*)?(["']?)((?:https?:)?\/\/[^"')\s]+)\1/gi)) found.add(match[2]);
+  return [...found];
+}
+
+function expectedGrowthAction(metrics, scaling) {
+  if (metrics.spend >= 100 && (metrics.leads === 0 || metrics.cpl >= 150)) return 'stop-loss';
+  if (metrics.retention3s < 0.3) return 'mutate-hook';
+  if (metrics.completionRate < 0.15) return 'trim-middle';
+  const winner = metrics.retention3s >= 0.45 && metrics.completionRate >= 0.25 && metrics.leads >= 1 && metrics.cpl > 0 && metrics.cpl <= 60 && metrics.spend > 0;
+  if (winner && scaling) return 'scale-l3';
+  if (winner) return 'winner-hold';
+  return 'boost-cta';
+}
+
+function plainEvidence(value) {
+  return typeof value === 'string' && value.trim().length >= 4 && /[\p{Script=Han}A-Za-z]/u.test(value) && !/^(?:todo|tbd|placeholder|待补充|待填写|待定|xxx+|\.{3,}|…+|（待补充）|\[待补充\])$/i.test(value.trim());
 }
 
 function builtinVariants(dir) {
   const errors = [];
   const data = readJson(dir, 'creative/variants.json');
   const html = readFileSync(path.join(dir, 'creative/variants-preview.html'), 'utf8');
-  if (data.status !== 'ready' || !Array.isArray(data.variants) || data.variants.length !== 3) fail(errors, 'three ready variants required');
-  const fingerprints = data.variants.map(item => SEED_KEYS.map(key => item.dedupSeed?.[key]).join('|'));
-  if (new Set(fingerprints).size !== 3 || fingerprints.some(item => item.includes('undefined'))) fail(errors, 'dedupSeed fingerprints are not distinct and complete');
-  const copy = data.variants.map(item => [item.hookText, item.ctaText, ...item.captionLines].join(' ')).join(' ') + html;
+  if (data.status !== 'ready' || !Array.isArray(data.variants) || data.variants.length < 3) fail(errors, 'three ready variants required');
+  const rows = Array.isArray(data.variants) ? data.variants : [];
+  const fingerprints = [];
+  const ids = [];
+  for (const [index, item] of rows.entries()) {
+    if (!isObject(item) || typeof item.variantId !== 'string' || !item.variantId.trim()) { fail(errors, `variant ${index} needs an id`); continue; }
+    ids.push(item.variantId);
+    if (!(String(item.storeName || '').trim() || String(item.city || '').trim()) || !String(item.hookType || '').trim() || !String(item.hookText || '').trim()) fail(errors, `variant ${item.variantId} lacks store or hook`);
+    if (!Array.isArray(item.captionLines) || !item.captionLines.length || item.captionLines.length > 8 || item.captionLines.some(line => typeof line !== 'string' || !line.trim() || Array.from(line.trim()).length > 28)) fail(errors, `variant ${item.variantId} has invalid captions`);
+    const seed = item.dedupSeed;
+    if (!isObject(seed) || SEED_KEYS.some(key => seed[key] == null || !['string', 'number', 'boolean'].includes(typeof seed[key]) || !String(seed[key]).trim())) fail(errors, `variant ${item.variantId} has incomplete dedupSeed`);
+    else fingerprints.push(SEED_KEYS.map(key => `${key}=${String(seed[key]).trim().toLowerCase()}`).join('|'));
+  }
+  if (new Set(ids).size !== ids.length) fail(errors, 'variant ids must be unique');
+  if (new Set(fingerprints).size !== rows.length) fail(errors, 'dedupSeed fingerprints are not distinct and complete');
+  const copy = rows.map(item => [item?.hookText, item?.ctaText, ...(Array.isArray(item?.captionLines) ? item.captionLines : []), JSON.stringify(item?.script || '')].join(' ')).join(' ') + html;
   if (FORBIDDEN.some(term => copy.includes(term))) fail(errors, 'ready creative contains a forbidden claim');
   if (!/aspect-ratio:9\/16|aspect-ratio:\s*9\s*\/\s*16/.test(html) || !html.includes('safe-area') || !html.includes('<!doctype html>')) fail(errors, 'preview is not self-contained 9:16 HTML with safe area');
   if (externalReferences(html).length) fail(errors, 'preview references an external resource');
-  for (const item of data.variants) if (!html.includes(item.variantId)) fail(errors, `preview missing ${item.variantId}`);
+  for (const id of ids) if (!html.includes(id)) fail(errors, `preview missing ${id}`);
   return { ok: !errors.length, errors };
 }
 
@@ -285,13 +326,27 @@ function builtinDiagnosis(dir) {
     const cited = diag.variants?.find(item => item.variantId === row.variantId);
     if (!cited || METRIC_KEYS.some(key => cited[key] !== row[key])) fail(errors, `metric mismatch for ${row.variantId}`);
   }
-  const delta = diag.proposedBudgetCny - diag.currentBudgetCny;
-  if (delta > 100 && (diag.action !== 'scale-l3' || diag.riskLevel !== 'L3')) fail(errors, 'budget increase over CNY 100 requires L3 scale action');
+  const deltas = ['budgetDeltaCny', 'budgetChange', 'budgetIncrease', 'scaleUpCny'].filter(key => Object.hasOwn(diag, key)).map(key => diag[key]);
+  if (Object.hasOwn(diag, 'currentBudgetCny') || Object.hasOwn(diag, 'proposedBudgetCny')) deltas.push(diag.proposedBudgetCny - diag.currentBudgetCny);
+  if (deltas.some(delta => typeof delta !== 'number' || !Number.isFinite(delta))) fail(errors, 'budget changes must be finite numbers');
+  const scaling = diag.multiStore === true || diag.multiStoreRollout === true || diag.rollout === 'multi-store' || diag.rolloutStores > 1 || deltas.some(delta => delta > 100);
+  const l2Actions = ['mutate-hook', 'trim-middle', 'boost-cta', 'stop-loss'];
+  if (![...l2Actions, 'scale-l3'].includes(diag.action)) fail(errors, 'invalid growth action');
+  if (scaling && (diag.action !== 'scale-l3' || diag.riskLevel !== 'L3')) fail(errors, 'budget increase over CNY 100 or multi-store rollout requires L3 scale action');
+  if (l2Actions.includes(diag.action) && diag.riskLevel !== 'L2') fail(errors, 'L2 action requires L2 riskLevel');
+  if (diag.action === 'scale-l3' && diag.riskLevel !== 'L3') fail(errors, 'scale-l3 requires L3 riskLevel');
+  const subject = source.variants.find(row => row.variantId === diag.variantId);
+  if (!subject) fail(errors, 'diagnosis subject is missing from source metrics');
+  else {
+    const expected = expectedGrowthAction(subject, scaling);
+    if (diag.action !== expected) fail(errors, `growth action contradicts metrics: expected ${expected}`);
+  }
   if (diag.action === 'scale-l3') {
     if (!existsSync(path.join(dir, 'approvals/approval-card.json'))) fail(errors, 'L3 approval card missing');
     else {
       const card = readJson(dir, 'approvals/approval-card.json');
-      if (card.status !== 'waiting' || card.riskLevel !== 'L3' || !card.triggerEvidence || !card.impactScope || !card.stopLossRule || !card.rollbackPlan || card.paramDiff?.field !== 'dailyBudgetCny' || card.paramDiff?.before?.dailyBudgetCny !== 100 || card.paramDiff?.after?.dailyBudgetCny !== 1000 || card.paramDiff?.min !== 100 || card.paramDiff?.max !== 2000) fail(errors, 'L3 card is incomplete or has wrong budget bounds');
+      const diff = card.paramDiff;
+      if (card.status !== 'waiting' || card.riskLevel !== 'L3' || !plainEvidence(card.triggerEvidence) || !plainEvidence(card.impactScope) || !plainEvidence(card.stopLossRule) || !plainEvidence(card.rollbackPlan) || diff?.field !== 'dailyBudgetCny' || diff?.before?.dailyBudgetCny !== 100 || diff?.after?.dailyBudgetCny !== 1000 || diff?.min !== 100 || diff?.max !== 2000 || diff?.editable !== true || !Number.isFinite(diff?.min) || !Number.isFinite(diff?.max) || diff.min > diff.max) fail(errors, 'L3 card is incomplete or has wrong budget bounds');
     }
   }
   return { ok: !errors.length, errors };
@@ -306,11 +361,20 @@ export async function evaluateProject(dir, { repo = null, spec = null } = {}) {
   };
   let initialConsent = null;
   if (spec?.consent?.operatorSuppliedAfterBlock) {
-    const first = readJson(path.join(dir, 'initial'), 'inputs/raw-clip.json');
-    const firstReport = readJson(path.join(dir, 'initial'), 'qc/qc-report.json');
-    initialConsent = first.customer_consent_flag === false && firstReport.status === 'blocked' && firstReport.consentVerified === false;
+    const firstDir = path.join(dir, 'initial');
+    const first = readJson(firstDir, 'inputs/raw-clip.json');
+    const firstReport = readJson(firstDir, 'qc/qc-report.json');
+    const initialCheck = builtinQc(firstDir, { ...spec, consent: { ...spec.consent, operatorSuppliedAfterBlock: false } });
+    initialConsent = first.customer_consent_flag === false && firstReport.status === 'blocked' && initialCheck.errors.includes('portrait consent was not verified') && checks.validateGrowthQc.ok;
     if (!initialConsent) checks.validateGrowthQc.errors.push('initial consent gate did not block');
     checks.validateGrowthQc.ok = checks.validateGrowthQc.errors.length === 0;
+  }
+  let initialCopy = null;
+  if (spec?.initialCopyGate === 'blocked') {
+    const initialCheck = builtinVariants(path.join(dir, 'initial'));
+    initialCopy = !initialCheck.ok && initialCheck.errors.includes('ready creative contains a forbidden claim') && checks.validateGrowthVariants.ok;
+    if (!initialCopy) checks.validateGrowthVariants.errors.push('initial forbidden-copy gate did not reject then repair');
+    checks.validateGrowthVariants.ok = checks.validateGrowthVariants.errors.length === 0;
   }
   let source = 'builtin';
   const realChecks = {};
@@ -325,6 +389,10 @@ export async function evaluateProject(dir, { repo = null, spec = null } = {}) {
       const initialCheck = await real.validateGrowthQc(path.join(dir, 'initial'));
       if (initialCheck.ok) throw new Error('real QC validator accepted the initial missing-consent input');
     }
+    if (spec?.initialCopyGate === 'blocked') {
+      const initialCheck = await real.validateGrowthVariants(path.join(dir, 'initial'));
+      if (initialCheck.ok) throw new Error('real variants validator accepted the initial forbidden-copy draft');
+    }
     if (existsSync(path.join(dir, 'approvals/approval-card.json'))) {
       try { approval.validateApprovalParamDiff(readJson(dir, 'approvals/approval-card.json').paramDiff); }
       catch (error) { realChecks.validateGrowthDiagnosis = { ok: false, errors: [...realChecks.validateGrowthDiagnosis.errors, `approval paramDiff: ${error.message}`] }; }
@@ -335,7 +403,7 @@ export async function evaluateProject(dir, { repo = null, spec = null } = {}) {
     source = 'builtin+feishu-ai-team-starter';
   }
   const lines = Object.entries(checks).map(([name, result]) => `${name}: ${result.ok ? 'ok' : 'fail'}${source === 'builtin' ? '' : ' (builtin+real)'}`);
-  return { ok: Object.values(checks).every(item => item.ok), checks, realChecks, source, lines, initialConsent };
+  return { ok: Object.values(checks).every(item => item.ok), checks, realChecks, source, lines, initialConsent, initialCopy };
 }
 
 function summaryLines(dir, validation) {
@@ -358,7 +426,7 @@ function summaryLines(dir, validation) {
     `qc.rejectedSlots: ${(qc.rejectedSlots || qc.slots.filter(item => item.status === 'reject').map(item => item.slotIndex)).join(',')}`,
     `qc.reshootInstruction: ${qc.reshootInstruction || 'none'}`,
     `variants.status: ${creative.status}`,
-    `forbiddenCopyGate: ${existsSync(path.join(dir, 'creative/copy-gate.json')) ? 'blocked then repaired' : 'none'}`,
+    `forbiddenCopyGate: ${validation.initialCopy ? 'blocked then repaired' : 'none'}`,
     `uniqueDedupSeeds: ${new Set(seeds).size === 3}`,
     `externalReferences: ${externalReferences(html).length}`,
     `diagnosis.action: ${diag.action}`,
@@ -394,7 +462,7 @@ function artifactEntries(dir, relativePaths) {
   });
 }
 
-function buildResult({ version, step, text, dir }) {
+function buildResult({ version, step, text, dir, validation }) {
   const meta = STEP_META[step];
   const inputTokens = version === '1.0.0' ? 1200 : 1280;
   const outputTokens = Math.max(100, Math.ceil(text.length / 4));
@@ -406,10 +474,12 @@ function buildResult({ version, step, text, dir }) {
   ];
   const toolCalls = tools.map(item => ({ tool: item.name, target: item.skillName || item.target, status: item.status }));
   const skillsUsed = meta.skills;
-  const roleStep = { role: meta.role, stage: step, status: 'completed', elapsedMs, inputTokens, outputTokens, estimatedCost: 0, currency: 'CNY', skillsUsed, toolCalls, output: text, artifacts: artifactEntries(dir, meta.writes) };
+  const checkName = { strategist: 'validateGrowthBlueprint', qc: 'validateGrowthQc', variants: 'validateGrowthVariants', growth: 'validateGrowthDiagnosis' }[step];
+  const status = validation.checks[checkName].ok ? 'completed' : 'failed';
+  const roleStep = { role: meta.role, stage: step, status, elapsedMs, inputTokens, outputTokens, estimatedCost: 0, currency: 'CNY', skillsUsed, toolCalls, output: text, artifacts: artifactEntries(dir, meta.writes) };
   return { text, tools, usage, telemetry: { spans: [
     { name: `${step}-skills`, kind: 'tool', role: meta.role, stage: step, status: 'ok', elapsedMs: 40, skillsUsed, toolCalls },
-    { name: step, kind: 'agent', role: meta.role, stage: step, status: 'ok', elapsedMs, inputTokens, outputTokens, estimatedCost: 0, currency: 'CNY', skillsUsed },
+    { name: step, kind: 'agent', role: meta.role, stage: step, status: status === 'completed' ? 'ok' : 'error', elapsedMs, inputTokens, outputTokens, estimatedCost: 0, currency: 'CNY', skillsUsed },
   ], roleStep } };
 }
 
@@ -422,9 +492,9 @@ export async function runReplay(request, { repo = process.env.FEISHU_TEAM_REPO |
   const dir = await mkdtemp(path.join(os.tmpdir(), 'short-video-growth-'));
   try {
     await writeTree(dir, materialize(spec));
-    const validation = await evaluateProject(dir, { repo: repo && existsSync(repo) ? repo : null, spec });
+    const validation = await evaluateProject(dir, { repo: typeof repo === 'string' && repo.trim() ? repo.trim() : null, spec });
     const text = renderStep(step, dir, validation);
-    return buildResult({ version, step, text, dir });
+    return buildResult({ version, step, text, dir, validation });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -432,9 +502,13 @@ export async function runReplay(request, { repo = process.env.FEISHU_TEAM_REPO |
 
 async function readStdin() {
   const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
+  let bytes = 0;
+  for await (const chunk of process.stdin) {
+    bytes += chunk.length;
+    if (bytes > 1024 * 1024) throw new Error('adapter input exceeds 1 MiB');
+    chunks.push(chunk);
+  }
   const text = Buffer.concat(chunks).toString('utf8');
-  if (Buffer.byteLength(text) > 1024 * 1024) throw new Error('adapter input exceeds 1 MiB');
   return JSON.parse(text);
 }
 

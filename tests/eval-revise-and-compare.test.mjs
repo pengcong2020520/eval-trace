@@ -658,9 +658,9 @@ test('eval-compare CLI compares variants across --repeat 3 with multi-turn revis
   assert.equal(report.baseline.passAllK, 0.5);
   assert.equal(report.candidate.passAllK, 1);
   assert.equal(report.l2.available, true);
-  assert.equal(report.pareto.available, true);
+  assert.equal(report.pareto.available, false);
   assert.deepEqual(report.pareto.dimensions, ['accuracy', 'coverage', 'p95LatencyMs', 'costPerValid']);
-  assert.ok(report.pareto.frontierIds.includes('spec-agent@2.0.0'));
+  assert.ok(report.pareto.reasonCodes.includes('SYNTHETIC_EVIDENCE'));
 
   assert.match(markdown, /# Variant Comparison Report/);
   assert.match(markdown, /replay-fixture/);
@@ -716,7 +716,8 @@ test('eval-compare distinguishes pass^3 < pass@3 under flaky provider across rep
   assert.equal(report.candidate.passAllK, 1);
   assert.equal(report.candidate.passAtK, 1);
   assert.ok(report.candidate.passAllK <= report.candidate.passAtK);
-  assert.equal(report.pareto.available, true);
+  assert.equal(report.pareto.available, false);
+  assert.ok(report.pareto.reasonCodes.includes('SYNTHETIC_EVIDENCE'));
 });
 
 test('eval-compare --fail-on-regression exits 0 on improvement and 1 on regression', async (t) => {
