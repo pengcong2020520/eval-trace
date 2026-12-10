@@ -63,6 +63,7 @@ Incomplete rates leave cost unknown and fail priced comparisons. Cost is `(uncac
 | `APP_LIVE_DATASET_FILE` | None | Human-reviewed release dataset, separate from calibration |
 | `APP_BASELINE_FILE` | None | Bound prior baseline receipt used for admission |
 | `APP_EVAL_TRIAL_TIMEOUT_MS` | `480000` | Whole live trial timeout |
+| `EVAL_TRIAL_TIMEOUT_MS` | `180000` for `eval:compare` | Whole `eval:compare` trial timeout, including all workflow steps; accepts 1,000–3,600,000 ms |
 
 `JUDGE_BASE_URL`, `JUDGE_API_KEY`, `JUDGE_MODEL`, `JUDGE_MODEL_REVISION`, and `JUDGE_REVISION_POLICY` are accepted aliases in the calibration/comparison clients. Prefer the `EVAL_JUDGE_*` names for a single consistent deployment contract.
 
@@ -93,6 +94,7 @@ Set `APP_AGENT_DIR` to a pack/catalogue and `APP_PROVIDER=external`, then choose
 | --- | --- | --- |
 | `EXTERNAL_AGENT_URL` | None | HTTPS or loopback HTTP JSON POST endpoint |
 | `EXTERNAL_AGENT_CMD` | None | Shell command reading one JSON line on stdin and writing one JSON line on stdout |
+| `EXTERNAL_AGENT_TIMEOUT_MS` | `180000` | Per external agent call timeout; accepts 1,000–1,500,000 ms. In `eval:compare`, also sets the default whole-trial budget to this value times the workflow steps and dataset revision rounds, capped at 3,600,000 ms |
 | `APP_AGENT_DIR` | `app/agents/` | Trusted role, skills, workflow, versions, and hashes sent to the external agent |
 
 Requests contain `{prompt,step,stepConfig,revision,attachments,agent,ownerId,threadId,taskId}` and responses contain nonempty `text` with optional `tools`, `usage`, and `telemetry`. External usage is marked `external-agent`; missing usage leaves cost unavailable. CLI children run in a temporary directory without gateway or administrator credentials.

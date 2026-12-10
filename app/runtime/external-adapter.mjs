@@ -9,6 +9,8 @@ import { redact } from '../observability/redaction.mjs';
 import { normalizeAttachments } from './text-attachments.mjs';
 
 const MAX_BYTES = 1024 * 1024;
+export const MAX_EXTERNAL_AGENT_TIMEOUT_MS = 1_500_000;
+const DEFAULT_EXTERNAL_AGENT_TIMEOUT_MS = 180_000;
 export const MAX_EXTERNAL_SPANS = 20;
 const MAX_ROLE_STEPS = 20;
 const MAX_AGGREGATED_ROLE_STEPS = 40;
@@ -27,6 +29,18 @@ const PARENT_SECRETS = new Set(['APP_DATA_DIR', 'APP_ADMIN_PASSWORD', 'AGENT_GAT
   'OTEL_INGEST_TOKEN', 'LANGFUSE_OTEL_BASIC_AUTH', 'LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY']);
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const error = (code) => Object.assign(new Error(code), { code });
+
+export function resolveExternalAgentTimeoutMs(value = process.env.EXTERNAL_AGENT_TIMEOUT_MS) {
+  if (value === undefined) return DEFAULT_EXTERNAL_AGENT_TIMEOUT_MS;
+  if (typeof value === 'string') {
+    if (!/^[1-9]\d*$/.test(value.trim())) throw new TypeError('Invalid external agent timeout');
+    value = Number(value.trim());
+  }
+  if (!Number.isSafeInteger(value) || value < 1000 || value > MAX_EXTERNAL_AGENT_TIMEOUT_MS) {
+    throw new TypeError('Invalid external agent timeout');
+  }
+  return value;
+}
 
 function boundedUtf8(text, maxBytes) {
   if (typeof text !== 'string') return { text: '', truncated: false };
@@ -344,9 +358,9 @@ async function runCommand(command, payload, { signal }) {
 }
 
 /** A transport adapter only: the external process owns its own agent loop. */
-export function createExternalAdapter({ url = null, command = null, catalogue = null, timeoutMs = 180000, fetchImpl = fetch, observability = null } = {}) {
+export function createExternalAdapter({ url = null, command = null, catalogue = null, timeoutMs = undefined, fetchImpl = fetch, observability = null } = {}) {
   if (Boolean(url) === Boolean(command)) throw new TypeError('Set exactly one external agent URL or command');
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 600000) throw new TypeError('Invalid external agent timeout');
+  timeoutMs = resolveExternalAgentTimeoutMs(timeoutMs);
   if (url) {
     const parsed = new URL(url);
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.hash || parsed.search ||
