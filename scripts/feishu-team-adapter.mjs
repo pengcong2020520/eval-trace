@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -564,8 +564,8 @@ function safeKey(ownerId, taskId) {
 async function createWorkspace(repo, request) {
   const dir = path.join(repo, 'workspace', `eval-trace-${safeKey(request.ownerId, request.taskId)}`);
   await mkdir(dir, { recursive: true });
-  const realRepo = await import('node:fs/promises').then((fs) => fs.realpath(repo));
-  const realDir = await import('node:fs/promises').then((fs) => fs.realpath(dir));
+  const realRepo = await realpath(repo);
+  const realDir = await realpath(dir);
   const relative = path.relative(realRepo, realDir);
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('workspace escaped the repository');
   for (const attachment of request.attachments || []) {
@@ -580,7 +580,7 @@ async function createWorkspace(repo, request) {
 
 async function cleanupWorkspace(repo, dir) {
   if (process.env.FEISHU_TEAM_KEEP_WORKSPACE === '1') return;
-  const root = path.resolve(repo, 'workspace');
+  const root = path.join(await realpath(repo), 'workspace');
   const target = path.resolve(dir);
   if (!target.startsWith(`${root}${path.sep}`) || !path.basename(target).startsWith('eval-trace-')) return;
   await rm(target, { recursive: true, force: true });
@@ -645,24 +645,35 @@ async function executeLive(request, repo, projectDir) {
     });
   }
   const elapsedMs = Date.now() - started;
+  if (agentResult?.ok !== true) throw new Error(`live agent ${stage} failed: ${agentResult?.error || 'no result'}`);
+  if (typeof agentResult.text !== 'string' || !agentResult.text.trim()) {
+    if (stage !== 'chat' || typeof agentResult.structured?.reply !== 'string' || !agentResult.structured.reply.trim()) {
+      throw new Error(`live agent ${stage} returned empty text`);
+    }
+  }
   const validation = await liveValidation(stage, projectDir, validateMod, outlineMod);
   const prdAfter = await hashFile(prdPath);
-  const text = renderLive({ step, stage, agentResult, validation, chatMod, prdBefore, prdAfter, round });
-  const skills = [...new Set(events.filter((event) => event.tool === 'Skill').map((event) => String(event.file || '').replace(/^team:/, '')).filter(Boolean))];
-  const declared = STEP_META[step]?.skills || [];
-  const skillsUsed = skills.length ? skills : declared;
-  const usage = agentResult?.stats ? {
-    inputTokens: agentResult.stats.inputTokens || 0,
-    outputTokens: agentResult.stats.outputTokens || 0,
+  const files = {};
+  const filePaths = stage === 'walkthrough'
+    ? ['docs/prd.md', 'docs/outline.json', 'docs/checklist.md', 'docs/questions.json', 'design/theme.json', 'site/index.html', 'design/walkthrough.json']
+    : (STEP_META[step]?.writes || []);
+  for (const relative of filePaths) {
+    try { files[relative] = await readFile(path.join(projectDir, relative), 'utf8'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  const text = renderLive({ step, stage, agentResult, validation, chatMod, prdBefore, prdAfter, round, files });
+  const skillsUsed = [...new Set(events.filter((event) => event.tool === 'Skill').map((event) => String(event.file || '').replace(/^team:/, '')).filter(Boolean))];
+  const hasUsage = Number.isSafeInteger(agentResult.stats?.inputTokens) && agentResult.stats.inputTokens >= 0 &&
+    Number.isSafeInteger(agentResult.stats?.outputTokens) && agentResult.stats.outputTokens >= 0;
+  const usage = hasUsage ? {
+    inputTokens: agentResult.stats.inputTokens,
+    outputTokens: agentResult.stats.outputTokens,
     estimatedCost: null,
     currency: null,
     priced: false,
     source: 'live-model',
-  } : { inputTokens: 0, outputTokens: 0, estimatedCost: null, currency: null, priced: false, source: 'live-model' };
-  const files = {};
-  for (const relative of STEP_META[step]?.writes || []) {
-    try { files[relative] = await readFile(path.join(projectDir, relative), 'utf8'); } catch { /* absent deliverable */ }
-  }
+  } : null;
+  const stepArtifacts = artifactEntries(files, STEP_META[step]?.writes || []);
   const tools = [
     ...skillsUsed.map((skillName) => ({ name: 'skill_read', skillName, status: 'completed' })),
     ...events.filter((event) => event.tool === 'Read' || event.tool === 'Write' || event.tool === 'Edit').map((event) => ({
@@ -676,58 +687,130 @@ async function executeLive(request, repo, projectDir) {
     tools,
     usage,
     telemetry: {
-      spans: [{ name: stage, kind: 'agent', role: STEP_META[step].role, stage, status: agentResult?.ok ? 'ok' : 'error', elapsedMs, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, skillsUsed }],
+      spans: [{ name: stage, kind: 'agent', role: STEP_META[step].role, stage, status: 'ok', elapsedMs,
+        ...(usage ? { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens } : {}), skillsUsed }],
       roleStep: {
         role: STEP_META[step].role,
         stage,
-        status: agentResult?.ok ? 'completed' : 'failed',
+        status: 'completed',
         elapsedMs,
-        inputTokens: usage.inputTokens,
-        outputTokens: usage.outputTokens,
+        ...(usage ? { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens } : {}),
         estimatedCost: null,
         currency: null,
         skillsUsed,
         toolCalls: events.slice(0, 16).map((event) => ({ tool: event.tool || 'tool', target: String(event.file || '').replace(/^team:/, ''), status: 'completed' })),
         output: text,
-        artifacts: artifactEntries(files, Object.keys(files)),
-        ...(agentResult?.ok ? {} : { error: scrub(agentResult?.error || 'agent failed') }),
+        artifacts: stepArtifacts,
       },
     },
   };
 }
 
-async function liveValidation(stage, projectDir, validateMod, outlineMod) {
+export async function liveValidation(stage, projectDir, validateMod, outlineMod) {
   const lines = [];
   const errors = [];
   const run = async (label, fn) => {
-    const result = await fn();
-    lines.push(`${label}: ${result.ok ? 'ok' : 'fail'}`);
-    if (!result.ok) errors.push(...(result.errors || [label]));
+    try {
+      const result = await fn();
+      if (typeof result?.ok !== 'boolean') throw new Error('validator returned no ok status');
+      lines.push(`${label}: ${result.ok ? 'ok' : 'fail'}`);
+      if (!result.ok) {
+        const details = Array.isArray(result.errors) ? result.errors.filter((item) => typeof item === 'string' && item.trim()) : [];
+        errors.push(...(details.length ? details : [`${label} failed without details`]));
+      }
+    } catch (error) {
+      lines.push(`${label}: fail`);
+      errors.push(`${label}: ${error?.message || String(error)}`);
+    }
   };
   if (stage === 'chat') {
     lines.push('validateChat: skipped');
     return { ok: true, lines, errors, source: 'feishu-ai-team-starter' };
   }
+  const checkOutline = async (required = false) => {
+    if (!existsSync(path.join(projectDir, 'docs/outline.json'))) {
+      if (required) {
+        lines.push('outlinePage: fail');
+        errors.push('docs/outline.json is missing');
+      }
+      return;
+    }
+    try {
+      const outline = JSON.parse(await readFile(path.join(projectDir, 'docs/outline.json'), 'utf8'));
+      const page = await outlineMod.outlinePage(outline);
+      if (typeof page?.html !== 'string' || !page.html.trim()) throw new Error('outlinePage returned no HTML');
+      lines.push('outlinePage: ok');
+    } catch (error) {
+      lines.push('outlinePage: fail');
+      errors.push(`outlinePage: ${error?.message || String(error)}`);
+    }
+  };
   if (stage === 'clarifying' || stage === 'revise_prd') {
     if (existsSync(path.join(projectDir, 'docs/prd.md'))) await run('validatePrd', () => validateMod.validatePrd(projectDir));
     else await run('validateQuestions', () => validateMod.validateQuestions(projectDir));
-    if (existsSync(path.join(projectDir, 'docs/outline.json'))) {
-      try {
-        const outline = JSON.parse(await readFile(path.join(projectDir, 'docs/outline.json'), 'utf8'));
-        const page = outlineMod.outlinePage(outline);
-        lines.push(`outlinePage: ${page?.html ? 'ok' : 'fail'}`);
-      } catch (error) {
-        lines.push('outlinePage: fail');
-        errors.push(error.message);
-      }
-    }
+    await checkOutline();
   } else if (stage === 'designing' || stage === 'revise_design') await run('validateDesign', () => validateMod.validateDesign(projectDir));
   else if (stage === 'building' || stage === 'revise_build') await run('validateSite', () => validateMod.validateSite(projectDir));
-  else if (stage === 'walkthrough') await run('validateWalkthrough', () => validateMod.validateWalkthrough(projectDir));
+  else if (stage === 'walkthrough') {
+    await run('validatePrd', () => validateMod.validatePrd(projectDir));
+    await run('validateDesign', () => validateMod.validateDesign(projectDir));
+    await run('validateSite', () => validateMod.validateSite(projectDir));
+    await run('validateWalkthrough', () => validateMod.validateWalkthrough(projectDir));
+    await checkOutline(true);
+  }
   return { ok: errors.length === 0, lines, errors, source: 'feishu-ai-team-starter' };
 }
 
-function renderLive({ step, stage, agentResult, validation, chatMod, prdBefore, prdAfter, round }) {
+function liveWalkthroughSummary(raw) {
+  if (!raw) return [];
+  try {
+    const data = JSON.parse(raw);
+    const lines = [];
+    if (data.conclusion != null) lines.push(`conclusion: ${data.conclusion}`);
+    if (data.round != null) lines.push(`round: ${data.round}`);
+    if (typeof data.summary === 'string' && data.summary.trim()) lines.push(`summary: ${data.summary.trim()}`);
+    const screens = Array.isArray(data.groups) ? data.groups.flatMap((group) => Array.isArray(group?.screens) ? group.screens : []) : [];
+    for (const screen of screens.slice(0, 8)) {
+      if (screen?.state || screen?.title) lines.push(`screen: ${screen.state || ''} (${screen.title || ''})`);
+      if (screen?.mark != null) lines.push(`mark: ${screen.mark}`);
+      if (screen?.note) lines.push(`note: ${screen.note}`);
+      if (screen?.previous) lines.push(`previous: ${screen.previous.mark || ''} / ${screen.previous.note || ''}`);
+    }
+    const items = Array.isArray(data.coverage?.items) ? data.coverage.items : Array.isArray(data.coverage) ? data.coverage : [];
+    for (const item of items.slice(0, 12)) {
+      if (item?.id != null) lines.push(`${item.id} covered: ${item.covered ? 'true' : 'false'}`);
+      if (item?.evidence) lines.push(`evidence: ${item.evidence}`);
+    }
+    if (Array.isArray(data.findings) && data.findings.length) {
+      for (const finding of data.findings.slice(0, 8)) {
+        lines.push(`finding: ${typeof finding === 'string' ? finding : JSON.stringify(finding)}`);
+      }
+    }
+    return lines;
+  } catch {
+    return [`walkthrough.json parse error`, raw.slice(0, 1000)];
+  }
+}
+
+function liveThemeSummary(raw) {
+  if (!raw) return [];
+  try {
+    const theme = JSON.parse(raw);
+    const lines = [];
+    if (theme.preset) lines.push(`preset: ${theme.preset}`);
+    if (theme.name) lines.push(`theme: ${theme.name}`);
+    if (theme.tokens?.colors && typeof theme.tokens.colors === 'object') {
+      for (const [key, value] of Object.entries(theme.tokens.colors)) {
+        lines.push(`color.${key}=${value}`);
+      }
+    }
+    return lines;
+  } catch {
+    return [];
+  }
+}
+
+export function renderLive({ step, stage, agentResult, validation, chatMod, prdBefore, prdAfter, round, files = {} }) {
   const meta = STEP_META[step];
   const lines = [meta.heading, '', '## Validation', '', ...validation.lines, '', `validator: ${validation.source}`, ''];
   if (stage === 'chat') {
@@ -735,13 +818,29 @@ function renderLive({ step, stage, agentResult, validation, chatMod, prdBefore, 
     const allowed = chatMod.allowedActions(null, 'product');
     const checked = chatMod.checkProposal(agentResult?.structured?.proposal, allowed);
     const action = checked?.action || 'none';
-    lines.push('## Delivery', '', `proposal.action: ${action}`, `reply: ${reply}`, 'docs/prd.md sha256 unchanged', '');
+    lines.push('## Delivery', '', `proposal.action: ${action}`, `reply: ${reply}`,
+      prdBefore === prdAfter ? 'docs/prd.md sha256 unchanged' : 'docs/prd.md changed', '');
     return lines.join('\n');
   }
-  lines.push('## Delivery', '', agentResult?.ok ? String(agentResult.text || '本步已返回。') : `agent failed: ${agentResult?.error || 'no result'}`, '');
-  if (prdBefore && prdAfter) lines.push(prdBefore === prdAfter ? 'docs/prd.md sha256 unchanged' : 'docs/prd.md changed', '');
-  if (stage === 'walkthrough') lines.push(`round: ${round}`, '');
-  if (!validation.ok) lines.push(...validation.errors.slice(0, 12).map((item) => `- ${item}`), '');
+  lines.push('## Delivery', '', String(agentResult?.text || '本步已返回。'), '');
+  if (prdBefore || prdAfter) lines.push(prdBefore === prdAfter ? 'docs/prd.md sha256 unchanged' : 'docs/prd.md changed', '');
+  if (stage === 'walkthrough') {
+    const bodyParts = [];
+    if (files['docs/prd.md']) bodyParts.push(files['docs/prd.md'].trimEnd().slice(0, 6000));
+    if (files['docs/checklist.md']) bodyParts.push('', files['docs/checklist.md'].trimEnd().slice(0, 2000));
+    if (files['site/index.html'] && /try\s*\{[\s\S]*?localStorage[\s\S]*?\}\s*catch/.test(files['site/index.html'])) {
+      bodyParts.push('', 'feature: try/catch localStorage');
+    }
+    const theme = liveThemeSummary(files['design/theme.json']);
+    if (theme.length) bodyParts.push('', ...theme);
+    if (bodyParts.length) {
+      const evidence = bodyParts.join('\n');
+      const fence = '`'.repeat(Math.max(4, ...[...evidence.matchAll(/`+/g)].map(([run]) => run.length + 1)));
+      lines.push(`${fence}text`, evidence, fence, '');
+    }
+    lines.push('## Walkthrough record', '', `round: ${round}`, ...liveWalkthroughSummary(files['design/walkthrough.json']), '');
+  }
+  if (!validation.ok) lines.push('## Validation errors', '', ...validation.errors.slice(0, 12).map((item) => `- ${item}`), '');
   return lines.join('\n');
 }
 

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createExternalAdapter } from '../app/runtime/external-adapter.mjs';
+import { createExternalAdapter, MAX_EXTERNAL_AGENT_TIMEOUT_MS, resolveExternalAgentTimeoutMs } from '../app/runtime/external-adapter.mjs';
 import { createApplication } from '../app/server/application.mjs';
 import { runEvaluation } from '../app/eval/runner.mjs';
 import { loadVersionedCatalogue } from '../app/agents/catalogue.mjs';
@@ -44,6 +44,15 @@ async function appFor(t, provider) {
 const attachment = { path: 'inputs/uploads/source.md', content: 'Trusted reference text', sha256: sha('Trusted reference text') };
 const dataset = [{ id: 'external-l1', prompt: 'Write from the attached source', attachments: [attachment],
   l1Assertions: { expectedStatus: 'completed', mustInclude: ['Trusted reference text'] } }];
+
+test('external timeout accepts bounded decimal milliseconds and rejects coercion and overflow', () => {
+  assert.equal(resolveExternalAgentTimeoutMs('1000'), 1000);
+  assert.equal(resolveExternalAgentTimeoutMs(' 1500000 '), MAX_EXTERNAL_AGENT_TIMEOUT_MS);
+  assert.equal(resolveExternalAgentTimeoutMs(285000), 285000);
+  for (const value of ['999', '1500001', '1e6', '1.5', '', '  ', '-1', 'Infinity', null, 1_500_001]) {
+    assert.throws(() => resolveExternalAgentTimeoutMs(value), TypeError, String(value));
+  }
+});
 
 test('webhook adapter runs a one-step pack with bounded input, L1 evidence and unchanged input hash', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-external-pack-')); t.after(() => rm(root, { recursive: true, force: true }));
@@ -87,7 +96,13 @@ test('CLI transport stops a stalled agent at its timeout', async (t) => {
   const catalogue = await pack(root, ['deliver']);
   const childFile = path.join(root, 'stalled-child.mjs');
   await writeFile(childFile, 'setInterval(() => {}, 1000);');
-  const adapter = createExternalAdapter({ command: `${process.execPath} ${childFile}`, catalogue, timeoutMs: 1000 });
+  const previous = process.env.EXTERNAL_AGENT_TIMEOUT_MS;
+  process.env.EXTERNAL_AGENT_TIMEOUT_MS = '1000';
+  t.after(() => {
+    if (previous === undefined) delete process.env.EXTERNAL_AGENT_TIMEOUT_MS;
+    else process.env.EXTERNAL_AGENT_TIMEOUT_MS = previous;
+  });
+  const adapter = createExternalAdapter({ command: `${process.execPath} ${childFile}`, catalogue });
   t.after(() => adapter.close());
   await assert.rejects(adapter.generate({ prompt: 'Write an answer', step: 'deliver', revision: '', attachments: [],
     ownerId: 'owner', threadId: 'thread', taskId: 'task' }), { code: 'EXTERNAL_AGENT_TIMEOUT' });

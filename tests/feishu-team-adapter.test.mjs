@@ -8,8 +8,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadVersionedCatalogue } from '../app/agents/catalogue.mjs';
 import { openDatabase } from '../app/data/sqlite-store.mjs';
+import { compareVariants } from '../app/scripts/eval-compare.mjs';
 import { compareRuns, getComparisonCaseDetail } from '../app/server/comparisons.mjs';
-import { evaluateProject, loadSpec, materialize, writeTree } from '../scripts/feishu-team-adapter.mjs';
+import { evaluateProject, liveValidation, loadSpec, materialize, renderLive, writeTree } from '../scripts/feishu-team-adapter.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pack = path.join(root, 'examples/feishu-ai-team');
@@ -105,6 +106,235 @@ test('live mode without a repository exits and keeps the credential off stdout',
   assert.match(result.stderr, /FEISHU_TEAM_REPO/);
   assert.equal(result.stdout.includes('sk-test-canary-secret'), false);
   assert.equal(result.stderr.includes('sk-test-canary-secret'), false);
+});
+
+test('live walkthrough emits every validator result and concrete errors', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'feishu-live-validation-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(path.join(dir, 'docs'));
+  await writeFile(path.join(dir, 'docs/outline.json'), JSON.stringify({ title: 'Real outline' }));
+  const valid = {
+    validatePrd: async () => ({ ok: true, errors: [] }),
+    validateDesign: async () => ({ ok: true, errors: [] }),
+    validateSite: async () => ({ ok: true, errors: [] }),
+    validateWalkthrough: async () => ({ ok: true, errors: [] }),
+  };
+  const outline = { outlinePage: () => ({ html: '<main>Real outline</main>' }) };
+  const passed = await liveValidation('walkthrough', dir, valid, outline);
+  assert.equal(passed.ok, true);
+  assert.deepEqual(passed.lines, [
+    'validatePrd: ok', 'validateDesign: ok', 'validateSite: ok', 'validateWalkthrough: ok', 'outlinePage: ok',
+  ]);
+
+  const broken = await liveValidation('walkthrough', dir, {
+    ...valid,
+    validateDesign: async () => ({ ok: false, errors: ['theme token primary is missing'] }),
+    validateSite: async () => { throw new Error('site/index.html could not be parsed'); },
+    validateWalkthrough: async () => ({ ok: false, errors: [] }),
+  }, { outlinePage: () => ({ html: '' }) });
+  assert.equal(broken.ok, false);
+  assert.deepEqual(broken.lines, [
+    'validatePrd: ok', 'validateDesign: fail', 'validateSite: fail', 'validateWalkthrough: fail', 'outlinePage: fail',
+  ]);
+  assert.deepEqual(broken.errors, [
+    'theme token primary is missing', 'validateSite: site/index.html could not be parsed',
+    'validateWalkthrough failed without details', 'outlinePage: outlinePage returned no HTML',
+  ]);
+  const text = renderLive({ step: 'walkthrough', stage: 'walkthrough', agentResult: { ok: true, text: 'Walkthrough report' },
+    validation: broken, round: 1, files: { 'docs/prd.md': '# Real PRD\n' } });
+  assert.match(text, /validateDesign: fail/);
+  assert.match(text, /theme token primary is missing/);
+  assert.match(text, /outlinePage returned no HTML/);
+
+  await rm(path.join(dir, 'docs/outline.json'));
+  const absent = await liveValidation('walkthrough', dir, valid, outline);
+  assert.equal(absent.ok, false);
+  assert.equal(absent.lines.at(-1), 'outlinePage: fail');
+  assert.deepEqual(absent.errors, ['docs/outline.json is missing']);
+  const clarifying = await liveValidation('clarifying', dir, {
+    ...valid, validateQuestions: async () => ({ ok: true, errors: [] }),
+  }, outline);
+  assert.deepEqual(clarifying.lines, ['validateQuestions: ok']);
+  const chat = renderLive({ step: 'product', stage: 'chat', agentResult: { ok: true, text: 'Reply' },
+    validation: { lines: ['validateChat: skipped'], source: 'feishu-ai-team-starter' },
+    chatMod: { tidy: (value) => value, allowedActions: () => [], checkProposal: () => ({ action: 'none' }) },
+    prdBefore: 'before', prdAfter: 'after' });
+  assert.match(chat, /docs\/prd\.md changed/);
+  assert.doesNotMatch(chat, /docs\/prd\.md sha256 unchanged/);
+});
+
+test('live adapter delivers validator evidence from a local team process and rejects agent failure', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'feishu-live-process-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const repo = path.join(tmp, 'team');
+  await writeTree(repo, {
+    'src/agents/run.mjs': `import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+export async function runAgent({ prompt, projectDir, onProgress }) {
+  if (prompt.includes('force-agent-failure')) return { ok: false, error: 'model invocation failed' };
+  if (prompt.includes('force-empty-completion')) return { ok: true, text: '' };
+  for (const dir of ['docs', 'design', 'site']) await mkdir(path.join(projectDir, dir), { recursive: true });
+  await writeFile(path.join(projectDir, 'docs/prd.md'), '# Actual PRD\\nFR-004 quota\\n');
+  await writeFile(path.join(projectDir, 'docs/outline.json'), JSON.stringify({ title: 'Actual outline' }));
+  await writeFile(path.join(projectDir, 'design/theme.json'), JSON.stringify({ preset: 'actual-theme', tokens: { colors: { primary: '#123456' } } }));
+  await writeFile(path.join(projectDir, 'site/index.html'), '<html><script>try { localStorage.setItem("x", "y"); } catch (e) {}</script></html>');
+  await writeFile(path.join(projectDir, 'design/walkthrough.json'), JSON.stringify({ round: 1, conclusion: '需修改', groups: [{ screens: [{ state: 'full', title: 'Full', mark: '待改', note: 'Quota missing' }] }], coverage: { items: [{ id: 'FR-004', covered: false, evidence: 'Quota missing' }] } }));
+  onProgress({ tool: 'Skill', file: 'team:flow-walkthrough' });
+  return { ok: true, text: 'Actual model response', stats: { inputTokens: 123, outputTokens: 45 } };
+}
+`,
+    'src/flow/validate.mjs': `export async function validatePrd() { return { ok: true, errors: [] }; }
+export async function validateDesign() { return { ok: false, errors: ['theme token primary failed review'] }; }
+export async function validateSite() { return { ok: true, errors: [] }; }
+export async function validateWalkthrough() { return { ok: true, errors: [] }; }
+`,
+    'src/flow/stages.mjs': `export const timeLimits = { walkthrough: 1 };
+export function roleFor() { return 'walkthrough'; }
+export function taskFor(_stage, request) { return request; }
+`,
+    'src/flow/chat.mjs': 'export {}',
+    'src/outline.mjs': `export function outlinePage() { return { html: '<main>Actual outline</main>' }; }
+`,
+  });
+  const env = { ...process.env, FEISHU_TEAM_EVAL_MODE: 'live', FEISHU_TEAM_REPO: repo,
+    FEISHU_TEAM_MODEL_BASE_URL: 'http://127.0.0.1:9', FEISHU_TEAM_MODEL_API_KEY: 'sk-test-canary-secret',
+    FEISHU_TEAM_MODEL_NAME: 'local-test-model' };
+  delete env.FEISHU_TEAM_REPO_BEFORE;
+  delete env.FEISHU_TEAM_KEEP_WORKSPACE;
+  const input = { prompt: 'Inspect the actual local output', step: 'walkthrough', ownerId: 'owner', taskId: 'run',
+    agent: { version: '2.0.0' } };
+  const result = runAdapter(input, env);
+  assert.equal(result.status, 0, result.stderr);
+  const body = JSON.parse(result.stdout);
+  for (const line of ['validatePrd: ok', 'validateDesign: fail', 'validateSite: ok', 'validateWalkthrough: ok', 'outlinePage: ok']) {
+    assert.ok(body.text.includes(line), line);
+  }
+  assert.match(body.text, /theme token primary failed review/);
+  assert.match(body.text, /FR-004 covered: false/);
+  assert.match(body.text, /color.primary=#123456/);
+  assert.equal(body.text.includes('sk-test-canary-secret'), false);
+  assert.deepEqual([body.usage.inputTokens, body.usage.outputTokens], [123, 45]);
+  assert.deepEqual([body.telemetry.roleStep.inputTokens, body.telemetry.roleStep.outputTokens], [123, 45]);
+  assert.ok(body.tools.some((tool) => tool.name === 'skill_read' && tool.skillName === 'flow-walkthrough'));
+  assert.equal(existsSync(path.join(repo, 'workspace', 'eval-trace-owner-run')), false);
+
+  const failed = runAdapter({ ...input, prompt: 'force-agent-failure' }, env);
+  assert.notEqual(failed.status, 0);
+  assert.equal(failed.stdout, '');
+  assert.match(failed.stderr, /model invocation failed/);
+  const empty = runAdapter({ ...input, prompt: 'force-empty-completion' }, env);
+  assert.notEqual(empty.status, 0);
+  assert.equal(empty.stdout, '');
+  assert.match(empty.stderr, /returned empty text/);
+});
+
+test('external comparison saves complete role-step token totals without inventing cost', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'feishu-role-step-usage-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const calls = [];
+  const tokens = {
+    product: [10, 1], designer: [20, 2], developer: [30, 3], walkthrough: [40, 4],
+  };
+  const { report, savedRuns } = await compareVariants({
+    agentDir: pack,
+    baseline: 'feishu-ai-team@2.0.0',
+    providerName: 'external',
+    single: true,
+    repeat: 2,
+    dataset: [{ id: 'role-usage', prompt: 'Produce the role evidence',
+      l1Assertions: { expectedStatus: 'completed', mustInclude: ['ROLE_EVIDENCE'] } }],
+    env: { ...process.env, EXTERNAL_AGENT_TIMEOUT_MS: '420000' },
+    outJson: path.join(tmp, 'run.json'),
+    outMd: path.join(tmp, 'run.md'),
+    saveDb: path.join(tmp, 'db'),
+    providerFactory: ({ catalogue, timeoutMs, externalTimeoutMs }) => {
+      calls.push({ timeoutMs, externalTimeoutMs });
+      return {
+        mode: 'external', catalogue, requiredSkills: [],
+        async generate({ step }) {
+          return {
+            text: `# ${step}\nROLE_EVIDENCE`, tools: [], usage: null,
+            telemetry: { roleStep: { role: step, stage: step, status: 'completed',
+              inputTokens: tokens[step][0], outputTokens: tokens[step][1], output: `Real ${step} output` } },
+          };
+        },
+        async close() {},
+      };
+    },
+  });
+  assert.deepEqual(calls, [{ timeoutMs: 1_680_000, externalTimeoutMs: 420_000 }]);
+  assert.equal(report.summary.totalInputTokens, 200);
+  assert.equal(report.summary.totalOutputTokens, 20);
+  assert.equal(report.summary.totalCost, null);
+  assert.equal(report.cases[0].usage.inputTokens, 200);
+  assert.equal(report.cases[0].usage.outputTokens, 20);
+  assert.equal(report.cases[0].usage.estimatedCost, null);
+  assert.deepEqual(report.cases[0].roleSteps.map((step) => [step.role, step.inputTokens, step.outputTokens]), [
+    ['product', 10, 1], ['designer', 20, 2], ['developer', 30, 3], ['walkthrough', 40, 4],
+  ]);
+  const db = openDatabase(path.join(tmp, 'db'));
+  try {
+    const stored = db.prepare('SELECT summary_json, cases_json FROM eval_run_records WHERE id=?').get(savedRuns.runId);
+    const storedCase = JSON.parse(stored.cases_json)[0];
+    assert.equal(JSON.parse(stored.summary_json).totalInputTokens, 200);
+    assert.equal(storedCase.usage.inputTokens, 200);
+    assert.equal(storedCase.usage.outputTokens, 20);
+    assert.equal(storedCase.roleSteps[2].inputTokens, 30);
+  } finally {
+    db.close();
+  }
+  const interrupted = await compareVariants({
+    agentDir: pack, baseline: 'feishu-ai-team@2.0.0', providerName: 'external', single: true, repeat: 1,
+    dataset: [{ id: 'interrupted-usage', prompt: 'Interrupted role evidence',
+      l1Assertions: { expectedStatus: 'completed', mustInclude: ['READY'] } }],
+    outJson: path.join(tmp, 'interrupted.json'), outMd: path.join(tmp, 'interrupted.md'),
+    providerFactory: ({ catalogue }) => ({ mode: 'external', catalogue, requiredSkills: [],
+      async generate({ step }) {
+        if (step === 'designer') throw new Error('incomplete role call');
+        return { text: '# product\nREADY', tools: [], usage: null,
+          telemetry: { roleStep: { role: step, stage: step, status: 'completed', inputTokens: 10, outputTokens: 1 } } };
+      }, async close() {} }),
+  });
+  assert.equal(interrupted.report.summary.totalInputTokens, null);
+  assert.equal(interrupted.report.cases[0].usage, null);
+});
+
+test('eval-compare rejects malformed whole-trial timeouts before writing reports', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'feishu-timeout-flags-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  for (const invalid of ['0', '999', '1e6', '3600001', '']) {
+    const outJson = path.join(tmp, `invalid-${invalid || 'empty'}.json`);
+    const result = spawnSync(process.execPath, [path.join(root, 'app/scripts/eval-compare.mjs'),
+      '--single', '--repeat', '1', '--timeout-ms', invalid, '--out-json', outJson],
+    { cwd: root, env: process.env, encoding: 'utf8', timeout: 10000 });
+    assert.notEqual(result.status, 0, `accepted ${JSON.stringify(invalid)}`);
+    assert.match(result.stderr, /Invalid timeoutMs/);
+    assert.equal(existsSync(outJson), false);
+  }
+  const valid = spawnSync(process.execPath, [path.join(root, 'app/scripts/eval-compare.mjs'),
+    '--single', '--repeat', '1', '--timeout-ms', '1200000',
+    '--out-json', path.join(tmp, 'valid.json'), '--out-md', path.join(tmp, 'valid.md')],
+  { cwd: root, env: process.env, encoding: 'utf8', timeout: 30000 });
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(existsSync(path.join(tmp, 'valid.json')), true);
+
+  const env = { ...process.env };
+  delete env.EXTERNAL_AGENT_TIMEOUT_MS;
+  delete env.EVAL_TRIAL_TIMEOUT_MS;
+  const budgets = [];
+  await compareVariants({ agentDir: pack, baseline: 'feishu-ai-team@2.0.0', providerName: 'external',
+    single: true, repeat: 1, timeoutMs: 900000, env,
+    dataset: [{ id: 'timeout-flag', prompt: 'Check the timeout budget',
+      l1Assertions: { expectedStatus: 'completed', mustInclude: ['READY'] } }],
+    outJson: path.join(tmp, 'external.json'), outMd: path.join(tmp, 'external.md'),
+    providerFactory: ({ catalogue, timeoutMs, externalTimeoutMs }) => {
+      budgets.push({ timeoutMs, externalTimeoutMs });
+      return { mode: 'external', catalogue, requiredSkills: [],
+        async generate({ step }) { return { text: `# ${step}\nREADY`, tools: [], usage: null }; },
+        async close() {} };
+    },
+  });
+  assert.deepEqual(budgets, [{ timeoutMs: 900000, externalTimeoutMs: 900000 }]);
 });
 
 test('real contract checker agrees when the sibling repository is present', async (t) => {

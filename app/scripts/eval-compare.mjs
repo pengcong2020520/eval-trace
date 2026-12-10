@@ -9,7 +9,7 @@ import { openDatabase } from '../data/sqlite-store.mjs';
 import { ensureComparisonSchema, importEvalRuns } from '../server/comparisons.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
 import { createNativeProvider } from '../runtime/native-provider.mjs';
-import { createExternalAdapter } from '../runtime/external-adapter.mjs';
+import { createExternalAdapter, MAX_EXTERNAL_AGENT_TIMEOUT_MS, resolveExternalAgentTimeoutMs } from '../runtime/external-adapter.mjs';
 import { executeTrial } from '../eval/runner.mjs';
 import { DEMO_ATTACHMENTS } from '../eval/scenario.mjs';
 import { paretoFrontier, passHatK, percentile, roganGladen } from '../eval/metrics.mjs';
@@ -127,7 +127,33 @@ async function apiJson(baseUrl, route, { token = null, method = 'GET', body = un
   return data;
 }
 
-function buildProvider({ providerName, catalogue, agentDir, dataDir, env = process.env }) {
+function parseTrialTimeoutMs(value, label) {
+  if (typeof value === 'string') {
+    if (!/^[1-9]\d*$/.test(value.trim())) fail('EVAL_INVALID_NUMBER', `Invalid ${label}`);
+    value = Number(value.trim());
+  }
+  return finite(value, label, { min: 1000, max: 3_600_000, integer: true });
+}
+
+function completeRoleStepTokens(trial) {
+  const steps = trial.roleSteps;
+  if (!['completed', 'waiting'].includes(trial.status) || !Array.isArray(steps) || !steps.length ||
+      (Array.isArray(trial.stepElapsedMs) && steps.length < trial.stepElapsedMs.length) ||
+      !steps.every((step) => Number.isSafeInteger(step.inputTokens) && step.inputTokens >= 0 &&
+        Number.isSafeInteger(step.outputTokens) && step.outputTokens >= 0)) return null;
+  const inputTokens = steps.reduce((sum, step) => sum + step.inputTokens, 0);
+  const outputTokens = steps.reduce((sum, step) => sum + step.outputTokens, 0);
+  return Number.isSafeInteger(inputTokens) && Number.isSafeInteger(outputTokens)
+    ? { inputTokens, outputTokens, estimatedCost: null, currency: null, source: 'external-agent-role-steps' }
+    : null;
+}
+
+function observedTrialUsage(trial) {
+  if (trial.usage) return trial.usage;
+  return completeRoleStepTokens(trial) || trial.observedUsage || null;
+}
+
+function buildProvider({ providerName, catalogue, agentDir, dataDir, env = process.env, externalTimeoutMs = null }) {
   if (providerName === 'native') {
     if (!['AGENT_GATEWAY_URL', 'AGENT_GATEWAY_KEY', 'CODEX_MODEL'].every((key) => env[key])) {
       fail('EVAL_NATIVE_CONFIG_REQUIRED', 'Native provider requires AGENT_GATEWAY_URL, AGENT_GATEWAY_KEY, and CODEX_MODEL');
@@ -147,6 +173,7 @@ function buildProvider({ providerName, catalogue, agentDir, dataDir, env = proce
       catalogue,
       url: env.EXTERNAL_AGENT_URL || null,
       command: env.EXTERNAL_AGENT_CMD || null,
+      timeoutMs: externalTimeoutMs,
     });
   }
   return createReplayProvider({ catalogue, ...(agentDir ? { agentDir: path.resolve(agentDir) } : {}) });
@@ -161,6 +188,7 @@ async function evaluateVariant({
   providerName,
   repeat,
   timeoutMs,
+  externalTimeoutMs,
   env = process.env,
   providerFactory = null,
   reviseSimulator = null,
@@ -172,8 +200,8 @@ async function evaluateVariant({
 
   try {
     provider = providerFactory
-      ? await providerFactory({ variant, role, catalogue, agentDir, dataDir, providerName })
-      : buildProvider({ providerName, catalogue, agentDir, dataDir, env });
+      ? await providerFactory({ variant, role, catalogue, agentDir, dataDir, providerName, timeoutMs, externalTimeoutMs })
+      : buildProvider({ providerName, catalogue, agentDir, dataDir, env, externalTimeoutMs });
     app = createApplication({ dataDir, provider, evaluationJobs: null });
     await app.listen(0);
 
@@ -234,15 +262,15 @@ async function evaluateVariant({
         const caseElapsedMs = trialLatencies.length
           ? Math.round((trialLatencies.reduce((sum, value) => sum + value, 0) / trialLatencies.length) * 10) / 10
           : null;
-        const trialUsages = trials.map((trial) => trial.usage || trial.observedUsage).filter(Boolean);
+        const trialUsages = trials.map(observedTrialUsage).filter(Boolean);
         const caseCurrencies = new Set(trialUsages.map((u) => u.currency).filter(Boolean));
         const caseCurrency = caseCurrencies.size === 1 ? [...caseCurrencies][0] : null;
         const caseUsage = trialUsages.length
           ? {
-              ...(trialUsages.every((u) => Number.isFinite(u.inputTokens))
+              ...(trialUsages.length === trials.length && trialUsages.every((u) => Number.isFinite(u.inputTokens))
                 ? { inputTokens: trialUsages.reduce((sum, u) => sum + u.inputTokens, 0) }
                 : {}),
-              ...(trialUsages.every((u) => Number.isFinite(u.outputTokens))
+              ...(trialUsages.length === trials.length && trialUsages.every((u) => Number.isFinite(u.outputTokens))
                 ? { outputTokens: trialUsages.reduce((sum, u) => sum + u.outputTokens, 0) }
                 : {}),
               estimatedCost:
@@ -329,13 +357,13 @@ async function evaluateVariant({
     const p95LatencyMs = latencies.length === sampleCount && latencies.length > 0 ? percentile(latencies, 0.95) : null;
 
     const usages = allTrials.map((trial) => trial.usage).filter(Boolean);
-    const allObservedUsages = allTrials.map((trial) => trial.usage || trial.observedUsage).filter(Boolean);
+    const allObservedUsages = allTrials.map(observedTrialUsage).filter(Boolean);
     const totalInputTokens =
-      allObservedUsages.length > 0 && allObservedUsages.every((usage) => Number.isFinite(usage.inputTokens))
+      allObservedUsages.length === sampleCount && sampleCount > 0 && allObservedUsages.every((usage) => Number.isFinite(usage.inputTokens))
         ? allObservedUsages.reduce((sum, usage) => sum + usage.inputTokens, 0)
         : null;
     const totalOutputTokens =
-      allObservedUsages.length > 0 && allObservedUsages.every((usage) => Number.isFinite(usage.outputTokens))
+      allObservedUsages.length === sampleCount && sampleCount > 0 && allObservedUsages.every((usage) => Number.isFinite(usage.outputTokens))
         ? allObservedUsages.reduce((sum, usage) => sum + usage.outputTokens, 0)
         : null;
     const completeCost = usages.length === sampleCount && usages.length > 0;
@@ -654,7 +682,7 @@ export async function compareVariants({
   outJson = 'artifacts/eval-compare.json',
   outMd = 'artifacts/eval-compare.md',
   providerName = 'replay',
-  timeoutMs = 180000,
+  timeoutMs = null,
   saveDb = null,
   baselineLabel = null,
   candidateLabel = null,
@@ -669,7 +697,6 @@ export async function compareVariants({
     fail('EVAL_PROVIDER_INVALID', `Unsupported provider: ${providerName}`);
   }
   finite(repeat, 'repeat', { min: 1, max: 100, integer: true });
-  finite(timeoutMs, 'timeoutMs', { min: 1000, max: 600000, integer: true });
 
   const resolvedAgentDir = agentDir || env.APP_AGENT_DIR || null;
   const catalogue = loadVersionedCatalogue(resolvedAgentDir ? { root: path.resolve(resolvedAgentDir) } : {});
@@ -694,6 +721,25 @@ export async function compareVariants({
     rawRows = parseJsonOrJsonlText(rawText, 'dataset');
   }
   const normalizedDataset = normalizeDatasetRows(rawRows);
+  const explicitTimeout = timeoutMs !== null && timeoutMs !== undefined;
+  const externalConfigured = providerName === 'external' && env.EXTERNAL_AGENT_TIMEOUT_MS !== undefined;
+  const externalTimeoutMs = providerName === 'external'
+    ? externalConfigured
+      ? resolveExternalAgentTimeoutMs(env.EXTERNAL_AGENT_TIMEOUT_MS)
+      : explicitTimeout
+        ? Math.min(parseTrialTimeoutMs(timeoutMs, 'timeoutMs'), MAX_EXTERNAL_AGENT_TIMEOUT_MS)
+        : resolveExternalAgentTimeoutMs(180000)
+    : null;
+  const maxSteps = Math.max(1, ...[baselineVariant, ...(single ? [] : [candidateVariant])]
+    .map((variant) => catalogue.variants[variant].steps.length));
+  const maxRevisions = Math.max(0, ...normalizedDataset.map((row) => row.revisions?.length || 0));
+  const resolvedTimeoutMs = explicitTimeout
+    ? parseTrialTimeoutMs(timeoutMs, 'timeoutMs')
+    : env.EVAL_TRIAL_TIMEOUT_MS !== undefined
+      ? parseTrialTimeoutMs(env.EVAL_TRIAL_TIMEOUT_MS, 'EVAL_TRIAL_TIMEOUT_MS')
+      : externalConfigured
+        ? Math.min(3_600_000, externalTimeoutMs * (maxSteps + maxRevisions))
+        : 180000;
   const datasetSha256 = digest(normalizedDataset);
   const agentId = catalogue.agentId || baselineVariant.split('@')[0];
   const provenance =
@@ -708,7 +754,8 @@ export async function compareVariants({
       dataset: normalizedDataset,
       providerName,
       repeat,
-      timeoutMs,
+      timeoutMs: resolvedTimeoutMs,
+      externalTimeoutMs,
       env,
       providerFactory,
       reviseSimulator,
@@ -772,7 +819,8 @@ export async function compareVariants({
     dataset: normalizedDataset,
     providerName,
     repeat,
-    timeoutMs,
+    timeoutMs: resolvedTimeoutMs,
+    externalTimeoutMs,
     env,
     providerFactory,
     reviseSimulator,
@@ -785,7 +833,8 @@ export async function compareVariants({
     dataset: normalizedDataset,
     providerName,
     repeat,
-    timeoutMs,
+    timeoutMs: resolvedTimeoutMs,
+    externalTimeoutMs,
     env,
     providerFactory,
     reviseSimulator,
@@ -879,6 +928,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         'baseline-label': { type: 'string' },
         'candidate-label': { type: 'string' },
         'git-ref': { type: 'string' },
+        'timeout-ms': { type: 'string' },
         single: { type: 'boolean', default: false },
       },
       strict: true,
@@ -894,6 +944,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       outJson: values['out-json'],
       outMd: values['out-md'],
       providerName: values.provider,
+      timeoutMs: values['timeout-ms'] ?? null,
       saveDb: values['save-db'] || null,
       baselineLabel: values['baseline-label'] || null,
       candidateLabel: values['candidate-label'] || null,
