@@ -36,7 +36,7 @@ export function percentile(values, q = 0.95) {
 
 export function validateCandidate(candidate, { requireLive = false } = {}) {
   nonempty(candidate?.id, 'candidate.id', 100);
-  if (!['fixture', 'live-model', 'external-agent'].includes(candidate.source) || (requireLive && candidate.source !== 'live-model')) fail('EVAL_PROVENANCE_REQUIRED');
+  if (!['fixture', 'replay-fixture', 'live-model', 'external-agent'].includes(candidate.source) || (requireLive && candidate.source !== 'live-model')) fail('EVAL_PROVENANCE_REQUIRED');
   finite(candidate.sampleCount, 'sampleCount', { min: 1, integer: true });
   finite(candidate.accuracy, 'accuracy', { max: 1 }); finite(candidate.coverage, 'coverage', { max: 1 });
   finite(candidate.p95LatencyMs, 'p95LatencyMs'); finite(candidate.costPerValid, 'costPerValid');

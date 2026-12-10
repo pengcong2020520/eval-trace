@@ -1,0 +1,122 @@
+{
+  "schemaVersion": "2.0",
+  "agent": {
+    "id": "short-video-growth",
+    "name": "Short video growth team",
+    "version": "2.0.0"
+  },
+  "role": "role.md",
+  "skills": [
+    {
+      "id": "blueprint-extract",
+      "path": "skills/blueprint-extract/SKILL.md",
+      "required": false
+    },
+    {
+      "id": "clip-qc",
+      "path": "skills/clip-qc/SKILL.md",
+      "required": false
+    },
+    {
+      "id": "variant-generate",
+      "path": "skills/variant-generate/SKILL.md",
+      "required": false
+    },
+    {
+      "id": "growth-diagnose",
+      "path": "skills/growth-diagnose/SKILL.md",
+      "required": false
+    },
+    {
+      "id": "growth-summary",
+      "path": "skills/growth-summary/SKILL.md",
+      "required": false
+    }
+  ],
+  "execution": {
+    "sandbox": "read-only",
+    "approvalPolicy": "never",
+    "nativeShell": false,
+    "nativeFileWrite": false
+  },
+  "tools": [
+    "skill_read",
+    "read_file",
+    "list_files",
+    "write_file"
+  ],
+  "workflow": {
+    "id": "short-video-growth",
+    "steps": [
+      {
+        "id": "strategist",
+        "label": "Strategist · four-shot blueprint",
+        "confirm": true,
+        "writes": [
+          "drafts"
+        ],
+        "checks": [
+          "file-exists",
+          "format"
+        ],
+        "requiredSkills": [
+          "blueprint-extract"
+        ]
+      },
+      {
+        "id": "qc",
+        "label": "Producer · consent and clip QC",
+        "confirm": false,
+        "writes": [
+          "drafts"
+        ],
+        "checks": [
+          "file-exists",
+          "format"
+        ],
+        "requiredSkills": [
+          "clip-qc"
+        ]
+      },
+      {
+        "id": "variants",
+        "label": "Producer · creative variants",
+        "confirm": false,
+        "writes": [
+          "drafts"
+        ],
+        "checks": [
+          "file-exists",
+          "format"
+        ],
+        "requiredSkills": [
+          "variant-generate"
+        ]
+      },
+      {
+        "id": "growth",
+        "label": "Growth · diagnosis and L3 proposal",
+        "confirm": false,
+        "writes": [
+          "outputs"
+        ],
+        "checks": [
+          "file-exists",
+          "format"
+        ],
+        "requiredSkills": [
+          "growth-diagnose",
+          "growth-summary"
+        ]
+      }
+    ]
+  },
+  "scenes": {
+    "quality": {
+      "maxOutputTokens": 8192
+    },
+    "fast": {
+      "maxOutputTokens": 2048
+    }
+  }
+}

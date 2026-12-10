@@ -375,8 +375,9 @@ async function evaluateVariant({
         : null;
     const costPerValid = totalCost !== null && passed > 0 ? totalCost / passed : null;
 
-    const source =
-      providerName === 'replay' ? 'fixture' : providerName === 'native' ? 'live-model' : 'external-agent';
+    const source = providerName === 'external' && allObservedUsages.some((usage) => usage.source === 'replay-fixture')
+      ? 'replay-fixture'
+      : providerName === 'replay' ? 'fixture' : providerName === 'native' ? 'live-model' : 'external-agent';
 
     return {
       variant,
@@ -742,8 +743,8 @@ export async function compareVariants({
         : 180000;
   const datasetSha256 = digest(normalizedDataset);
   const agentId = catalogue.agentId || baselineVariant.split('@')[0];
-  const provenance =
-    providerName === 'replay' ? 'replay-fixture' : providerName === 'native' ? 'live-model' : 'external-agent';
+  const provenanceFor = (...summaries) => providerName === 'replay' || summaries.some((item) => item.source === 'replay-fixture')
+    ? 'replay-fixture' : providerName === 'native' ? 'live-model' : 'external-agent';
 
   if (single) {
     const singleSummary = await evaluateVariant({
@@ -763,7 +764,8 @@ export async function compareVariants({
     const report = {
       schemaVersion: 1,
       kind: 'eval-run',
-      provenance,
+      provenance: provenanceFor(singleSummary),
+      syntheticEvidence: provenanceFor(singleSummary) === 'replay-fixture',
       provider: providerName,
       agentId,
       variant: baselineVariant,
@@ -850,11 +852,13 @@ export async function compareVariants({
     fetchImpl,
   });
   const pareto = buildParetoSummary(baselineSummary, candidateSummary, l2, calibrationData);
+  const provenance = provenanceFor(baselineSummary, candidateSummary);
 
   const report = {
     schemaVersion: 1,
     kind: 'eval-compare',
     provenance,
+    syntheticEvidence: provenance === 'replay-fixture',
     provider: providerName,
     agentId,
     ...(datasetId ? { datasetId } : {}),

@@ -231,7 +231,7 @@ export function taskUsage(turns, taskId, { requireLive = false, variant = null }
 
     pricingSources.add(usage.pricingSource || usage.source);
     if (requireLive && variant && usage.variant !== variant) fail('EVAL_VARIANT_MISMATCH');
-    if (!requireLive && !['handwritten-protocol-fixture', 'native-protocol-fixture', 'live-model', 'external-agent'].includes(usage.source)) {
+    if (!requireLive && !['handwritten-protocol-fixture', 'native-protocol-fixture', 'live-model', 'external-agent', 'replay-fixture'].includes(usage.source)) {
       fail('EVAL_USAGE_SOURCE_INVALID');
     }
 
@@ -263,6 +263,7 @@ export function taskUsage(turns, taskId, { requireLive = false, variant = null }
   if (economicCost !== null) finite(economicCost, 'economic model cost');
   const observedSource = new Set(actual.map((turn) => turn.usage.source));
   const external = !requireLive && observedSource.size === 1 && observedSource.has('external-agent');
+  const replayFixture = !requireLive && observedSource.has('replay-fixture');
 
   return {
     estimatedCost: cost,
@@ -273,7 +274,7 @@ export function taskUsage(turns, taskId, { requireLive = false, variant = null }
     cachedInputTokens: tokensComplete ? cachedInputTokens : null,
     reasoningTokens: tokensComplete ? reasoningTokens : null,
     telemetry: telemetryComplete ? { requests } : null,
-    source: requireLive ? 'live-model' : external ? 'external-agent' : 'fixture',
+    source: requireLive ? 'live-model' : external ? 'external-agent' : replayFixture ? 'replay-fixture' : 'fixture',
     pricingSources: [...pricingSources],
     costBasis: requireLive ? 'configured-model-rate-estimate' : external ? 'external-agent-reported' : 'fixture',
     economicCost,

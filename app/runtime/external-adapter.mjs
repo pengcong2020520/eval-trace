@@ -402,7 +402,7 @@ export function createExternalAdapter({ url = null, command = null, catalogue = 
         if (!result || typeof result.text !== 'string' || !result.text.trim() || Buffer.byteLength(result.text) > 256 * 1024 ||
             (result.tools !== undefined && !Array.isArray(result.tools)) || (result.usage !== undefined && (!result.usage || typeof result.usage !== 'object')))
           throw error('EXTERNAL_AGENT_RESPONSE_INVALID');
-        const usage = result.usage ? { ...result.usage, source: 'external-agent' } : null;
+        const usage = result.usage ? { ...result.usage, source: result.usage.source === 'replay-fixture' ? 'replay-fixture' : 'external-agent' } : null;
         const endMs = Date.now();
         input.observationContext?.child({ name: 'invoke-external-agent', startMs, endMs, status: 'OK', attributes: {
           'external.transport': url ? 'webhook' : 'cli', 'external.agent.hash': descriptor.hash, 'external.input.sha256': sha256(JSON.stringify(payload)),
