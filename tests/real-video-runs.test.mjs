@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import os from 'node:os';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { createApplication } from '../app/server/application.mjs';
 import { createReplayProvider } from '../app/runtime/replay-provider.mjs';
-import { MAX_COVER_BYTES, validateRealVideoRun } from '../app/server/real-video-runs.mjs';
+import { MAX_COVER_BYTES, STAGING_TTL_MS, validateRealVideoRun } from '../app/server/real-video-runs.mjs';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const schema = JSON.parse(await readFile(new URL('../docs/reference/real-video-run-v1.schema.json', import.meta.url), 'utf8'));
@@ -38,6 +40,7 @@ function fixtureBuffers() {
 }
 function clone(value) { return structuredClone(value); }
 function rejects(value) { assert.throws(() => validateRealVideoRun(value), { code: 'INVALID_VIDEO_MANIFEST' }); }
+async function exists(file) { try { await stat(file); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } }
 
 test('real-video-run/v1 accepts a complete manifest and rejects unsafe refs, missing evidence, and unknown cost as zero', () => {
   const { mp4, cover } = fixtureBuffers();
@@ -56,6 +59,24 @@ test('real-video-run/v1 accepts a complete manifest and rejects unsafe refs, mis
   assert.equal(validateSchema(unknownAsZero), false);
   const missingQcRaw = clone(good); delete missingQcRaw.variants[0].qc[0].rawValue; rejects(missingQcRaw);
   assert.equal(validateSchema(missingQcRaw), false);
+  const nullPass = clone(good); nullPass.variants[0].qc[0].rawValue = null; rejects(nullPass);
+  assert.equal(validateSchema(nullPass), false);
+  const nullBlock = clone(nullPass); nullBlock.variants[0].qc[0].verdict = 'BLOCK';
+  assert.equal(validateSchema(nullBlock), true, JSON.stringify(validateSchema.errors));
+  assert.equal(validateRealVideoRun(nullBlock), nullBlock);
+  const longAllowedId = clone(good); longAllowedId.variants[0].artifacts.cover.id = `artifacts/${'a'.repeat(128)}.jpeg`;
+  longAllowedId.variants[0].artifacts.cover.mime = 'image/jpeg';
+  assert.equal(validateSchema(longAllowedId), true, JSON.stringify(validateSchema.errors));
+  assert.equal(validateRealVideoRun(longAllowedId), longAllowedId);
+  const longRejectedId = clone(longAllowedId); longRejectedId.variants[0].artifacts.cover.id = `artifacts/${'a'.repeat(129)}.jpeg`;
+  rejects(longRejectedId); assert.equal(validateSchema(longRejectedId), false);
+  const ordinaryChinese = clone(good);
+  ordinaryChinese.variants[0].edlSummary.summary = '开头：00:03-00:08，镜头占比 65%，保留原声（不加配乐）。';
+  assert.equal(validateRealVideoRun(ordinaryChinese), ordinaryChinese);
+  for (const unsafe of ['镜头：/Users/example/private.mp4', '镜头（/home/runner/clip.mp4）',
+    '口播 password=sample-value', '说明 token: abc123', '来源 C:/Users/example/clip.mp4', '来源 C:\\Users\\example\\clip.mp4']) {
+    const bad = clone(good); bad.variants[0].edlSummary.summary = unsafe; rejects(bad);
+  }
   const hugeCover = clone(good); hugeCover.variants[0].artifacts.cover.bytes = MAX_COVER_BYTES + 1; rejects(hugeCover);
 });
 
@@ -67,7 +88,11 @@ async function setup(t) {
   assert.equal(ffmpeg.status, 0, ffmpeg.stderr || ffmpeg.error?.message);
   const cover = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', videoPath, '-frames:v', '1', '-y', coverPath], { encoding: 'utf8' });
   assert.equal(cover.status, 0, cover.stderr || cover.error?.message);
-  const mp4 = await readFile(videoPath), png = await readFile(coverPath);
+  const generatedMp4 = await readFile(videoPath), png = await readFile(coverPath);
+  // A valid trailing MP4 free box crosses several 64 KiB hash/copy chunks.
+  const freeBox = Buffer.alloc(128 * 1024 + 8);
+  freeBox.writeUInt32BE(freeBox.length, 0); freeBox.write('free', 4, 'ascii');
+  const mp4 = Buffer.concat([generatedMp4, freeBox]);
   const app = createApplication({ dataDir: dir, provider: createReplayProvider(), evaluationJobs: null });
   await app.listen(0);
   t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
@@ -102,6 +127,8 @@ test('admin import copies ffmpeg testsrc media, preserves video variants in comp
   const importedText = await imported.text();
   assert.equal(imported.status, 201, importedText);
   assert.equal(JSON.parse(importedText).provenance, 'protocol-fixture');
+  assert.equal(await exists(path.join(dir, 'real-video-media', 'staging', sha(mp4))), false);
+  assert.equal(await exists(path.join(dir, 'real-video-media', 'staging', sha(png))), false);
   const mediaUrl = `${app.baseUrl}/admin/evals/video-media/${sha(mp4)}`;
   assert.equal((await fetch(mediaUrl)).status, 401);
   assert.equal((await fetch(mediaUrl, { headers: headers(alice) })).status, 403);
@@ -130,6 +157,7 @@ test('admin import copies ffmpeg testsrc media, preserves video variants in comp
   const head = await fetch(mediaUrl, { method: 'HEAD', headers: headers(admin) });
   assert.equal(head.status, 200);
   assert.equal(Number(head.headers.get('content-length')), mp4.length);
+  assert.equal((await head.arrayBuffer()).byteLength, 0);
 
   const next = manifest(mp4, png, 'synthetic-video-2');
   next.variants[0].edlSummary.summary = 'A second synthetic description.';
@@ -173,5 +201,87 @@ test('video import and upload reject missing bytes, paths, URLs, unauthenticated
   const wrongDigest = await fetch(`${app.baseUrl}/admin/evals/video-media/staging/${'f'.repeat(64)}`, {
     method: 'PUT', headers: headers(admin, { 'content-type': 'video/mp4' }), body: mp4,
   });
-  assert.equal(wrongDigest.status, 400);
+  assert.equal(wrongDigest.status, 409);
+});
+
+test('failed imports remove staging and unbound objects, while age cleanup removes abandoned uploads', async (t) => {
+  const { app, dir, mp4, png, admin } = await setup(t);
+  const staging = path.join(dir, 'real-video-media', 'staging');
+  const objects = path.join(dir, 'real-video-media', 'objects');
+  assert.equal((await upload(app.baseUrl, admin, mp4, 'video/mp4')).status, 201);
+  const failed = await importRun(app.baseUrl, admin, manifest(mp4, png));
+  assert.equal(failed.status, 404);
+  assert.equal(await exists(path.join(staging, sha(mp4))), false);
+  assert.equal(await exists(path.join(objects, sha(mp4))), false);
+
+  assert.equal((await upload(app.baseUrl, admin, png, 'image/png')).status, 201);
+  const old = new Date(Date.now() - STAGING_TTL_MS - 1000);
+  await utimes(path.join(staging, sha(png)), old, old);
+  assert.equal((await upload(app.baseUrl, admin, mp4, 'video/mp4')).status, 201);
+  assert.equal(await exists(path.join(staging, sha(png))), false);
+});
+
+test('a database import rollback collects every copied but unbound media object', async (t) => {
+  const { app, dir, mp4, png, admin } = await setup(t);
+  assert.equal((await upload(app.baseUrl, admin, mp4, 'video/mp4')).status, 201);
+  assert.equal((await upload(app.baseUrl, admin, png, 'image/png')).status, 201);
+  const db = new DatabaseSync(path.join(dir, 'eval-trace.sqlite'));
+  try { db.exec("CREATE TRIGGER reject_fixture_video BEFORE INSERT ON eval_run_records WHEN NEW.id='synthetic-video-1' BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END"); }
+  finally { db.close(); }
+  const rejected = await importRun(app.baseUrl, admin, manifest(mp4, png));
+  assert.equal(rejected.status, 500);
+  for (const digest of [sha(mp4), sha(png)]) {
+    assert.equal(await exists(path.join(dir, 'real-video-media', 'staging', digest)), false);
+    assert.equal(await exists(path.join(dir, 'real-video-media', 'objects', digest)), false);
+  }
+  const list = await fetch(`${app.baseUrl}/admin/evals/runs`, { headers: headers(admin) });
+  assert.equal((await list.json()).runs.some((run) => run.id === 'synthetic-video-1'), false);
+});
+
+test('startup reconciles an unbound object and expired staged upload after interruption', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'eval-video-restart-'));
+  const staging = path.join(dir, 'real-video-media', 'staging');
+  const objects = path.join(dir, 'real-video-media', 'objects');
+  await mkdir(staging, { recursive: true }); await mkdir(objects, { recursive: true });
+  const stale = path.join(staging, 'a'.repeat(64)), orphan = path.join(objects, 'b'.repeat(64));
+  const interruptedCopy = path.join(objects, `${'c'.repeat(64)}.00000000-0000-0000-0000-000000000000.tmp`);
+  await writeFile(stale, 'old stage'); await writeFile(orphan, 'unbound object'); await writeFile(interruptedCopy, 'partial copy');
+  const old = new Date(Date.now() - STAGING_TTL_MS - 1000);
+  await utimes(stale, old, old);
+  const app = createApplication({ dataDir: dir, provider: createReplayProvider(), evaluationJobs: null });
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
+  await app.listen(0);
+  assert.equal(await exists(stale), false);
+  assert.equal(await exists(orphan), false);
+  assert.equal(await exists(interruptedCopy), false);
+});
+
+test('upload streaming permits two active requests and rejects a third until they complete', async (t) => {
+  const { app, dir, mp4, png, admin } = await setup(t);
+  const url = `${app.baseUrl}/admin/evals/video-media/staging/${sha(mp4)}`;
+  const held = () => {
+    const req = httpRequest(url, { method: 'PUT', headers: headers(admin, { 'content-type': 'video/mp4' }) });
+    const response = new Promise((resolve, reject) => {
+      req.on('response', (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+      req.on('error', reject);
+    });
+    req.write(mp4.subarray(0, 12));
+    t.after(() => req.destroy());
+    return { finish: () => req.end(mp4.subarray(12)), response };
+  };
+  const first = held(), second = held();
+  const staging = path.join(dir, 'real-video-media', 'staging');
+  let temporaryCount = 0;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    temporaryCount = (await readdir(staging).catch((error) => error.code === 'ENOENT' ? [] : Promise.reject(error))).filter((name) => name.endsWith('.tmp')).length;
+    if (temporaryCount === 2) break;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(temporaryCount, 2);
+  const third = await upload(app.baseUrl, admin, mp4, 'video/mp4');
+  assert.equal(third.status, 429);
+  assert.equal((await importRun(app.baseUrl, admin, manifest(mp4, png))).status, 409);
+  first.finish(); second.finish();
+  assert.deepEqual(await Promise.all([first.response, second.response]), [201, 201]);
+  assert.equal((await upload(app.baseUrl, admin, png, 'image/png')).status, 201);
 });

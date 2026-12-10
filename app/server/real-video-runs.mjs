@@ -1,15 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 
 export const MAX_VIDEO_BYTES = 64 * 1024 * 1024;
 export const MAX_COVER_BYTES = 8 * 1024 * 1024;
+export const MAX_CONCURRENT_VIDEO_UPLOADS = 2;
+export const STAGING_TTL_MS = 24 * 60 * 60 * 1000;
+const HASH_CHUNK_BYTES = 64 * 1024;
 const MIME = new Set(['video/mp4', 'image/jpeg', 'image/png']);
 const SHA = /^[a-f0-9]{64}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ARTIFACT_ID = /^artifacts\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(mp4|jpe?g|png)$/;
 const MODEL_ID = /^(?!.*:\/\/)[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}$/;
-const UNSAFE_TEXT = /(?:https?:\/\/|file:\/\/|(?:^|\s)(?:\/|~\/|[A-Za-z]:[\\/])|\.\.[\\/]|[\\]|\b(?:Bearer\s+|api[_-]?key\s*[:=]|sk-[A-Za-z0-9_-]{12,}))/i;
+const UNSAFE_TEXT = /(?:https?:\/\/|file:\/\/|(?:^|[\s:：,，.。;；、(（\[【{「『])(?:\/|~\/)|[A-Za-z]:[\\/]|\.\.[\\/]|\\|\b(?:Bearer\s+|(?:password|passwd|secret|api[-_]?key|(?:access|refresh|auth)[-_]?token|token)\s*[:=：]\s*|sk-[A-Za-z0-9_-]{8,}))/iu;
 
 function fail(status, code, message = code) {
   throw Object.assign(new Error(message), { status, code });
@@ -103,6 +108,7 @@ export function validateRealVideoRun(value) {
       }
       if (result.unit !== undefined) id(result.unit, `${where}.qc[${j}].unit`);
       if (!['PASS', 'BLOCK'].includes(result.verdict)) invalid(`${where}.qc[${j}].verdict`);
+      if (result.verdict === 'PASS' && result.rawValue === null) invalid(`${where}.qc[${j}].rawValue`);
       qcIds.push(`${variant.variantId}:${result.id}`);
     }
     object(variant.cost, ['amount', 'currency', 'cost_source', 'inputTokens', 'outputTokens'],
@@ -146,16 +152,99 @@ async function mediaDirs(dataDir) {
   }
   return { staging, objects };
 }
+async function writeChunk(file, chunk) {
+  let written = 0;
+  while (written < chunk.length) {
+    const result = await file.write(chunk, written, chunk.length - written);
+    if (!result.bytesWritten) fail(500, 'MEDIA_WRITE_FAILED');
+    written += result.bytesWritten;
+  }
+}
+async function hashFile(file, size, copyTo = null) {
+  const hash = createHash('sha256');
+  const buffer = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+  const prefix = Buffer.alloc(12);
+  let position = 0, prefixBytes = 0;
+  while (position < size) {
+    const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, size - position), position);
+    if (!bytesRead) fail(409, 'MEDIA_INTEGRITY_FAILED');
+    const chunk = buffer.subarray(0, bytesRead);
+    hash.update(chunk);
+    if (prefixBytes < prefix.length) {
+      prefixBytes += chunk.copy(prefix, prefixBytes, 0, prefix.length - prefixBytes);
+    }
+    if (copyTo) await writeChunk(copyTo, chunk);
+    position += bytesRead;
+  }
+  return { sha256: hash.digest('hex'), mime: sniff(prefix.subarray(0, prefixBytes)) };
+}
+async function openMedia(file, expected, verify = true) {
+  let handle;
+  try { handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    if (error.code === 'ELOOP') fail(400, 'MEDIA_PATH_REJECTED');
+    throw error;
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) fail(400, 'MEDIA_PATH_REJECTED');
+    if (stat.size > MAX_VIDEO_BYTES || stat.size !== expected.bytes) fail(400, 'MEDIA_SIZE_MISMATCH');
+    if (verify) {
+      const actual = await hashFile(handle, stat.size);
+      if (actual.sha256 !== expected.sha256 || actual.mime !== expected.mime) fail(409, 'MEDIA_INTEGRITY_FAILED');
+    }
+    return { handle, size: stat.size };
+  } catch (error) { await handle.close(); throw error; }
+}
 async function verifiedFile(file, expected) {
-  let stat;
-  try { stat = await lstat(file); }
-  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-  if (!stat.isFile() || stat.isSymbolicLink()) fail(400, 'MEDIA_PATH_REJECTED');
-  if (stat.size > MAX_VIDEO_BYTES || (expected && stat.size !== expected.bytes)) fail(400, 'MEDIA_SIZE_MISMATCH');
-  const bytes = await readFile(file);
-  if (bytes.length > MAX_VIDEO_BYTES || bytes.length !== expected.bytes) fail(400, 'MEDIA_SIZE_MISMATCH');
-  if (digest(bytes) !== expected.sha256 || sniff(bytes) !== expected.mime) fail(409, 'MEDIA_INTEGRITY_FAILED');
-  return bytes;
+  const opened = await openMedia(file, expected);
+  if (!opened) return false;
+  await opened.handle.close();
+  return true;
+}
+async function copyVerifiedObject(staged, objects, ref) {
+  const source = await openMedia(path.join(staged, ref.sha256), ref, false);
+  if (!source) fail(404, 'MEDIA_NOT_STAGED');
+  const target = path.join(objects, ref.sha256);
+  const temporary = path.join(objects, `${ref.sha256}.${randomUUID()}.tmp`);
+  let output;
+  try {
+    output = await open(temporary, 'wx', 0o600);
+    const actual = await hashFile(source.handle, source.size, output);
+    if (actual.sha256 !== ref.sha256 || actual.mime !== ref.mime) fail(409, 'MEDIA_INTEGRITY_FAILED');
+    await output.close(); output = null;
+    await rename(temporary, target);
+  } finally {
+    await source.handle.close();
+    if (output) await output.close();
+    await rm(temporary, { force: true });
+  }
+}
+
+async function cleanupAbandonedVideoStaging(dataDir, now = Date.now()) {
+  const { staging } = await mediaDirs(dataDir);
+  for (const name of await readdir(staging)) {
+    if (!SHA.test(name) && !/^[a-f0-9]{64}\.[a-f0-9-]+\.tmp$/.test(name)) continue;
+    const file = path.join(staging, name);
+    let stat;
+    try { stat = await lstat(file); }
+    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    if (stat.mtimeMs <= now - STAGING_TTL_MS) await rm(file, { force: true });
+  }
+}
+async function collectOrphanObjects(db, objects) {
+  const bound = new Set(db.prepare('SELECT DISTINCT sha256 FROM real_video_media').all().map((row) => row.sha256));
+  for (const name of await readdir(objects)) {
+    if ((SHA.test(name) && !bound.has(name)) || /^[a-f0-9]{64}\.[a-f0-9-]+\.tmp$/.test(name)) {
+      await rm(path.join(objects, name), { force: true });
+    }
+  }
+}
+export async function reconcileRealVideoMedia(db, dataDir, now = Date.now()) {
+  const { objects } = await mediaDirs(dataDir);
+  await cleanupAbandonedVideoStaging(dataDir, now);
+  await collectOrphanObjects(db, objects);
 }
 
 /** Stage a raw file under a digest only; no client-supplied path reaches the filesystem. */
@@ -167,25 +256,31 @@ export async function stageRealVideoMedia(dataDir, req, sha256) {
   const declared = req.headers['content-length'] === undefined ? null : Number(req.headers['content-length']);
   if (declared !== null && (!Number.isSafeInteger(declared) || declared < 1)) fail(400, 'INVALID_MEDIA_LENGTH');
   if (declared > cap) fail(413, 'MEDIA_TOO_LARGE');
-  const chunks = []; let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > cap) fail(413, 'MEDIA_TOO_LARGE');
-    chunks.push(chunk);
-  }
-  if (!size || (declared !== null && size !== declared)) fail(400, 'INVALID_MEDIA_LENGTH');
-  const bytes = Buffer.concat(chunks, size);
-  if (digest(bytes) !== sha256) fail(400, 'MEDIA_SHA_MISMATCH');
-  if (sniff(bytes) !== mime) fail(415, 'MEDIA_MIME_MISMATCH');
   const { staging } = await mediaDirs(dataDir);
+  await cleanupAbandonedVideoStaging(dataDir);
   const target = path.join(staging, sha256);
-  const prior = await verifiedFile(target, { sha256, bytes: size, mime });
-  if (prior) return { sha256, bytes: size, mime, staged: true };
   const temporary = path.join(staging, `${sha256}.${randomUUID()}.tmp`);
+  let file, size = 0, prefixBytes = 0;
+  const hash = createHash('sha256'), prefix = Buffer.alloc(12);
   try {
-    await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
+    file = await open(temporary, 'wx', 0o600);
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > cap) fail(413, 'MEDIA_TOO_LARGE');
+      hash.update(chunk);
+      if (prefixBytes < prefix.length) prefixBytes += chunk.copy(prefix, prefixBytes, 0, prefix.length - prefixBytes);
+      await writeChunk(file, chunk);
+    }
+    if (!size || (declared !== null && size !== declared)) fail(400, 'INVALID_MEDIA_LENGTH');
+    if (hash.digest('hex') !== sha256) fail(409, 'MEDIA_SHA_MISMATCH');
+    if (sniff(prefix.subarray(0, prefixBytes)) !== mime) fail(415, 'MEDIA_MIME_MISMATCH');
+    await file.close(); file = null;
+    if (await verifiedFile(target, { sha256, bytes: size, mime })) return { sha256, bytes: size, mime, staged: true };
     await rename(temporary, target);
-  } finally { await rm(temporary, { force: true }); }
+  } finally {
+    if (file) await file.close();
+    await rm(temporary, { force: true });
+  }
   return { sha256, bytes: size, mime, staged: true };
 }
 
@@ -204,12 +299,25 @@ export function ensureRealVideoSchema(db) {
 
 /** Copy verified staged media into the owned store, then commit a comparison run and media bindings. */
 export async function importRealVideoRun(db, dataDir, platform, user, rawManifest, now = Date.now()) {
+  const { staging, objects } = await mediaDirs(dataDir);
+  const stageShas = new Set();
+  if (Array.isArray(rawManifest?.variants)) for (const variant of rawManifest.variants) {
+    for (const ref of Object.values(variant?.artifacts || {})) if (SHA.test(ref?.sha256 || '')) stageShas.add(ref.sha256);
+  }
+  try {
+    await cleanupAbandonedVideoStaging(dataDir, now);
+    return await commitRealVideoRun(db, staging, objects, platform, user, rawManifest, now);
+  } finally {
+    await Promise.allSettled([...stageShas].map((sha256) => rm(path.join(staging, sha256), { force: true })));
+    await collectOrphanObjects(db, objects);
+  }
+}
+async function commitRealVideoRun(db, staging, objects, platform, user, rawManifest, now) {
   const manifest = validateRealVideoRun(rawManifest);
   if (platform?.redactor && JSON.stringify(platform.redactor.object(manifest)) !== JSON.stringify(manifest)) {
     fail(400, 'VIDEO_MANIFEST_SENSITIVE', 'Manifest contains sensitive text; redact it at the producer before import.');
   }
   if (db.prepare('SELECT id FROM eval_run_records WHERE id=?').get(manifest.runId)) fail(409, 'EVAL_RUN_EXISTS');
-  const { staging, objects } = await mediaDirs(dataDir);
   const refs = new Map();
   for (const variant of manifest.variants) for (const ref of Object.values(variant.artifacts)) {
     const prior = refs.get(ref.sha256);
@@ -219,13 +327,7 @@ export async function importRealVideoRun(db, dataDir, platform, user, rawManifes
   for (const ref of refs.values()) {
     const target = path.join(objects, ref.sha256);
     if (await verifiedFile(target, ref)) continue;
-    const bytes = await verifiedFile(path.join(staging, ref.sha256), ref);
-    if (!bytes) fail(404, 'MEDIA_NOT_STAGED');
-    const temporary = path.join(objects, `${ref.sha256}.${randomUUID()}.tmp`);
-    try {
-      await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
-      await rename(temporary, target);
-    } finally { await rm(temporary, { force: true }); }
+    await copyVerifiedObject(staging, objects, ref);
   }
   const passed = manifest.variants.every((variant) => variant.qc.every((result) => result.verdict === 'PASS'));
   const costs = manifest.variants.map((variant) => variant.cost);
@@ -290,23 +392,26 @@ function parseRange(header, size) {
   return { start, end };
 }
 
-/** Serve only committed media, after checking the whole object's SHA on each request. */
+/** Stream committed media after a bounded-memory SHA check; HEAD only reads metadata. */
 export async function serveRealVideoMedia(db, dataDir, sha256, rangeHeader, res, head = false) {
   if (!SHA.test(sha256)) fail(404, 'MEDIA_NOT_FOUND');
   const ref = db.prepare('SELECT sha256,mime,bytes FROM real_video_media WHERE sha256=? LIMIT 1').get(sha256);
   if (!ref) fail(404, 'MEDIA_NOT_FOUND');
   const { objects } = await mediaDirs(dataDir);
-  const bytes = await verifiedFile(path.join(objects, sha256), ref);
-  if (!bytes) fail(404, 'MEDIA_NOT_FOUND');
-  const range = parseRange(rangeHeader, bytes.length);
-  res.setHeader('accept-ranges', 'bytes');
-  res.setHeader('cache-control', 'no-store');
-  if (range === false) {
-    res.setHeader('content-range', `bytes */${bytes.length}`);
-    fail(416, 'INVALID_MEDIA_RANGE');
-  }
-  const start = range?.start ?? 0, end = range?.end ?? bytes.length - 1;
-  if (range) res.setHeader('content-range', `bytes ${start}-${end}/${bytes.length}`);
-  res.writeHead(range ? 206 : 200, { 'content-type': ref.mime, 'content-length': end - start + 1 });
-  res.end(head ? undefined : bytes.subarray(start, end + 1));
+  const opened = await openMedia(path.join(objects, sha256), ref, !head);
+  if (!opened) fail(404, 'MEDIA_NOT_FOUND');
+  try {
+    const range = parseRange(rangeHeader, opened.size);
+    res.setHeader('accept-ranges', 'bytes');
+    res.setHeader('cache-control', 'no-store');
+    if (range === false) {
+      res.setHeader('content-range', `bytes */${opened.size}`);
+      fail(416, 'INVALID_MEDIA_RANGE');
+    }
+    const start = range?.start ?? 0, end = range?.end ?? opened.size - 1;
+    if (range) res.setHeader('content-range', `bytes ${start}-${end}/${opened.size}`);
+    res.writeHead(range ? 206 : 200, { 'content-type': ref.mime, 'content-length': end - start + 1 });
+    if (head) res.end();
+    else await pipeline(opened.handle.createReadStream({ start, end, autoClose: false }), res);
+  } finally { await opened.handle.close(); }
 }

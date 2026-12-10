@@ -62,6 +62,7 @@
             "items": {
               "type": "object", "additionalProperties": false,
               "required": ["id", "rawValue", "verdict"],
+              "not": { "properties": { "verdict": { "const": "PASS" }, "rawValue": { "type": "null" } } },
               "properties": {
                 "id": { "$ref": "#/$defs/id" },
                 "rawValue": { "anyOf": [{ "type": "number" }, { "type": "string", "minLength": 1, "maxLength": 160 }, { "type": "boolean" }, { "type": "null" }] },
@@ -101,7 +102,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["id", "sha256", "bytes", "mime", "width", "height"],
       "properties": {
-        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^artifacts/[A-Za-z0-9][A-Za-z0-9._-]*\\.(mp4|jpg|jpeg|png)$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 143, "pattern": "^artifacts/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.(mp4|jpg|jpeg|png)$" },
         "sha256": { "$ref": "#/$defs/sha256" },
         "bytes": { "type": "integer", "minimum": 1, "maximum": 67108864 },
         "mime": { "enum": ["video/mp4", "image/jpeg", "image/png"] },
