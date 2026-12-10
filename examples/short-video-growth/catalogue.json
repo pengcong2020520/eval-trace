@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "2.0",
+  "agentId": "short-video-growth",
+  "stable": "short-video-growth@1.0.0",
+  "candidate": "short-video-growth@2.0.0",
+  "variants": {
+    "short-video-growth@1.0.0": "variants/v1/agent.json",
+    "short-video-growth@2.0.0": "variants/v2/agent.json"
+  }
+}

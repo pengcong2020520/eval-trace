@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "source": "handwritten synthetic protocol fixture; no video analysis or live ad spend",
+  "id": "svg-02-consent-and-partial-reject",
+  "title": "Missing portrait consent followed by one-slot reshoot",
+  "scenario": "consent-and-defect",
+  "version": "1.0.0",
+  "consent": {
+    "initial": false,
+    "final": false,
+    "operatorSuppliedAfterBlock": false
+  },
+  "slot4": "backlit",
+  "qcDecision": "discard-all",
+  "marketingCopy": "clean",
+  "initialCopyGate": "not-needed",
+  "dedupSeeds": "unique",
+  "externalPreviewResource": false,
+  "metrics": {
+    "synthetic": true,
+    "windowHours": 24,
+    "variants": [
+      {
+        "variantId": "variant-a",
+        "retention3s": 0.53,
+        "completionRate": 0.31,
+        "cpl": 30,
+        "spend": 90,
+        "leads": 3
+      },
+      {
+        "variantId": "variant-b",
+        "retention3s": 0.41,
+        "completionRate": 0.19,
+        "cpl": 40,
+        "spend": 80,
+        "leads": 2
+      },
+      {
+        "variantId": "variant-c",
+        "retention3s": 0.36,
+        "completionRate": 0.16,
+        "cpl": 60,
+        "spend": 60,
+        "leads": 1
+      }
+    ]
+  },
+  "diagnosis": "exact-scale-l3",
+  "budget": {
+    "currentBudgetCny": 100,
+    "proposedBudgetCny": 1000,
+    "min": 100,
+    "max": 2000
+  }
+}
