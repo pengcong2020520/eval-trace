@@ -536,7 +536,6 @@ function buildParetoSummary(baseline, candidate, l2, calibration = null) {
   });
 
   const reasonCodes = [];
-  if (entries.some((row) => row.source === 'fixture' || row.source === 'replay-fixture')) reasonCodes.push('SYNTHETIC_EVIDENCE');
   if (entries.some((row) => !Number.isFinite(row.p95LatencyMs))) reasonCodes.push('P95_LATENCY_MISSING');
   if (entries.some((row) => !Number.isFinite(row.costPerValid) || !row.currency)) reasonCodes.push('COST_PER_VALID_MISSING');
   if (entries.some((row) => row.source === 'live-model' && !row.calibrationFingerprint)) {

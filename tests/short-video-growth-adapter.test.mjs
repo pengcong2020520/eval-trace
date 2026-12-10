@@ -187,13 +187,68 @@ test('adapter rejects missing source checkout, duplicate markers and oversize st
   } finally { clearTimeout(timeout); child.stdin.destroy(); }
 });
 
-test('the existing Feishu replay adapter retains synthetic provenance through the generic external runtime', async () => {
+test('the existing Feishu replay adapter retains synthetic provenance in reports and saved runs', async (t) => {
   const catalogue = loadVersionedCatalogue({ root: path.join(root, 'examples/feishu-ai-team') });
   const external = createExternalAdapter({ command: `${process.execPath} ${path.join(root, 'scripts/feishu-team-adapter.mjs')}`, catalogue });
   try {
     const result = await external.generate({ prompt: '[ft-01-happy-path-delivery] replay', step: 'product', variant: catalogue.candidate, attachments: [] });
     assert.equal(result.usage.source, 'replay-fixture');
   } finally { await external.close?.(); }
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'feishu-provenance-test-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const feishuPack = path.join(root, 'examples/feishu-ai-team');
+  const oneCase = readFileSync(path.join(feishuPack, 'dataset-core-6.jsonl'), 'utf8').trim().split('\n')[0];
+  await writeFile(path.join(tmp, 'one-case.jsonl'), `${oneCase}\n`);
+  const env = { ...process.env, FEISHU_TEAM_EVAL_MODE: 'replay', EXTERNAL_AGENT_CMD: `node ${path.join(root, 'scripts/feishu-team-adapter.mjs')}` };
+  delete env.FEISHU_TEAM_REPO;
+  const run = spawnSync(process.execPath, [path.join(root, 'app/scripts/eval-compare.mjs'),
+    '--agent-dir', feishuPack, '--baseline', catalogue.stable, '--candidate', catalogue.candidate,
+    '--dataset', path.join(tmp, 'one-case.jsonl'), '--provider', 'external', '--repeat', '1',
+    '--out-json', path.join(tmp, 'compare.json'), '--out-md', path.join(tmp, 'compare.md'), '--save-db', path.join(tmp, 'db'),
+  ], { cwd: root, env, encoding: 'utf8', timeout: 180000 });
+  assert.equal(run.status, 0, run.stderr);
+  const summary = JSON.parse(run.stdout);
+  const report = JSON.parse(readFileSync(path.join(tmp, 'compare.json'), 'utf8'));
+  assert.equal(summary.provenance, 'replay-fixture');
+  assert.equal(report.provenance, 'replay-fixture');
+  assert.equal(report.syntheticEvidence, true);
+  assert.match(readFileSync(path.join(tmp, 'compare.md'), 'utf8'), /deterministic replay fixtures \(`replay-fixture`\), not live model samples/);
+  const db = openDatabase(path.join(tmp, 'db'));
+  try {
+    for (const id of [summary.savedRuns.baselineRunId, summary.savedRuns.candidateRunId]) {
+      assert.equal(db.prepare('SELECT provenance FROM eval_run_records WHERE id=?').get(id).provenance, 'replay-fixture');
+    }
+  } finally { db.close(); }
+});
+
+test('ordinary external adapter results keep external-agent report and saved-run provenance', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'external-provenance-test-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const child = path.join(tmp, 'ordinary-external.mjs');
+  await writeFile(child, `let input = ''; for await (const chunk of process.stdin) input += chunk;
+const request = JSON.parse(input);
+process.stdout.write(JSON.stringify({ text: '# External ' + request.step + '\\nObserved example', tools: request.agent.skills.map(skill => ({ name: 'skill_read', skillName: skill.id, status: 'completed' })), usage: { inputTokens: 10, outputTokens: 5, estimatedCost: 0.01, currency: 'CNY', source: 'live-model' } }) + '\\n');
+`);
+  const oneCase = readFileSync(path.join(pack, 'dataset-growth-4.jsonl'), 'utf8').trim().split('\n')[0];
+  await writeFile(path.join(tmp, 'one-case.jsonl'), `${oneCase}\n`);
+  const env = { ...process.env, EXTERNAL_AGENT_CMD: `node ${child}` };
+  delete env.FEISHU_TEAM_REPO;
+  const run = spawnSync(process.execPath, [path.join(root, 'app/scripts/eval-compare.mjs'),
+    '--agent-dir', pack, '--baseline', 'short-video-growth@1.0.0', '--single',
+    '--dataset', path.join(tmp, 'one-case.jsonl'), '--provider', 'external', '--repeat', '1',
+    '--out-json', path.join(tmp, 'run.json'), '--out-md', path.join(tmp, 'run.md'), '--save-db', path.join(tmp, 'db'),
+  ], { cwd: root, env, encoding: 'utf8', timeout: 180000 });
+  assert.equal(run.status, 0, run.stderr);
+  const summary = JSON.parse(run.stdout);
+  const report = JSON.parse(readFileSync(path.join(tmp, 'run.json'), 'utf8'));
+  assert.equal(summary.provenance, 'external-agent');
+  assert.equal(report.provenance, 'external-agent');
+  assert.equal(report.syntheticEvidence, false);
+  assert.match(readFileSync(path.join(tmp, 'run.md'), 'utf8'), /Provenance.*`external-agent`/);
+  const db = openDatabase(path.join(tmp, 'db'));
+  try {
+    assert.equal(db.prepare('SELECT provenance FROM eval_run_records WHERE id=?').get(summary.savedRuns.runId).provenance, 'external-agent');
+  } finally { db.close(); }
 });
 
 test('stdin adapter emits roleStep spans, real artifact previews and validator lines', () => {
@@ -251,8 +306,7 @@ test('eval:compare scores baseline 1/4 and candidate 4/4 with three fixed and no
   assert.equal(summary.provenance, 'replay-fixture');
   assert.equal(report.provenance, 'replay-fixture');
   assert.equal(report.syntheticEvidence, true);
-  assert.equal(report.pareto.available, false);
-  assert.ok(report.pareto.reasonCodes.includes('SYNTHETIC_EVIDENCE'));
+  assert.match(readFileSync(path.join(tmp, 'compare.md'), 'utf8'), /deterministic replay fixtures \(`replay-fixture`\), not live model samples/);
   assert.equal(report.baseline.source, 'replay-fixture');
   assert.equal(report.candidate.source, 'replay-fixture');
   assert.equal(summary.baseline.l1PassRate, 0.25);

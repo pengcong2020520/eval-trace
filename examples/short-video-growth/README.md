@@ -29,7 +29,7 @@ npm start
 
 Open [localhost:4317](http://127.0.0.1:4317), sign in as `admin` with `local-demo`, and open the saved comparison. The four role steps contain artifact previews for the Before/After drawer. The expected L1 result is 1/4 → 4/4, with three fixed cases and no regressions.
 
-The saved runs retain `replay-fixture` provenance and `syntheticEvidence: true`. Synthetic latency and zero-cost fixture values do not establish a Pareto frontier, so the report marks it unavailable. A failed baseline role is labeled `failed` in its role step; the repaired candidate role is labeled `completed`.
+The saved runs retain `replay-fixture` provenance and the report sets `syntheticEvidence: true`. These are deterministic replay fixtures, never real-model or real-video evidence. A failed baseline role is labeled `failed` in its role step; the repaired candidate role is labeled `completed`.
 
 If the source repository is checked out, set `FEISHU_TEAM_REPO` to its absolute path for the same replay. The adapter then cross-checks each generated artifact with its real `growth-validators.mjs` and `approval-card.mjs`. The adapter's `live` mode is not used by this fixture pack.
 
