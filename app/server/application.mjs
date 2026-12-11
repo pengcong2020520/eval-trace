@@ -31,6 +31,7 @@ import {
   compareRuns,
   getComparisonCaseDetail,
   saveComparisonReview,
+  saveComparisonVideoScore,
   getComparisonTriageContext,
   linkComparisonReviewCase,
 } from './comparisons.mjs';
@@ -52,6 +53,7 @@ const MAX_BODY = 256 * 1024;
 const ROOTS = new Set(['inputs', 'drafts', 'outputs']);
 const WEB_DIR = fileURLToPath(new URL('../web/', import.meta.url));
 const DEMO_USERS = ['alice', 'bob', 'admin'];
+const VIDEO_GRANT_TTL_MS = 5 * 60 * 1000;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const json = (value) => JSON.stringify(value);
 const parse = (value, fallback = null) => value ? JSON.parse(value) : fallback;
@@ -167,6 +169,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   const streams = new Map();
   const pendingRequests = new Set();
   let videoUploadCount = 0, videoImportActive = false;
+  const videoGrants = new Map();
   let closing = false, closed = false, pumping = false, appBaseUrl = null;
   let closePromise;
 
@@ -486,6 +489,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     const url = new URL(req.url, 'http://localhost');
     const route = `${req.method} ${url.pathname}`;
     res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('referrer-policy', 'no-referrer');
     if (closing) fail(503, 'SERVER_CLOSING');
     if (req.method==='GET' && url.pathname.startsWith('/preview/')) {
       const file=await previews.read(url.pathname.slice('/preview/'.length));
@@ -497,7 +501,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const filename = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
       try {
         const content = await readFile(path.join(WEB_DIR, filename));
-        res.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+        res.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
         res.writeHead(200, { 'content-type': filename.endsWith('.js') ? 'text/javascript; charset=utf-8' : filename.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/html; charset=utf-8', 'cache-control': 'no-store' });
         return res.end(content);
       } catch (error) { if (error.code === 'ENOENT') fail(404, 'FILE_NOT_FOUND'); throw error; }
@@ -512,7 +516,34 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       run('INSERT INTO tokens VALUES(?,?,?)', hash(token), user.id, Date.now() + 24 * 60 * 60 * 1000);
       return send(res, 200, { token, user: publicUser(user), mode: providerMode });
     }
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/admin/evals/video-play/')) {
+      res.setHeader('cache-control', 'no-store');
+      if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') fail(403, 'MEDIA_GRANT_ORIGIN');
+      const grant = url.pathname.slice('/admin/evals/video-play/'.length);
+      if (!/^[A-Za-z0-9_-]{43}$/.test(grant)) fail(404, 'MEDIA_GRANT_NOT_FOUND');
+      const entry = videoGrants.get(hash(grant));
+      if (!entry) fail(404, 'MEDIA_GRANT_NOT_FOUND');
+      if (entry.expiresAt <= Date.now()) { videoGrants.delete(hash(grant)); fail(410, 'MEDIA_GRANT_EXPIRED'); }
+      const issuer = q("SELECT u.id FROM users u JOIN tokens t ON t.user_id=u.id WHERE t.digest=? AND t.expires_ms>? AND u.role='admin'", entry.sessionDigest, Date.now());
+      if (!issuer || issuer.id !== entry.userId) { videoGrants.delete(hash(grant)); fail(401, 'UNAUTHENTICATED'); }
+      return serveRealVideoMedia(db, dataDir, entry.sha256, req.headers.range, res, req.method === 'HEAD');
+    }
     const user = authenticate(req);
+    if (route === 'POST /admin/evals/video-media/grants') {
+      requireAdmin(user);
+      const input = await body(req);
+      const sha256 = input?.sha256;
+      if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) fail(400, 'INVALID_ARTIFACT_SHA');
+      if (!q('SELECT sha256 FROM real_video_media WHERE sha256=? LIMIT 1', sha256)) fail(404, 'MEDIA_NOT_FOUND');
+      const now = Date.now();
+      for (const [digest, entry] of videoGrants) if (entry.expiresAt <= now) videoGrants.delete(digest);
+      if (videoGrants.size >= 512) fail(429, 'MEDIA_GRANT_CAPACITY');
+      const grant = randomBytes(32).toString('base64url');
+      const expiresAt = now + VIDEO_GRANT_TTL_MS;
+      videoGrants.set(hash(grant), { sha256, userId: user.id, sessionDigest: hash(req.headers.authorization.slice(7)), expiresAt });
+      res.setHeader('cache-control', 'no-store');
+      return send(res, 201, { url: `/admin/evals/video-play/${grant}`, expiresAt });
+    }
     if (req.method === 'PUT' && url.pathname.startsWith('/admin/evals/video-media/staging/')) {
       requireAdmin(user);
       if (videoImportActive) fail(409, 'MEDIA_IMPORT_BUSY');
@@ -960,7 +991,12 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         baselineRunId: url.searchParams.get('baselineRunId'),
         candidateRunId: url.searchParams.get('candidateRunId'),
         caseId: url.searchParams.get('caseId'),
+        reviewerId: user.id,
       }));
+    }
+    if (route === 'POST /admin/evals/compare/video-score') {
+      requireAdmin(user);
+      return send(res, 200, { score: saveComparisonVideoScore(db, user, await body(req)) });
     }
     if (route === 'POST /admin/evals/compare/review') {
       requireAdmin(user);

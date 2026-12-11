@@ -692,6 +692,22 @@ export function ensureComparisonSchema(db) {
       UNIQUE(baseline_run_id, candidate_run_id, case_id, role_scope)
     );
     CREATE INDEX IF NOT EXISTS comparison_reviews_pair ON comparison_reviews(baseline_run_id, candidate_run_id);
+
+    CREATE TABLE IF NOT EXISTS comparison_video_scores (
+      run_id TEXT NOT NULL REFERENCES eval_run_records(id) ON DELETE CASCADE,
+      case_id TEXT NOT NULL,
+      variant_id TEXT NOT NULL,
+      artifact_sha256 TEXT NOT NULL,
+      reviewer_id TEXT NOT NULL REFERENCES users(id),
+      score INTEGER NOT NULL CHECK(score BETWEEN 1 AND 5),
+      comment TEXT NOT NULL,
+      blind INTEGER NOT NULL CHECK(blind IN (0, 1)),
+      created_ms INTEGER NOT NULL,
+      updated_ms INTEGER NOT NULL,
+      PRIMARY KEY(run_id, case_id, variant_id, artifact_sha256, reviewer_id)
+    );
+    CREATE INDEX IF NOT EXISTS comparison_video_scores_case_reviewer
+      ON comparison_video_scores(case_id, reviewer_id, run_id);
   `);
 
   const hasTriage = db
@@ -1044,7 +1060,7 @@ export function compareRuns(db, { baselineRunId, candidateRunId, bucket = null, 
 }
 
 /** Return full before/after case payloads and saved reviews for one case in a comparison pair. */
-export function getComparisonCaseDetail(db, { baselineRunId, candidateRunId, caseId } = {}) {
+export function getComparisonCaseDetail(db, { baselineRunId, candidateRunId, caseId, reviewerId = null } = {}) {
   const baseId = requireString(baselineRunId, 'baselineRunId', 128);
   const candId = requireString(candidateRunId, 'candidateRunId', 128);
   const targetCaseId = requireString(caseId, 'caseId', 160);
@@ -1074,6 +1090,33 @@ export function getComparisonCaseDetail(db, { baselineRunId, candidateRunId, cas
         ? 'baselineOnly'
         : 'candidateOnly';
 
+  const scoreRows = reviewerId && (beforeCase?.video || afterCase?.video)
+    ? db.prepare('SELECT * FROM comparison_video_scores WHERE case_id=? AND reviewer_id=? AND run_id IN (?,?)')
+      .all(targetCaseId, reviewerId, baseId, candId)
+    : [];
+  const activeScores = [];
+  function videoSummary(runId, caseRecord) {
+    if (!caseRecord?.video) return null;
+    const variants = caseRecord.video.variants || [];
+    const scores = [];
+    for (const variant of variants) {
+      const row = scoreRows.find((item) => item.run_id === runId && item.variant_id === variant.variantId &&
+        item.artifact_sha256 === variant.artifacts?.mp4?.sha256);
+      if (row) {
+        const score = { runId: row.run_id, caseId: row.case_id, variantId: row.variant_id,
+          artifactSha256: row.artifact_sha256, reviewerId: row.reviewer_id, score: row.score,
+          comment: row.comment, blind: Boolean(row.blind), createdAt: row.created_ms, updatedAt: row.updated_ms };
+        scores.push(score.score);
+        activeScores.push(score);
+      }
+    }
+    return { variantCount: variants.length, scoredCount: scores.length,
+      meanScore: scores.length ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length) * 100) / 100 : null,
+      lowestScore: scores.length ? Math.min(...scores) : null,
+      qcBlockCount: variants.reduce((count, variant) => count + (variant.qc || []).filter((item) => item.verdict === 'BLOCK').length, 0) };
+  }
+  const videoSummaryByRun = { before: videoSummary(baseId, beforeCase), after: videoSummary(candId, afterCase) };
+
   return {
     caseId: targetCaseId,
     title: afterCase?.title || beforeCase?.title || targetCaseId,
@@ -1083,7 +1126,38 @@ export function getComparisonCaseDetail(db, { baselineRunId, candidateRunId, cas
     before: beforeCase,
     after: afterCase,
     reviews: reviewRows.map(formatReview),
+    ...(beforeCase?.video || afterCase?.video ? { videoScores: activeScores, videoSummary: videoSummaryByRun } : {}),
   };
+}
+
+/** Save one authenticated reviewer's score for the exact current MP4. */
+export function saveComparisonVideoScore(db, user, input, { now = Date.now() } = {}) {
+  if (!isPlainObject(input)) fail(400, 'INVALID_REQUEST');
+  const runId = requireString(input.runId, 'runId', 128);
+  const caseId = requireString(input.caseId, 'caseId', 160);
+  const variantId = requireString(input.variantId, 'variantId', 128);
+  if (typeof input.artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(input.artifactSha256)) fail(400, 'INVALID_ARTIFACT_SHA');
+  if (!Number.isInteger(input.score) || input.score < 1 || input.score > 5) fail(400, 'INVALID_VIDEO_SCORE');
+  if (typeof input.comment !== 'string' || !input.comment.trim() || input.comment.length > 2000) fail(400, 'INVALID_VIDEO_COMMENT');
+  if (typeof input.blind !== 'boolean') fail(400, 'INVALID_BLIND_FLAG');
+  const row = db.prepare('SELECT cases_json FROM eval_run_records WHERE id=?').get(runId);
+  if (!row) fail(404, 'EVAL_RUN_NOT_FOUND');
+  const targetCase = parseJson(row.cases_json, []).find((item) => item.id === caseId);
+  const variant = targetCase?.video?.variants?.find((item) => item.variantId === variantId);
+  if (!variant || variant.artifacts?.mp4?.sha256 !== input.artifactSha256) fail(409, 'VIDEO_ARTIFACT_MISMATCH');
+  const comment = DEFAULT_REDACTOR.text(input.comment.trim());
+  db.prepare(`INSERT INTO comparison_video_scores
+    (run_id,case_id,variant_id,artifact_sha256,reviewer_id,score,comment,blind,created_ms,updated_ms)
+    VALUES(?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(run_id,case_id,variant_id,artifact_sha256,reviewer_id)
+    DO UPDATE SET score=excluded.score,comment=excluded.comment,blind=excluded.blind,updated_ms=excluded.updated_ms`)
+    .run(runId, caseId, variantId, input.artifactSha256, user.id, input.score, comment, input.blind ? 1 : 0, now, now);
+  const saved = db.prepare(`SELECT * FROM comparison_video_scores
+    WHERE run_id=? AND case_id=? AND variant_id=? AND artifact_sha256=? AND reviewer_id=?`)
+    .get(runId, caseId, variantId, input.artifactSha256, user.id);
+  return { runId, caseId, variantId, artifactSha256: saved.artifact_sha256,
+    reviewerId: user.id, score: saved.score, comment: saved.comment, blind: Boolean(saved.blind),
+    createdAt: saved.created_ms, updatedAt: saved.updated_ms };
 }
 
 /**

@@ -312,6 +312,32 @@ export const I18N = {
     'compare.sideBefore': 'Before',
     'compare.sideAfter': 'After',
     'compare.noOutput': 'No output recorded for this selection.',
+    'compare.videoBlind': 'Blind review · random A/B order',
+    'compare.videoBlindProgress': 'Score every shown MP4 to reveal run labels ({scored}/{total}).',
+    'compare.videoBlindDone': 'All shown MP4s scored. Run labels revealed.',
+    'compare.videoBlindOff': 'Run labels are visible. Enable blind review before scoring to hide them.',
+    'compare.videoVariant': 'Variant {id}',
+    'compare.videoMissing': 'No MP4 for this variant in this run.',
+    'compare.videoCover': 'Cover for {id}',
+    'compare.videoDuration': 'Duration',
+    'compare.videoClips': 'Clips',
+    'compare.videoEdl': 'EDL summary',
+    'compare.videoQc': 'QC measurements',
+    'compare.videoQcCheck': 'Check',
+    'compare.videoQcRaw': 'Raw value',
+    'compare.videoQcVerdict': 'Verdict',
+    'compare.videoCost': 'Cost',
+    'compare.videoCostSource': 'Cost source',
+    'compare.videoScore': 'Score (1–5)',
+    'compare.videoComment': 'Comment',
+    'compare.videoCommentPlaceholder': 'What worked or what needs a better cut?',
+    'compare.videoSaveScore': 'Save MP4 score',
+    'compare.videoSaved': 'Saved by {reviewer} · {time}{blind}',
+    'compare.videoBlindBadge': ' · blind',
+    'compare.videoNotScored': 'Not scored yet',
+    'compare.videoSummary': 'Mean {mean} · lowest {lowest} · QC BLOCK {blocked} · scored {scored}/{total}',
+    'compare.videoIncomplete': 'Partial ratings; no improvement claim.',
+    'compare.videoMediaError': 'Media unavailable: {error}',
     'compare.skillsLabel': 'Skills',
     'compare.toolsLabel': 'Tools',
     'compare.truncatedBadge': 'Truncated',
@@ -653,6 +679,32 @@ export const I18N = {
     'compare.sideBefore': '修改前 Before',
     'compare.sideAfter': '修改后 After',
     'compare.noOutput': '当前视角暂无输出内容。',
+    'compare.videoBlind': '盲评 · 随机 A/B 顺序',
+    'compare.videoBlindProgress': '给所有可见 MP4 评分后显示运行标签（{scored}/{total}）。',
+    'compare.videoBlindDone': '所有可见 MP4 已评分，运行标签已显示。',
+    'compare.videoBlindOff': '运行标签可见。评分前启用盲评可隐藏标签。',
+    'compare.videoVariant': '版本 {id}',
+    'compare.videoMissing': '该运行没有此版本的 MP4。',
+    'compare.videoCover': '{id} 的封面',
+    'compare.videoDuration': '时长',
+    'compare.videoClips': '片段数',
+    'compare.videoEdl': 'EDL 摘要',
+    'compare.videoQc': 'QC 原始测量',
+    'compare.videoQcCheck': '检查项',
+    'compare.videoQcRaw': '原始值',
+    'compare.videoQcVerdict': '判定',
+    'compare.videoCost': '费用',
+    'compare.videoCostSource': '费用来源',
+    'compare.videoScore': '评分（1–5）',
+    'compare.videoComment': '评论',
+    'compare.videoCommentPlaceholder': '说明亮点或必须修改的剪点',
+    'compare.videoSaveScore': '保存 MP4 评分',
+    'compare.videoSaved': '{reviewer} 于 {time} 保存{blind}',
+    'compare.videoBlindBadge': ' · 盲评',
+    'compare.videoNotScored': '尚未评分',
+    'compare.videoSummary': '均分 {mean} · 最低 {lowest} · QC 阻断 {blocked} · 已评分 {scored}/{total}',
+    'compare.videoIncomplete': '评分未齐，不判断哪次运行更好。',
+    'compare.videoMediaError': '媒体不可用：{error}',
     'compare.skillsLabel': '技能',
     'compare.toolsLabel': '工具调用',
     'compare.truncatedBadge': '已截断',
@@ -921,6 +973,8 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     reviewDirty: false,
     compareSeq: 0,
     caseSeq: 0,
+    mediaGrants: new Map(),
+    mediaGrantPromises: new Map(),
   };
   const t = (key, vars) => (i18n ? i18n.t(key, vars) : I18N.en[key] || key);
   const isZh = () => i18n?.getLang() === 'zh';
@@ -953,6 +1007,8 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     cmp.selectedCaseId = null; cmp.caseDetail = null; cmp.caseRole = 'all'; cmp.artifactPath = '__output__';
     cmp.viewMode = 'side-by-side'; cmp.diffFolded = true; cmp.expandedFolds = new Set(); cmp.reviewDecision = null; cmp.reviewDirty = false;
     cmp.compareSeq++; cmp.caseSeq++;
+    cmp.mediaGrants.clear(); cmp.mediaGrantPromises.clear();
+    $('compare-card')?.classList.remove('video-blind-active');
     for (const id of ['runtime-facts', 'usage-facts', 'model-routing', 'trace-list', 'eval-runs', 'eval-stage-controls', 'flywheel-facts', 'pareto-evidence', 'rollout-facts', 'ab-sim-result', 'compare-empty', 'compare-compat-banner', 'compare-kpi-grid', 'compare-bucket-filters', 'compare-case-matrix', 'compare-role-tabs', 'compare-assertions', 'compare-diff-stage']) $(id)?.replaceChildren();
     if ($('compare-body')) $('compare-body').hidden = true;
     if ($('compare-empty')) $('compare-empty').hidden = true;
@@ -2028,11 +2084,192 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     return split;
   }
 
+  function isVideoCase(detail) { return Boolean(detail?.before?.video || detail?.after?.video); }
+  function videoReviewKey(detail) {
+    return `eval-trace-video-${app.user?.id || ''}-${detail.baselineRun.id}-${detail.candidateRun.id}-${detail.caseId}`;
+  }
+  function videoScoreTotals(detail) {
+    const before = detail.videoSummary?.before, after = detail.videoSummary?.after;
+    return { scored: (before?.scoredCount || 0) + (after?.scoredCount || 0),
+      total: (before?.variantCount || 0) + (after?.variantCount || 0) };
+  }
+  function videoBlindActive(detail) {
+    if (!isVideoCase(detail)) return false;
+    const key = videoReviewKey(detail);
+    if (videoScoreTotals(detail).scored === videoScoreTotals(detail).total) sessionStorage.removeItem(`${key}-blind`);
+    return sessionStorage.getItem(`${key}-blind`) === '1';
+  }
+  function videoSideOrder(detail) {
+    const key = `${videoReviewKey(detail)}-order`;
+    let order = sessionStorage.getItem(key);
+    if (order !== 'before,after' && order !== 'after,before') {
+      order = crypto.getRandomValues(new Uint8Array(1))[0] % 2 ? 'after,before' : 'before,after';
+      sessionStorage.setItem(key, order);
+    }
+    return order.split(',');
+  }
+  function updateVideoBlindUi(detail) {
+    const video = isVideoCase(detail);
+    const toolbar = $('compare-video-toolbar');
+    if (toolbar) toolbar.hidden = !video;
+    $('compare-role-tabs')?.classList.toggle('video-hidden', video);
+    $('compare-view-toggle')?.classList.toggle('video-hidden', video);
+    $('compare-artifact-wrap')?.classList.toggle('video-hidden', video);
+    if (!video) { $('compare-card')?.classList.remove('video-blind-active'); return; }
+    const { scored, total } = videoScoreTotals(detail);
+    const active = videoBlindActive(detail);
+    $('compare-card')?.classList.toggle('video-blind-active', active);
+    const input = $('compare-video-blind');
+    if (input) { input.checked = active; input.disabled = active || scored === total; }
+    const status = $('compare-video-blind-status');
+    if (status) status.textContent = active ? t('compare.videoBlindProgress', { scored, total })
+      : scored === total ? t('compare.videoBlindDone') : t('compare.videoBlindOff');
+  }
+
+  async function mediaGrant(sha256) {
+    const cached = cmp.mediaGrants.get(sha256);
+    if (cached && cached.expiresAt > Date.now() + 15000) return cached.url;
+    if (cmp.mediaGrantPromises.has(sha256)) return cmp.mediaGrantPromises.get(sha256);
+    const promise = api('/admin/evals/video-media/grants', { method: 'POST', body: { sha256 } })
+      .then((grant) => { cmp.mediaGrants.set(sha256, grant); return grant.url; })
+      .finally(() => cmp.mediaGrantPromises.delete(sha256));
+    cmp.mediaGrantPromises.set(sha256, promise);
+    return promise;
+  }
+  function attachVideoMedia(node, sha256, status, property = 'src') {
+    mediaGrant(sha256).then((url) => {
+      if (!node.isConnected) return;
+      node[property] = url;
+      if (node.tagName === 'VIDEO' && property === 'src') node.load();
+    }).catch((error) => { if (status?.isConnected) status.textContent = t('compare.videoMediaError', { error: error.message }); });
+  }
+  function videoSummaryText(summary) {
+    if (!summary) return t('compare.videoMissing');
+    return t('compare.videoSummary', { mean: summary.meanScore ?? '—', lowest: summary.lowestScore ?? '—',
+      blocked: summary.qcBlockCount, scored: summary.scoredCount, total: summary.variantCount });
+  }
+  function renderVideoVariant(detail, sideKey, variantId, position, blind) {
+    const caseRecord = sideKey === 'before' ? detail.before : detail.after;
+    const run = sideKey === 'before' ? detail.baselineRun : detail.candidateRun;
+    const variant = caseRecord?.video?.variants?.find((item) => item.variantId === variantId);
+    const pane = element('section', undefined, 'compare-video-pane');
+    pane.dataset.testid = `compare-video-pane-${sideKey}-${variantId}`;
+    const sideName = blind ? position : `${sideKey === 'before' ? t('compare.sideBefore') : t('compare.sideAfter')} · ${run.label || run.variant || run.id}`;
+    pane.append(element('h5', sideName, 'compare-video-side-label'));
+    if (!variant) { pane.append(element('p', t('compare.videoMissing'), 'small muted')); return pane; }
+    const mp4 = variant.artifacts.mp4, cover = variant.artifacts.cover;
+    const player = element('video');
+    player.controls = true; player.playsInline = true; player.preload = 'metadata';
+    player.dataset.testid = `compare-video-player-${sideKey}-${variantId}`;
+    const mediaStatus = element('span', '', 'small muted');
+    mediaStatus.setAttribute('role', 'status');
+    attachVideoMedia(player, mp4.sha256, mediaStatus);
+    attachVideoMedia(player, cover.sha256, mediaStatus, 'poster');
+    player.addEventListener('error', () => {
+      const grant = cmp.mediaGrants.get(mp4.sha256);
+      if (!grant || grant.expiresAt > Date.now()) return;
+      cmp.mediaGrants.delete(mp4.sha256);
+      const resumeAt = player.currentTime;
+      player.addEventListener('loadedmetadata', () => { if (resumeAt > 0) player.currentTime = resumeAt; }, { once: true });
+      attachVideoMedia(player, mp4.sha256, mediaStatus);
+    });
+    const coverImage = element('img');
+    coverImage.alt = t('compare.videoCover', { id: variantId });
+    coverImage.loading = 'lazy';
+    coverImage.dataset.testid = `compare-video-cover-${sideKey}-${variantId}`;
+    attachVideoMedia(coverImage, cover.sha256, mediaStatus);
+    const media = element('div', undefined, 'compare-video-media');
+    media.append(player, coverImage);
+    pane.append(media, mediaStatus);
+    const facts = element('dl', undefined, 'compare-video-facts');
+    for (const [label, value] of [
+      [t('compare.videoDuration'), `${mp4.durationSec} s`],
+      [t('compare.videoClips'), variant.edlSummary.clipCount],
+      [t('compare.videoEdl'), variant.edlSummary.summary],
+      [t('compare.videoCost'), fmtCost(variant.cost.amount, variant.cost.currency) || t('compare.unpriced')],
+      [t('compare.videoCostSource'), variant.cost.cost_source],
+    ]) facts.append(element('dt', label), element('dd', value));
+    pane.append(facts, element('h6', t('compare.videoQc'), 'compare-video-subhead'));
+    const qcTable = element('table', undefined, 'data-table compare-video-qc');
+    const head = element('thead'), headRow = element('tr');
+    for (const label of [t('compare.videoQcCheck'), t('compare.videoQcRaw'), t('compare.videoQcVerdict')]) headRow.append(element('th', label));
+    head.append(headRow);
+    const body = element('tbody');
+    for (const check of variant.qc) {
+      const row = element('tr');
+      row.append(element('td', check.id), element('td', `${check.rawValue === null ? 'null' : check.rawValue}${check.unit ? ` ${check.unit}` : ''}`),
+        element('td', check.verdict, check.verdict === 'BLOCK' ? 'danger' : 'ok'));
+      body.append(row);
+    }
+    qcTable.append(head, body); pane.append(qcTable);
+    const saved = detail.videoScores?.find((item) => item.runId === run.id && item.variantId === variantId && item.artifactSha256 === mp4.sha256);
+    const form = element('form', undefined, 'compare-video-score-form');
+    form.dataset.testid = `compare-video-score-${sideKey}-${variantId}`;
+    const scoreLabel = element('label', t('compare.videoScore'));
+    const select = element('select'); select.required = true;
+    const placeholder = element('option', '—'); placeholder.value = ''; select.append(placeholder);
+    for (let n = 1; n <= 5; n++) { const option = element('option', n); option.value = String(n); select.append(option); }
+    select.value = saved ? String(saved.score) : '';
+    select.dataset.testid = `compare-video-score-value-${sideKey}-${variantId}`;
+    scoreLabel.append(select);
+    const commentLabel = element('label', t('compare.videoComment'));
+    const comment = element('textarea'); comment.required = true; comment.maxLength = 2000; comment.rows = 2;
+    comment.placeholder = t('compare.videoCommentPlaceholder'); comment.value = saved?.comment || '';
+    comment.dataset.testid = `compare-video-comment-${sideKey}-${variantId}`;
+    commentLabel.append(comment);
+    const save = element('button', t('compare.videoSaveScore'), 'button primary compact-btn'); save.type = 'submit';
+    save.dataset.testid = `compare-video-save-${sideKey}-${variantId}`;
+    const receipt = element('p', saved ? t('compare.videoSaved', { reviewer: app.user?.username || saved.reviewerId,
+      time: new Date(saved.updatedAt).toLocaleString(), blind: saved.blind ? t('compare.videoBlindBadge') : '' }) : t('compare.videoNotScored'), 'small muted');
+    receipt.dataset.testid = `compare-video-receipt-${sideKey}-${variantId}`;
+    form.append(scoreLabel, commentLabel, save, receipt);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      save.disabled = true;
+      try {
+        await api('/admin/evals/compare/video-score', { method: 'POST', body: {
+          runId: run.id, caseId: detail.caseId, variantId, artifactSha256: mp4.sha256,
+          score: Number(select.value), comment: comment.value, blind: videoBlindActive(detail),
+        } });
+        await selectComparisonCase(detail.caseId, { keepForm: true });
+      } catch (error) { receipt.textContent = error.message; receipt.classList.add('danger'); save.disabled = false; }
+    });
+    pane.append(form);
+    return pane;
+  }
+  function renderVideoStage(detail) {
+    const stage = $('compare-diff-stage');
+    const blind = videoBlindActive(detail);
+    const order = videoSideOrder(detail);
+    const summaryRow = element('div', undefined, 'compare-video-summary-grid');
+    order.forEach((sideKey, index) => {
+      const run = sideKey === 'before' ? detail.baselineRun : detail.candidateRun;
+      const summary = detail.videoSummary?.[sideKey];
+      const box = element('div', undefined, 'compare-video-summary');
+      box.dataset.testid = `compare-video-summary-${sideKey}`;
+      box.append(element('strong', blind ? (index === 0 ? 'A' : 'B') : `${sideKey === 'before' ? t('compare.sideBefore') : t('compare.sideAfter')} · ${run.label || run.variant || run.id}`),
+        element('span', videoSummaryText(summary), 'small'));
+      if (summary && summary.scoredCount < summary.variantCount) box.append(element('span', t('compare.videoIncomplete'), 'small muted'));
+      summaryRow.append(box);
+    });
+    stage.append(summaryRow);
+    const ids = [...new Set([...(detail.before?.video?.variants || []), ...(detail.after?.video?.variants || [])].map((item) => item.variantId))].sort();
+    for (const variantId of ids) {
+      const group = element('section', undefined, 'compare-video-variant');
+      group.dataset.testid = `compare-video-variant-${variantId}`;
+      group.append(element('h4', t('compare.videoVariant', { id: variantId })));
+      const grid = element('div', undefined, 'compare-video-grid');
+      order.forEach((sideKey, index) => grid.append(renderVideoVariant(detail, sideKey, variantId, index === 0 ? 'A' : 'B', blind)));
+      group.append(grid); stage.append(group);
+    }
+  }
+
   function renderDiffStage() {
     const stage = $('compare-diff-stage');
     if (!stage || !cmp.caseDetail) return;
     stage.replaceChildren();
     const detail = cmp.caseDetail;
+    if (isVideoCase(detail)) { renderVideoStage(detail); return; }
     const resolved = resolveDrawerTexts(detail);
 
     if ($('compare-view-split') && $('compare-view-diff')) {
@@ -2129,6 +2366,7 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     if (!drawer) return;
     if (!cmp.selectedCaseId || !cmp.caseDetail) {
       drawer.hidden = true;
+      $('compare-card')?.classList.remove('video-blind-active');
       return;
     }
     drawer.hidden = false;
@@ -2185,6 +2423,7 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
       }
     }
 
+    updateVideoBlindUi(detail);
     renderAlignedAssertions(detail);
     renderDiffStage();
     syncDecisionButtons();
@@ -2432,12 +2671,24 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     cmp.caseDetail = null;
     renderCaseMatrix();
     if ($('compare-drawer')) $('compare-drawer').hidden = true;
+    $('compare-card')?.classList.remove('video-blind-active');
     if (restoreFocus && prevCaseId) {
       const row = document.querySelector(`#compare-case-matrix tr[data-case-id="${CSS.escape(prevCaseId)}"]`);
       row?.focus();
     }
   };
   $('compare-drawer-close')?.addEventListener('click', () => closeCompareDrawer({ restoreFocus: true }));
+  $('compare-video-blind')?.addEventListener('change', (event) => {
+    const detail = cmp.caseDetail;
+    if (!isVideoCase(detail)) return;
+    const { scored, total } = videoScoreTotals(detail);
+    if (scored === total) { updateVideoBlindUi(detail); return; }
+    const key = `${videoReviewKey(detail)}-blind`;
+    if (event.target.checked) sessionStorage.setItem(key, '1');
+    else sessionStorage.removeItem(key);
+    updateVideoBlindUi(detail);
+    renderDiffStage();
+  });
   $('compare-artifact-select')?.addEventListener('change', (event) => {
     cmp.artifactPath = event.target.value || '__output__';
     cmp.expandedFolds.clear();

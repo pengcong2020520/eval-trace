@@ -184,6 +184,111 @@ test('admin import copies ffmpeg testsrc media, preserves video variants in comp
   assert.equal((await fetch(mediaUrl, { method: 'HEAD', headers: headers(admin) })).status, 409);
 });
 
+test('short-lived media grants stream verified ranges and end with the issuing admin session', async (t) => {
+  const { app, mp4, png, admin, alice } = await setup(t);
+  for (const [bytes, mime] of [[mp4, 'video/mp4'], [png, 'image/png']]) {
+    assert.equal((await upload(app.baseUrl, admin, bytes, mime)).status, 201);
+  }
+  assert.equal((await importRun(app.baseUrl, admin, manifest(mp4, png))).status, 201);
+  const grantPath = '/admin/evals/video-media/grants';
+  const grantRequest = (token, sha256) => fetch(`${app.baseUrl}${grantPath}`, {
+    method: 'POST', headers: headers(token, { 'content-type': 'application/json' }), body: JSON.stringify({ sha256 }),
+  });
+  assert.equal((await grantRequest(alice, sha(mp4))).status, 403);
+  assert.equal((await grantRequest(admin, 'f'.repeat(64))).status, 404);
+  const issued = await grantRequest(admin, sha(mp4));
+  assert.equal(issued.status, 201);
+  assert.equal(issued.headers.get('cache-control'), 'no-store');
+  const grant = await issued.json();
+  assert.match(grant.url, /^\/admin\/evals\/video-play\/[A-Za-z0-9_-]{43}$/);
+  assert.ok(grant.expiresAt > Date.now());
+  const partial = await fetch(`${app.baseUrl}${grant.url}`, { headers: { range: 'bytes=8-23', 'sec-fetch-site': 'same-origin' } });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get('cache-control'), 'no-store');
+  assert.equal(partial.headers.get('referrer-policy'), 'no-referrer');
+  assert.deepEqual(Buffer.from(await partial.arrayBuffer()), mp4.subarray(8, 24));
+  assert.equal((await fetch(`${app.baseUrl}${grant.url}`, { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
+  assert.equal((await fetch(`${app.baseUrl}${grant.url}`, { method: 'POST' })).status, 401);
+  assert.equal((await fetch(`${app.baseUrl}/admin/evals/video-play/${'x'.repeat(43)}`)).status, 404);
+  assert.equal((await fetch(`${app.baseUrl}/auth/logout`, { method: 'POST', headers: headers(admin, { 'content-type': 'application/json' }), body: '{}' })).status, 200);
+  assert.equal((await fetch(`${app.baseUrl}${grant.url}`)).status, 401);
+});
+
+test('MP4 scores persist by exact SHA and reviewer, validate input, and keep comments as text', async (t) => {
+  const { app, dir, mp4, png, admin, alice } = await setup(t);
+  for (const [bytes, mime] of [[mp4, 'video/mp4'], [png, 'image/png']]) {
+    assert.equal((await upload(app.baseUrl, admin, bytes, mime)).status, 201);
+  }
+  const first = manifest(mp4, png);
+  const second = manifest(mp4, png, 'synthetic-video-2');
+  assert.equal((await importRun(app.baseUrl, admin, first)).status, 201);
+  assert.equal((await importRun(app.baseUrl, admin, second)).status, 201);
+  const scoreUrl = `${app.baseUrl}/admin/evals/compare/video-score`;
+  const detailUrl = `${app.baseUrl}/admin/evals/compare/case?baselineRunId=${first.runId}&candidateRunId=${second.runId}&caseId=${first.caseId}`;
+  const input = { runId: first.runId, caseId: first.caseId, variantId: 'cut-a', artifactSha256: sha(mp4),
+    score: 4, comment: '<img src=x onerror="window.scoreXss=true"> good cut', blind: true };
+  const score = (token, body) => fetch(scoreUrl, { method: 'POST', headers: headers(token, { 'content-type': 'application/json' }), body: JSON.stringify(body) });
+  assert.equal((await score(alice, input)).status, 403);
+  for (const badScore of [0, 6, 2.5, '5', null]) assert.equal((await score(admin, { ...input, score: badScore })).status, 400);
+  assert.equal((await score(admin, { ...input, comment: 'x'.repeat(2001) })).status, 400);
+  assert.equal((await score(admin, { ...input, comment: '' })).status, 400);
+  assert.equal((await score(admin, { ...input, artifactSha256: 'f'.repeat(64) })).status, 409);
+  assert.equal((await score(admin, { ...input, blind: 'true' })).status, 400);
+  const saved = await score(admin, input);
+  const savedText = await saved.text();
+  assert.equal(saved.status, 200, savedText);
+  const original = JSON.parse(savedText).score;
+  assert.equal(original.score, 4);
+  assert.equal(original.blind, true);
+  assert.equal(original.comment, input.comment);
+  assert.ok(original.createdAt <= original.updatedAt);
+  assert.equal((await score(admin, { ...input, score: 5, comment: 'Better cut' })).status, 200);
+  const detail = await (await fetch(detailUrl, { headers: headers(admin) })).json();
+  assert.equal(detail.videoScores.length, 1);
+  assert.equal(detail.videoScores[0].score, 5);
+  assert.equal(detail.videoScores[0].createdAt, original.createdAt);
+  assert.equal(detail.videoSummary.before.meanScore, 5);
+  assert.equal(detail.videoSummary.before.scoredCount, 1);
+  assert.equal(detail.videoSummary.after.scoredCount, 0);
+
+  const db = new DatabaseSync(path.join(dir, 'eval-trace.sqlite'));
+  try {
+    db.prepare("UPDATE users SET role='admin' WHERE username='alice'").run();
+  } finally { db.close(); }
+  const aliceDetail = await (await fetch(detailUrl, { headers: headers(alice) })).json();
+  assert.deepEqual(aliceDetail.videoScores, []);
+  assert.equal(aliceDetail.videoSummary.before.scoredCount, 0);
+  assert.equal((await score(alice, { ...input, score: 2, comment: 'Different reviewer', blind: false })).status, 200);
+  const adminAgain = await (await fetch(detailUrl, { headers: headers(admin) })).json();
+  assert.equal(adminAgain.videoScores[0].score, 5);
+  const aliceAgain = await (await fetch(detailUrl, { headers: headers(alice) })).json();
+  assert.equal(aliceAgain.videoScores[0].score, 2);
+
+  const changedSha = 'e'.repeat(64);
+  const db2 = new DatabaseSync(path.join(dir, 'eval-trace.sqlite'));
+  try {
+    const row = db2.prepare('SELECT cases_json FROM eval_run_records WHERE id=?').get(first.runId);
+    const cases = JSON.parse(row.cases_json);
+    cases[0].video.variants[0].artifacts.mp4.sha256 = changedSha;
+    db2.prepare('UPDATE eval_run_records SET cases_json=? WHERE id=?').run(JSON.stringify(cases), first.runId);
+  } finally { db2.close(); }
+  const rerendered = await (await fetch(detailUrl, { headers: headers(admin) })).json();
+  assert.equal(rerendered.videoSummary.before.scoredCount, 0);
+  assert.deepEqual(rerendered.videoScores, []);
+  assert.equal((await score(admin, input)).status, 409);
+  assert.equal((await score(admin, { ...input, artifactSha256: changedSha })).status, 200);
+
+  await app.close();
+  const reopened = createApplication({ dataDir: dir, provider: createReplayProvider(), evaluationJobs: null });
+  try {
+    await reopened.listen(0);
+    const persisted = await (await fetch(`${reopened.baseUrl}${new URL(detailUrl).pathname}${new URL(detailUrl).search}`, { headers: headers(admin) })).json();
+    assert.equal(persisted.videoScores[0].artifactSha256, changedSha);
+    assert.equal(persisted.videoScores[0].comment, input.comment);
+    assert.equal(persisted.videoSummary.before.scoredCount, 1);
+  } finally { await reopened.close(); }
+});
+
 test('video import and upload reject missing bytes, paths, URLs, unauthenticated access, and oversize media', async (t) => {
   const { app, mp4, png, admin, alice } = await setup(t);
   const good = manifest(mp4, png);
