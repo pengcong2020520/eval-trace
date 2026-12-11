@@ -14,6 +14,8 @@ const SHA = /^[a-f0-9]{64}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ARTIFACT_ID = /^artifacts\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(mp4|jpe?g|png)$/;
 const MODEL_ID = /^(?!.*:\/\/)[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}$/;
+// Common host roots identify absolute POSIX paths even when adjacent to prose or quotes.
+const ABSOLUTE_POSIX_PATH = /\/(?:Users|home|private|var|tmp|Volumes|Applications|Library|System|usr|etc|opt|srv|mnt|media|root|dev|bin|sbin)(?:\/|(?=$|[\s"'“”‘’]))/iu;
 const UNSAFE_TEXT = /(?:https?:\/\/|file:\/\/|(?:^|[\s:：,，.。;；、(（\[【{「『])(?:\/|~\/)|[A-Za-z]:[\\/]|\.\.[\\/]|\\|\b(?:Bearer\s+|(?:password|passwd|secret|api[-_]?key|(?:access|refresh|auth)[-_]?token|token)\s*[:=：]\s*|sk-[A-Za-z0-9_-]{8,}))/iu;
 
 function fail(status, code, message = code) {
@@ -34,7 +36,8 @@ function array(value, where, min, max) {
   if (!Array.isArray(value) || value.length < min || value.length > max) invalid(where);
 }
 function safeText(value, where, max) {
-  if (typeof value !== 'string' || !value.trim() || value.length > max || /[\u0000-\u001f]/.test(value) || UNSAFE_TEXT.test(value)) invalid(where);
+  if (typeof value !== 'string' || !value.trim() || value.length > max || /[\u0000-\u001f]/.test(value) ||
+      ABSOLUTE_POSIX_PATH.test(value) || UNSAFE_TEXT.test(value)) invalid(where);
 }
 function unique(values, where) { if (new Set(values).size !== values.length) invalid(where); }
 
@@ -392,13 +395,13 @@ function parseRange(header, size) {
   return { start, end };
 }
 
-/** Stream committed media after a bounded-memory SHA check; HEAD only reads metadata. */
+/** Stream committed media after a bounded-memory SHA check; HEAD sends headers only. */
 export async function serveRealVideoMedia(db, dataDir, sha256, rangeHeader, res, head = false) {
   if (!SHA.test(sha256)) fail(404, 'MEDIA_NOT_FOUND');
   const ref = db.prepare('SELECT sha256,mime,bytes FROM real_video_media WHERE sha256=? LIMIT 1').get(sha256);
   if (!ref) fail(404, 'MEDIA_NOT_FOUND');
   const { objects } = await mediaDirs(dataDir);
-  const opened = await openMedia(path.join(objects, sha256), ref, !head);
+  const opened = await openMedia(path.join(objects, sha256), ref);
   if (!opened) fail(404, 'MEDIA_NOT_FOUND');
   try {
     const range = parseRange(rangeHeader, opened.size);
