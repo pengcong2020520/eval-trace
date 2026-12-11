@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { percentile } from '../eval/metrics.mjs';
 import { createRedactor } from '../observability/redaction.mjs';
 import { formatTriageItem } from './triage.mjs';
@@ -702,13 +702,32 @@ export function ensureComparisonSchema(db) {
       score INTEGER NOT NULL CHECK(score BETWEEN 1 AND 5),
       comment TEXT NOT NULL,
       blind INTEGER NOT NULL CHECK(blind IN (0, 1)),
+      blind_review_id TEXT,
       created_ms INTEGER NOT NULL,
       updated_ms INTEGER NOT NULL,
       PRIMARY KEY(run_id, case_id, variant_id, artifact_sha256, reviewer_id)
     );
     CREATE INDEX IF NOT EXISTS comparison_video_scores_case_reviewer
       ON comparison_video_scores(case_id, reviewer_id, run_id);
+
+    CREATE TABLE IF NOT EXISTS comparison_blind_reviews (
+      id TEXT PRIMARY KEY,
+      reviewer_id TEXT NOT NULL REFERENCES users(id),
+      session_digest TEXT NOT NULL,
+      baseline_run_id TEXT NOT NULL REFERENCES eval_run_records(id) ON DELETE CASCADE,
+      candidate_run_id TEXT NOT NULL REFERENCES eval_run_records(id) ON DELETE CASCADE,
+      case_id TEXT NOT NULL,
+      side_a_run_id TEXT NOT NULL REFERENCES eval_run_records(id) ON DELETE CASCADE,
+      created_ms INTEGER NOT NULL,
+      revealed_ms INTEGER,
+      UNIQUE(reviewer_id, session_digest, baseline_run_id, candidate_run_id, case_id)
+    );
+    CREATE INDEX IF NOT EXISTS comparison_blind_reviews_session
+      ON comparison_blind_reviews(reviewer_id, session_digest, revealed_ms);
   `);
+
+  const scoreColumns = db.prepare('PRAGMA table_info(comparison_video_scores)').all().map((column) => column.name);
+  if (!scoreColumns.includes('blind_review_id')) db.exec('ALTER TABLE comparison_video_scores ADD COLUMN blind_review_id TEXT');
 
   const hasTriage = db
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='triage'")
@@ -1005,6 +1024,7 @@ export function compareRuns(db, { baselineRunId, candidateRunId, bucket = null, 
       tags: Array.isArray(afterCase.tags) && afterCase.tags.length ? afterCase.tags : beforeCase.tags || [],
       caseType: afterCase.caseType || beforeCase.caseType || null,
       bucket: bucketName,
+      video: Boolean(beforeCase.video && afterCase.video),
       roles,
       before: beforeCompact,
       after: afterCompact,
@@ -1131,7 +1151,7 @@ export function getComparisonCaseDetail(db, { baselineRunId, candidateRunId, cas
 }
 
 /** Save one authenticated reviewer's score for the exact current MP4. */
-export function saveComparisonVideoScore(db, user, input, { now = Date.now() } = {}) {
+export function saveComparisonVideoScore(db, user, input, { now = Date.now(), blind = false, blindReviewId = null } = {}) {
   if (!isPlainObject(input)) fail(400, 'INVALID_REQUEST');
   const runId = requireString(input.runId, 'runId', 128);
   const caseId = requireString(input.caseId, 'caseId', 160);
@@ -1139,7 +1159,7 @@ export function saveComparisonVideoScore(db, user, input, { now = Date.now() } =
   if (typeof input.artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(input.artifactSha256)) fail(400, 'INVALID_ARTIFACT_SHA');
   if (!Number.isInteger(input.score) || input.score < 1 || input.score > 5) fail(400, 'INVALID_VIDEO_SCORE');
   if (typeof input.comment !== 'string' || !input.comment.trim() || input.comment.length > 2000) fail(400, 'INVALID_VIDEO_COMMENT');
-  if (typeof input.blind !== 'boolean') fail(400, 'INVALID_BLIND_FLAG');
+  if (input.blind !== undefined) fail(400, 'INVALID_BLIND_FLAG');
   const row = db.prepare('SELECT cases_json FROM eval_run_records WHERE id=?').get(runId);
   if (!row) fail(404, 'EVAL_RUN_NOT_FOUND');
   const targetCase = parseJson(row.cases_json, []).find((item) => item.id === caseId);
@@ -1147,17 +1167,147 @@ export function saveComparisonVideoScore(db, user, input, { now = Date.now() } =
   if (!variant || variant.artifacts?.mp4?.sha256 !== input.artifactSha256) fail(409, 'VIDEO_ARTIFACT_MISMATCH');
   const comment = DEFAULT_REDACTOR.text(input.comment.trim());
   db.prepare(`INSERT INTO comparison_video_scores
-    (run_id,case_id,variant_id,artifact_sha256,reviewer_id,score,comment,blind,created_ms,updated_ms)
-    VALUES(?,?,?,?,?,?,?,?,?,?)
+    (run_id,case_id,variant_id,artifact_sha256,reviewer_id,score,comment,blind,blind_review_id,created_ms,updated_ms)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(run_id,case_id,variant_id,artifact_sha256,reviewer_id)
-    DO UPDATE SET score=excluded.score,comment=excluded.comment,blind=excluded.blind,updated_ms=excluded.updated_ms`)
-    .run(runId, caseId, variantId, input.artifactSha256, user.id, input.score, comment, input.blind ? 1 : 0, now, now);
+    DO UPDATE SET score=excluded.score,comment=excluded.comment,blind=excluded.blind,
+      blind_review_id=excluded.blind_review_id,
+      created_ms=CASE WHEN comparison_video_scores.blind_review_id IS excluded.blind_review_id
+        AND comparison_video_scores.blind=excluded.blind THEN comparison_video_scores.created_ms
+        ELSE excluded.created_ms END,
+      updated_ms=excluded.updated_ms`)
+    .run(runId, caseId, variantId, input.artifactSha256, user.id, input.score, comment, blind ? 1 : 0, blindReviewId, now, now);
   const saved = db.prepare(`SELECT * FROM comparison_video_scores
     WHERE run_id=? AND case_id=? AND variant_id=? AND artifact_sha256=? AND reviewer_id=?`)
     .get(runId, caseId, variantId, input.artifactSha256, user.id);
   return { runId, caseId, variantId, artifactSha256: saved.artifact_sha256,
     reviewerId: user.id, score: saved.score, comment: saved.comment, blind: Boolean(saved.blind),
     createdAt: saved.created_ms, updatedAt: saved.updated_ms };
+}
+
+/** A blind assignment is bound to the authenticated reviewer session, never chosen by the browser. */
+export function startBlindVideoReview(db, user, sessionDigest, input, { now = Date.now() } = {}) {
+  if (!isPlainObject(input)) fail(400, 'INVALID_REQUEST');
+  const baselineRunId = requireString(input.baselineRunId, 'baselineRunId', 128);
+  const candidateRunId = requireString(input.candidateRunId, 'candidateRunId', 128);
+  const caseId = requireString(input.caseId, 'caseId', 160);
+  if (baselineRunId === candidateRunId) fail(400, 'INVALID_BLIND_PAIR');
+  const active = db.prepare(`SELECT baseline_run_id,candidate_run_id,case_id FROM comparison_blind_reviews
+    WHERE reviewer_id=? AND session_digest=? AND revealed_ms IS NULL LIMIT 1`).get(user.id, sessionDigest);
+  if (active && (active.baseline_run_id !== baselineRunId || active.candidate_run_id !== candidateRunId || active.case_id !== caseId)) {
+    fail(423, 'BLIND_REVIEW_ACTIVE');
+  }
+  const existing = db.prepare(`SELECT id,revealed_ms FROM comparison_blind_reviews
+    WHERE reviewer_id=? AND session_digest=? AND baseline_run_id=? AND candidate_run_id=? AND case_id=?`)
+    .get(user.id, sessionDigest, baselineRunId, candidateRunId, caseId);
+  if (existing?.revealed_ms !== null && existing?.revealed_ms !== undefined) fail(409, 'BLIND_REVIEW_REVEALED');
+  const variantSets = [];
+  for (const runId of [baselineRunId, candidateRunId]) {
+    const row = db.prepare('SELECT cases_json FROM eval_run_records WHERE id=?').get(runId);
+    if (!row) fail(404, 'EVAL_RUN_NOT_FOUND');
+    const target = parseJson(row.cases_json, []).find((item) => item.id === caseId);
+    if (!target?.video?.variants?.length) fail(400, 'BLIND_VIDEO_CASE_REQUIRED');
+    variantSets.push(target.video.variants.map((variant) => variant.variantId).sort().join('\u0000'));
+  }
+  if (variantSets[0] !== variantSets[1]) fail(400, 'BLIND_VARIANTS_MISMATCH');
+  const sideARunId = randomInt(2) ? baselineRunId : candidateRunId;
+  db.prepare(`INSERT INTO comparison_blind_reviews
+    (id,reviewer_id,session_digest,baseline_run_id,candidate_run_id,case_id,side_a_run_id,created_ms)
+    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(reviewer_id,session_digest,baseline_run_id,candidate_run_id,case_id) DO NOTHING`)
+    .run(randomUUID(), user.id, sessionDigest, baselineRunId, candidateRunId, caseId, sideARunId, now);
+  return db.prepare(`SELECT id FROM comparison_blind_reviews
+    WHERE reviewer_id=? AND session_digest=? AND baseline_run_id=? AND candidate_run_id=? AND case_id=?`)
+    .get(user.id, sessionDigest, baselineRunId, candidateRunId, caseId).id;
+}
+
+export function hasUnrevealedBlindVideoReview(db, user, sessionDigest) {
+  return Boolean(db.prepare(`SELECT id FROM comparison_blind_reviews
+    WHERE reviewer_id=? AND session_digest=? AND revealed_ms IS NULL LIMIT 1`).get(user.id, sessionDigest));
+}
+
+function blindVideoState(db, user, sessionDigest, reviewId) {
+  const id = requireString(reviewId, 'reviewId', 128);
+  const binding = db.prepare(`SELECT * FROM comparison_blind_reviews
+    WHERE id=? AND reviewer_id=? AND session_digest=?`).get(id, user.id, sessionDigest);
+  if (!binding) fail(404, 'BLIND_REVIEW_NOT_FOUND');
+  const runIds = [binding.side_a_run_id,
+    binding.side_a_run_id === binding.baseline_run_id ? binding.candidate_run_id : binding.baseline_run_id];
+  const sides = runIds.map((runId, index) => {
+    const row = db.prepare('SELECT cases_json FROM eval_run_records WHERE id=?').get(runId);
+    const target = parseJson(row?.cases_json, []).find((item) => item.id === binding.case_id);
+    if (!target?.video?.variants?.length) fail(409, 'BLIND_VIDEO_CASE_CHANGED');
+    return { side: index === 0 ? 'A' : 'B', runId, variants: target.video.variants };
+  });
+  const scoreRows = db.prepare(`SELECT * FROM comparison_video_scores
+    WHERE reviewer_id=? AND case_id=? AND run_id IN (?,?)`)
+    .all(user.id, binding.case_id, ...runIds);
+  let scoredCount = 0, totalCount = 0;
+  for (const side of sides) {
+    for (const variant of side.variants) {
+      totalCount++;
+      variant.savedScore = scoreRows.find((row) => row.run_id === side.runId && row.variant_id === variant.variantId &&
+        row.artifact_sha256 === variant.artifacts.mp4.sha256 && row.blind === 1 && row.blind_review_id === binding.id) || null;
+      if (variant.savedScore) scoredCount++;
+    }
+  }
+  return { binding, sides, scoredCount, totalCount, complete: totalCount > 0 && scoredCount === totalCount };
+}
+
+/** Return only A/B, neutral metadata and short-lived scoped media capabilities. */
+export function getBlindVideoReview(db, user, sessionDigest, reviewId, issueMediaGrant) {
+  const state = blindVideoState(db, user, sessionDigest, reviewId);
+  const granted = new Map();
+  const media = (sha256) => {
+    if (!granted.has(sha256)) granted.set(sha256, issueMediaGrant(sha256));
+    return granted.get(sha256);
+  };
+  return { reviewId: state.binding.id,
+    scoredCount: state.scoredCount, totalCount: state.totalCount, complete: state.complete,
+    sides: state.sides.map((side) => ({ side: side.side,
+      variants: side.variants.map((variant) => ({
+        variantId: variant.variantId,
+        mp4: { ...media(variant.artifacts.mp4.sha256), durationSec: variant.artifacts.mp4.durationSec },
+        cover: media(variant.artifacts.cover.sha256),
+        edlSummary: { durationSec: variant.edlSummary.durationSec, clipCount: variant.edlSummary.clipCount },
+        qc: variant.qc.map((check, index) => ({ id: `QC ${index + 1}`,
+          ...(typeof check.rawValue !== 'string' ? { rawValue: check.rawValue } : {}),
+          ...(typeof check.rawValue !== 'string' && check.unit &&
+            /^(%|fps|s|ms|LUFS|dBTP|dB|px|kbps|kHz|Hz|MB|bytes|frames)$/i.test(check.unit)
+            ? { unit: check.unit } : {}) })),
+        score: variant.savedScore ? { value: variant.savedScore.score, comment: variant.savedScore.comment,
+          reviewer: user.username, blind: true, createdAt: variant.savedScore.created_ms,
+          updatedAt: variant.savedScore.updated_ms } : null,
+      })) })) };
+}
+
+export function saveBlindVideoScore(db, user, sessionDigest, input, { now = Date.now() } = {}) {
+  if (!isPlainObject(input)) fail(400, 'INVALID_REQUEST');
+  const state = blindVideoState(db, user, sessionDigest, input.reviewId);
+  if (state.binding.revealed_ms !== null) fail(409, 'BLIND_REVIEW_REVEALED');
+  const side = state.sides.find((item) => item.side === input.side);
+  if (!side) fail(400, 'INVALID_BLIND_SIDE');
+  const variantId = requireString(input.variantId, 'variantId', 128);
+  const variant = side.variants.find((item) => item.variantId === variantId);
+  if (!variant) fail(404, 'VIDEO_VARIANT_NOT_FOUND');
+  const saved = saveComparisonVideoScore(db, user, {
+    runId: side.runId, caseId: state.binding.case_id, variantId,
+    artifactSha256: variant.artifacts.mp4.sha256, score: input.score, comment: input.comment,
+  }, { now, blind: true, blindReviewId: state.binding.id });
+  const refreshed = blindVideoState(db, user, sessionDigest, input.reviewId);
+  return { reviewId: state.binding.id, side: side.side, variantId, score: saved.score,
+    comment: saved.comment, reviewer: user.username, blind: true, createdAt: saved.createdAt,
+    updatedAt: saved.updatedAt, scoredCount: refreshed.scoredCount, totalCount: refreshed.totalCount,
+    complete: refreshed.complete };
+}
+
+export function revealBlindVideoReview(db, user, sessionDigest, reviewId, { now = Date.now() } = {}) {
+  const state = blindVideoState(db, user, sessionDigest, reviewId);
+  if (!state.complete) fail(409, 'BLIND_REVIEW_INCOMPLETE');
+  db.prepare('UPDATE comparison_blind_reviews SET revealed_ms=COALESCE(revealed_ms,?) WHERE id=?').run(now, state.binding.id);
+  const aBaseline = state.binding.side_a_run_id === state.binding.baseline_run_id;
+  return { reviewId: state.binding.id, caseId: state.binding.case_id,
+    baselineRunId: state.binding.baseline_run_id, candidateRunId: state.binding.candidate_run_id,
+    mapping: { A: aBaseline ? 'baseline' : 'candidate', B: aBaseline ? 'candidate' : 'baseline' } };
 }
 
 /**

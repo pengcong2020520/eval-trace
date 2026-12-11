@@ -52,9 +52,17 @@ test('six imported testsrc MP4s play, seek, score blind, and reload with labels 
   const app = createApplication({ dataDir, provider: createReplayProvider(), evaluationJobs: null });
   const pageErrors = [];
   const rangeRequests = [];
+  const blindResponses = [];
+  const labelledRequestsDuringBlind = [];
+  let watchingBlind = false;
   page.on('pageerror', (error) => pageErrors.push(error.message));
   page.on('request', (request) => {
     if (request.url().includes('/admin/evals/video-play/') && request.headers().range) rangeRequests.push(request.headers().range);
+    if (watchingBlind && /\/admin\/evals\/(?:runs|compare(?:\/case)?)(?:\?|$)/.test(request.url())) labelledRequestsDuringBlind.push(request.url());
+  });
+  page.on('response', (response) => {
+    if (watchingBlind && /\/admin\/evals(?:\/|\?|$)/.test(response.url()) &&
+        response.headers()['content-type']?.includes('application/json')) blindResponses.push(response.text());
   });
   try {
     await app.listen();
@@ -89,19 +97,22 @@ test('six imported testsrc MP4s play, seek, score blind, and reload with labels 
     await page.getByTestId('compare-baseline-select').selectOption('testsrc-before');
     await page.getByTestId('compare-candidate-select').selectOption('testsrc-after');
     await expect(page.locator('#compare-case-matrix tbody tr')).toHaveCount(1);
+    await page.getByTestId('compare-blind-next').check();
+    watchingBlind = true;
     await page.locator('#compare-case-matrix tbody tr').click();
-    await expect(page.getByTestId('compare-video-toolbar')).toBeVisible();
-    await expect(page.getByTestId('compare-video-variant-cut-a')).toBeVisible();
-    await expect(page.getByTestId('compare-video-summary-after')).toContainText('QC BLOCK 1');
-    await expect(page.getByTestId('compare-video-pane-before-cut-a')).toContainText('Synthetic testsrc cut 1.');
-    await expect(page.getByTestId('compare-video-pane-before-cut-a')).toContainText('configured_rate');
-    await page.getByTestId('compare-video-blind').click();
-    await expect(page.getByTestId('compare-video-blind')).toBeChecked();
-    await expect(page.getByTestId('compare-baseline-select')).toBeHidden();
-    await expect(page.getByTestId('compare-review-form')).toBeHidden();
-    await expect(page.getByTestId('compare-video-blind-status')).toContainText('0/6');
+    await expect(page.getByTestId('compare-blind-shell')).toBeVisible();
+    await expect(page.getByTestId('blind-variant-cut-a')).toBeVisible();
+    await expect(page.getByTestId('compare-blind-shell')).toContainText('0/6');
+    await expect(page.getByTestId('blind-reveal')).toBeDisabled();
+    expect(await page.locator('#compare-baseline-select, #compare-candidate-select, #compare-review-form, #compare-case-matrix, #compare-drawer-badge').count()).toBe(0);
+    await page.getByTestId('lang-toggle').click();
+    await expect(page.getByTestId('compare-blind-shell')).toContainText('视频盲评');
+    await page.getByTestId('lang-toggle').click();
+    await expect(page.getByTestId('compare-blind-shell')).toContainText('Blind video review');
+    const blindMarkup = await page.locator('#eval-view').evaluate((node) => node.outerHTML.replaceAll(/\/admin\/evals\/video-play\/[A-Za-z0-9_-]+/g, 'MEDIA'));
+    expect(blindMarkup).not.toMatch(/testsrc-before|testsrc-after|baseline|candidate|before|after|runId|cmp-row-|review-decision-/i);
 
-    const player = page.getByTestId('compare-video-player-before-cut-a');
+    const player = page.getByTestId('blind-player-A-cut-a');
     await expect(player).toHaveAttribute('src', /\/admin\/evals\/video-play\//);
     await player.evaluate(async (video) => {
       if (video.readyState < 1) await new Promise((resolve, reject) => {
@@ -118,20 +129,41 @@ test('six imported testsrc MP4s play, seek, score blind, and reload with labels 
     expect(await player.evaluate((video) => video.currentTime)).toBeGreaterThan(1);
     expect(rangeRequests.length).toBeGreaterThan(0);
 
-    for (const side of ['before', 'after']) for (const variantId of ids) {
-      await page.getByTestId(`compare-video-score-value-${side}-${variantId}`).selectOption('4');
-      await page.getByTestId(`compare-video-comment-${side}-${variantId}`).fill(
-        side === 'before' && variantId === 'cut-a' ? '<img src=x onerror="window.scoreXss=true"> clear hook' : `${side} ${variantId} cut`,
+    for (const side of ['A', 'B']) for (const variantId of ids) {
+      await page.getByTestId(`blind-score-value-${side}-${variantId}`).selectOption('4');
+      await page.getByTestId(`blind-comment-${side}-${variantId}`).fill(
+        side === 'A' && variantId === 'cut-a' ? '<img src=x onerror="window.scoreXss=true"> clear hook' : `${side} ${variantId} cut`,
       );
-      await page.getByTestId(`compare-video-save-${side}-${variantId}`).click();
-      await expect(page.getByTestId(`compare-video-receipt-${side}-${variantId}`)).toContainText('Saved by admin');
+      await page.getByTestId(`blind-save-${side}-${variantId}`).click();
+      await expect(page.getByTestId(`blind-receipt-${side}-${variantId}`)).toContainText('Saved by admin');
+      if (side !== 'B' || variantId !== 'cut-c') await expect(page.getByTestId('blind-reveal')).toBeDisabled();
+      if (side === 'A' && variantId === 'cut-b') {
+        await page.reload();
+        await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+        await page.locator('#eval-tab').click();
+        await expect(page.getByTestId('compare-blind-shell')).toContainText('2/6');
+        await expect(page.getByTestId('blind-receipt-A-cut-a')).toContainText('Saved by admin');
+        expect(await page.locator('#compare-baseline-select, #compare-candidate-select, #compare-case-matrix').count()).toBe(0);
+      }
     }
-    await expect(page.getByTestId('compare-video-blind')).not.toBeChecked();
-    await expect(page.getByTestId('compare-video-blind-status')).toContainText('Run labels revealed');
+    await expect(page.getByTestId('compare-blind-shell')).toContainText('6/6');
+    await expect(page.getByTestId('blind-reveal')).toBeEnabled();
+    const completedBlindMarkup = await page.locator('#eval-view').evaluate((node) => node.outerHTML.replaceAll(/\/admin\/evals\/video-play\/[A-Za-z0-9_-]+/g, 'MEDIA'));
+    expect(completedBlindMarkup).not.toMatch(/testsrc-before|testsrc-after|baseline|candidate|before|after|runId|cmp-row-|review-decision-/i);
+    const responses = await Promise.all(blindResponses);
+    expect(responses.length).toBeGreaterThan(7);
+    for (const response of responses) expect(response).not.toMatch(/testsrc-before|testsrc-after|baselineRun|candidateRun|before|after|artifactSha256|runId|cost_source|verdict|bucket/i);
+    expect(labelledRequestsDuringBlind).toEqual([]);
+    expect(await page.evaluate(() => window.scoreXss)).toBeUndefined();
+    watchingBlind = false;
+    await page.getByTestId('blind-reveal').click();
     await expect(page.getByTestId('compare-baseline-select')).toBeVisible();
+    await expect(page.locator('#eval-runs')).not.toBeEmpty();
     await expect(page.getByTestId('compare-video-summary-before')).toContainText('scored 3/3');
     await expect(page.getByTestId('compare-video-summary-after')).toContainText('scored 3/3');
-    expect(await page.evaluate(() => window.scoreXss)).toBeUndefined();
+    await expect(page.getByTestId('compare-video-summary-after')).toContainText('QC BLOCK 1');
+    await expect(page.getByTestId('compare-video-pane-before-cut-a')).toContainText('Synthetic testsrc cut 1.');
+    await expect(page.getByTestId('compare-video-pane-before-cut-a')).toContainText('configured_rate');
     const detail = await context.request.get(`${app.baseUrl}/admin/evals/compare/case?baselineRunId=testsrc-before&candidateRunId=testsrc-after&caseId=testsrc-case`, { headers: auth });
     expect(detail.status()).toBe(200);
     expect((await detail.json()).videoScores.map((item) => item.blind)).toEqual(Array(6).fill(true));
@@ -144,7 +176,9 @@ test('six imported testsrc MP4s play, seek, score blind, and reload with labels 
     await expect(page.locator('#compare-case-matrix tbody tr')).toHaveCount(1);
     await page.locator('#compare-case-matrix tbody tr').click();
     await expect(page.getByTestId('compare-video-receipt-before-cut-a')).toContainText('Saved by admin');
-    await expect(page.getByTestId('compare-video-comment-before-cut-a')).toHaveValue(/clear hook/);
+    const savedComments = await Promise.all(['before', 'after'].map((side) =>
+      page.getByTestId(`compare-video-comment-${side}-cut-a`).inputValue()));
+    expect(savedComments.some((comment) => comment.includes('clear hook'))).toBe(true);
     await expect(page.getByTestId('compare-video-summary-before')).toContainText('Before');
     await expect(page.getByTestId('compare-video-summary-after')).toContainText('After');
     expect(pageErrors).toEqual([]);

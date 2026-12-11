@@ -302,6 +302,10 @@
           <div class="compare-filter-bar">
             <div id="compare-bucket-filters" class="compare-bucket-filters" data-testid="compare-bucket-filters" role="group" aria-label="Filter by outcome"></div>
             <div class="compare-secondary-filters">
+              <label class="compare-checkbox-label" for="compare-blind-next">
+                <input id="compare-blind-next" type="checkbox" data-testid="compare-blind-next">
+                <span data-i18n="compare.videoBlindNext">Blind review on next video case</span>
+              </label>
               <label class="sr-only" for="compare-role-filter" data-i18n="compare.roleFilterLabel">Filter by role</label>
               <select id="compare-role-filter" class="compact-select" data-testid="compare-role-filter"></select>
               <label class="compare-checkbox-label">
@@ -332,13 +336,6 @@
                   <button id="compare-view-diff" class="switcher-btn" type="button" data-view="line-diff" data-testid="compare-view-diff" aria-pressed="false" data-i18n="compare.viewDiff">Line Diff</button>
                 </div>
               </div>
-            </div>
-            <div id="compare-video-toolbar" class="compare-video-toolbar" data-testid="compare-video-toolbar" hidden>
-              <label class="compare-checkbox-label" for="compare-video-blind">
-                <input id="compare-video-blind" type="checkbox" data-testid="compare-video-blind">
-                <span data-i18n="compare.videoBlind">Blind review · random A/B order</span>
-              </label>
-              <span id="compare-video-blind-status" class="small muted" role="status" data-testid="compare-video-blind-status"></span>
             </div>
             <div id="compare-assertions" class="compare-assertions" data-testid="compare-assertions"></div>
             <div id="compare-diff-stage" class="compare-diff-stage" data-testid="compare-diff-stage"></div>

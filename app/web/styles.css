@@ -2745,28 +2745,9 @@ legend {
 }
 
 /* Side-by-Side Output Stage */
-.video-hidden,
-#compare-card.video-blind-active .compare-selectors,
-#compare-card.video-blind-active #compare-compat-banner,
-#compare-card.video-blind-active #compare-kpi-grid,
-#compare-card.video-blind-active .compare-filter-bar,
-#compare-card.video-blind-active #compare-case-matrix,
-#compare-card.video-blind-active #compare-drawer-badge,
-#compare-card.video-blind-active #compare-assertions,
-#compare-card.video-blind-active #compare-review-form {
-  display: none !important;
-}
-
-.compare-video-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  align-items: center;
-  margin: 10px 0 16px;
-  padding: 10px 12px;
-  background: var(--bg-subtle);
-}
-#compare-video-toolbar[hidden] { display: none; }
+.video-hidden { display: none !important; }
+.compare-blind-shell > h2 { margin: 0 0 8px; }
+.compare-blind-shell > p { margin: 0 0 10px; }
 .compare-video-summary-grid,
 .compare-video-grid {
   display: grid;

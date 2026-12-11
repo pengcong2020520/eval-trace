@@ -32,6 +32,11 @@ import {
   getComparisonCaseDetail,
   saveComparisonReview,
   saveComparisonVideoScore,
+  startBlindVideoReview,
+  getBlindVideoReview,
+  saveBlindVideoScore,
+  revealBlindVideoReview,
+  hasUnrevealedBlindVideoReview,
   getComparisonTriageContext,
   linkComparisonReviewCase,
 } from './comparisons.mjs';
@@ -43,7 +48,7 @@ import {
   importRealVideoRun,
   serveRealVideoMedia,
 } from './real-video-runs.mjs';
-import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
+import { randomUUID, randomBytes, createHash, createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile, lstat, readdir, realpath, rm } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -170,6 +175,8 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   const pendingRequests = new Set();
   let videoUploadCount = 0, videoImportActive = false;
   const videoGrants = new Map();
+  const videoGrantKey = randomBytes(32);
+  const videoGrantDigest = (grant) => createHmac('sha256', videoGrantKey).update(grant).digest('hex');
   let closing = false, closed = false, pumping = false, appBaseUrl = null;
   let closePromise;
 
@@ -182,6 +189,17 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     return user;
   }
   function requireAdmin(user) { if (user.role !== 'admin') fail(403, 'ADMIN_REQUIRED'); }
+  function issueVideoGrant(user, sessionDigest, sha256) {
+    if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) fail(400, 'INVALID_ARTIFACT_SHA');
+    if (!q('SELECT sha256 FROM real_video_media WHERE sha256=? LIMIT 1', sha256)) fail(404, 'MEDIA_NOT_FOUND');
+    const now = Date.now();
+    for (const [digest, entry] of videoGrants) if (entry.expiresAt <= now) videoGrants.delete(digest);
+    if (videoGrants.size >= 512) fail(429, 'MEDIA_GRANT_CAPACITY');
+    const grant = randomBytes(32).toString('base64url');
+    const expiresAt = now + VIDEO_GRANT_TTL_MS;
+    videoGrants.set(videoGrantDigest(grant), { sha256, userId: user.id, sessionDigest, expiresAt });
+    return { url: `/admin/evals/video-play/${grant}`, expiresAt };
+  }
   async function importVideo(input, user) {
     if (videoImportActive || videoUploadCount) fail(409, 'MEDIA_IMPORT_BUSY');
     videoImportActive = true;
@@ -521,28 +539,21 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') fail(403, 'MEDIA_GRANT_ORIGIN');
       const grant = url.pathname.slice('/admin/evals/video-play/'.length);
       if (!/^[A-Za-z0-9_-]{43}$/.test(grant)) fail(404, 'MEDIA_GRANT_NOT_FOUND');
-      const entry = videoGrants.get(hash(grant));
+      const digest = videoGrantDigest(grant);
+      const entry = videoGrants.get(digest);
       if (!entry) fail(404, 'MEDIA_GRANT_NOT_FOUND');
-      if (entry.expiresAt <= Date.now()) { videoGrants.delete(hash(grant)); fail(410, 'MEDIA_GRANT_EXPIRED'); }
+      if (entry.expiresAt <= Date.now()) { videoGrants.delete(digest); fail(410, 'MEDIA_GRANT_EXPIRED'); }
       const issuer = q("SELECT u.id FROM users u JOIN tokens t ON t.user_id=u.id WHERE t.digest=? AND t.expires_ms>? AND u.role='admin'", entry.sessionDigest, Date.now());
-      if (!issuer || issuer.id !== entry.userId) { videoGrants.delete(hash(grant)); fail(401, 'UNAUTHENTICATED'); }
+      if (!issuer || issuer.id !== entry.userId) { videoGrants.delete(digest); fail(401, 'UNAUTHENTICATED'); }
       return serveRealVideoMedia(db, dataDir, entry.sha256, req.headers.range, res, req.method === 'HEAD');
     }
     const user = authenticate(req);
+    const authDigest = hash(req.headers.authorization.slice(7));
     if (route === 'POST /admin/evals/video-media/grants') {
       requireAdmin(user);
       const input = await body(req);
-      const sha256 = input?.sha256;
-      if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) fail(400, 'INVALID_ARTIFACT_SHA');
-      if (!q('SELECT sha256 FROM real_video_media WHERE sha256=? LIMIT 1', sha256)) fail(404, 'MEDIA_NOT_FOUND');
-      const now = Date.now();
-      for (const [digest, entry] of videoGrants) if (entry.expiresAt <= now) videoGrants.delete(digest);
-      if (videoGrants.size >= 512) fail(429, 'MEDIA_GRANT_CAPACITY');
-      const grant = randomBytes(32).toString('base64url');
-      const expiresAt = now + VIDEO_GRANT_TTL_MS;
-      videoGrants.set(hash(grant), { sha256, userId: user.id, sessionDigest: hash(req.headers.authorization.slice(7)), expiresAt });
       res.setHeader('cache-control', 'no-store');
-      return send(res, 201, { url: `/admin/evals/video-play/${grant}`, expiresAt });
+      return send(res, 201, issueVideoGrant(user, authDigest, input?.sha256));
     }
     if (req.method === 'PUT' && url.pathname.startsWith('/admin/evals/video-media/staging/')) {
       requireAdmin(user);
@@ -954,6 +965,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     if(route==='POST /admin/evals'){requireAdmin(user);const input=await body(req);if(!evaluationJobs)fail(409,'EVALUATION_DRIVER_NOT_CONFIGURED');const result=await evaluationJobs.start(input.stage);platform.audit(user.id,'evaluation_started',{id:result.id,stage:input.stage});return send(res,202,{...result,run:result.run || result});}
     if (route === 'GET /admin/evals/runs') {
       requireAdmin(user);
+      if (hasUnrevealedBlindVideoReview(db, user, authDigest)) fail(423, 'BLIND_REVIEW_ACTIVE');
       const rawLimit = url.searchParams.get('limit');
       const limit = rawLimit !== null && rawLimit !== '' ? Number(rawLimit) : 100;
       if (!Number.isSafeInteger(limit) || limit < 1) fail(400, 'INVALID_REQUEST', 'limit must be a positive integer.');
@@ -978,6 +990,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /admin/evals/compare') {
       requireAdmin(user);
+      if (hasUnrevealedBlindVideoReview(db, user, authDigest)) fail(423, 'BLIND_REVIEW_ACTIVE');
       return send(res, 200, compareRuns(db, {
         baselineRunId: url.searchParams.get('baselineRunId'),
         candidateRunId: url.searchParams.get('candidateRunId'),
@@ -987,6 +1000,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /admin/evals/compare/case') {
       requireAdmin(user);
+      if (hasUnrevealedBlindVideoReview(db, user, authDigest)) fail(423, 'BLIND_REVIEW_ACTIVE');
       return send(res, 200, getComparisonCaseDetail(db, {
         baselineRunId: url.searchParams.get('baselineRunId'),
         candidateRunId: url.searchParams.get('candidateRunId'),
@@ -996,10 +1010,35 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'POST /admin/evals/compare/video-score') {
       requireAdmin(user);
+      if (hasUnrevealedBlindVideoReview(db, user, authDigest)) fail(423, 'BLIND_REVIEW_ACTIVE');
       return send(res, 200, { score: saveComparisonVideoScore(db, user, await body(req)) });
+    }
+    if (route === 'POST /admin/evals/compare/blind/start') {
+      requireAdmin(user);
+      const reviewId = startBlindVideoReview(db, user, authDigest, await body(req));
+      res.setHeader('cache-control', 'no-store');
+      return send(res, 201, { reviewId });
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/admin/evals/compare/blind/')) {
+      requireAdmin(user);
+      const reviewId = url.pathname.slice('/admin/evals/compare/blind/'.length);
+      res.setHeader('cache-control', 'no-store');
+      return send(res, 200, getBlindVideoReview(db, user, authDigest, reviewId,
+        (sha256) => issueVideoGrant(user, authDigest, sha256)));
+    }
+    if (route === 'POST /admin/evals/compare/blind/score') {
+      requireAdmin(user);
+      res.setHeader('cache-control', 'no-store');
+      return send(res, 200, saveBlindVideoScore(db, user, authDigest, await body(req)));
+    }
+    if (route === 'POST /admin/evals/compare/blind/reveal') {
+      requireAdmin(user);
+      res.setHeader('cache-control', 'no-store');
+      return send(res, 200, revealBlindVideoReview(db, user, authDigest, (await body(req))?.reviewId));
     }
     if (route === 'POST /admin/evals/compare/review') {
       requireAdmin(user);
+      if (hasUnrevealedBlindVideoReview(db, user, authDigest)) fail(423, 'BLIND_REVIEW_ACTIVE');
       const input = await body(req);
       const saved = saveComparisonReview(db, platform, user, input);
       const { created, ...payload } = saved;
