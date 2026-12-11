@@ -14,9 +14,30 @@ const SHA = /^[a-f0-9]{64}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ARTIFACT_ID = /^artifacts\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(mp4|jpe?g|png)$/;
 const MODEL_ID = /^(?!.*:\/\/)[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}$/;
-// Common host roots identify absolute POSIX paths even when adjacent to prose or quotes.
-const ABSOLUTE_POSIX_PATH = /\/(?:Users|home|private|var|tmp|Volumes|Applications|Library|System|usr|etc|opt|srv|mnt|media|root|dev|bin|sbin)(?:\/|(?=$|[\s"'“”‘’]))/iu;
-const UNSAFE_TEXT = /(?:https?:\/\/|file:\/\/|(?:^|[\s:：,，.。;；、(（\[【{「『])(?:\/|~\/)|[A-Za-z]:[\\/]|\.\.[\\/]|\\|\b(?:Bearer\s+|(?:password|passwd|secret|api[-_]?key|(?:access|refresh|auth)[-_]?token|token)\s*[:=：]\s*|sk-[A-Za-z0-9_-]{8,}))/iu;
+const PATH_PREFIX_CHAR = /[A-Za-z0-9_./\\-]/u;
+const PATH_STOP_CHAR = new Set("/\\'\"“”‘’，。;；:：、()（）[]【】{}<>!?！？");
+const FILE_EXTENSION = /\.[A-Za-z0-9]{1,16}$/u;
+const UNSAFE_TEXT = /(?:https?:\/\/|file:\/\/|\/\/|[A-Za-z]:[\\/]|\.\.[\\/]|\\|\b(?:Bearer\s+|(?:password|passwd|secret|api[-_]?key|(?:access|refresh|auth)[-_]?token|token)\s*[:=：]\s*|sk-[A-Za-z0-9_-]{8,}))/iu;
+
+function pathSegmentEnd(value, start) {
+  let end = start;
+  while (end < value.length && !/\s/u.test(value[end]) && !PATH_STOP_CHAR.has(value[end])) end++;
+  return end;
+}
+function hasAbsolutePathShape(value) {
+  for (let i = 0; i < value.length; i++) {
+    const tildePath = value[i] === '~' && value[i + 1] === '/';
+    const slashPath = value[i] === '/' && value[i - 1] !== '~';
+    if (!tildePath && !slashPath) continue;
+    if (i > 0 && PATH_PREFIX_CHAR.test(value[i - 1])) continue;
+    const firstStart = i + (tildePath ? 2 : 1);
+    const firstEnd = pathSegmentEnd(value, firstStart);
+    if (firstEnd === firstStart) continue;
+    if (value[firstEnd] === '/' && pathSegmentEnd(value, firstEnd + 1) > firstEnd + 1) return true;
+    if (FILE_EXTENSION.test(value.slice(firstStart, firstEnd))) return true;
+  }
+  return false;
+}
 
 function fail(status, code, message = code) {
   throw Object.assign(new Error(message), { status, code });
@@ -37,7 +58,7 @@ function array(value, where, min, max) {
 }
 function safeText(value, where, max) {
   if (typeof value !== 'string' || !value.trim() || value.length > max || /[\u0000-\u001f]/.test(value) ||
-      ABSOLUTE_POSIX_PATH.test(value) || UNSAFE_TEXT.test(value)) invalid(where);
+      hasAbsolutePathShape(value) || UNSAFE_TEXT.test(value)) invalid(where);
 }
 function unique(values, where) { if (new Set(values).size !== values.length) invalid(where); }
 
@@ -74,7 +95,7 @@ export function validateRealVideoRun(value) {
   for (const [i, model] of value.models.entries()) {
     object(model, ['role', 'id', 'revision'], ['role', 'id'], `models[${i}]`);
     id(model.role, `models[${i}].role`);
-    if (typeof model.id !== 'string' || !MODEL_ID.test(model.id) || UNSAFE_TEXT.test(model.id)) invalid(`models[${i}].id`);
+    if (typeof model.id !== 'string' || !MODEL_ID.test(model.id) || hasAbsolutePathShape(model.id) || UNSAFE_TEXT.test(model.id)) invalid(`models[${i}].id`);
     if (model.revision !== undefined) id(model.revision, `models[${i}].revision`);
   }
   unique(value.models.map((model) => model.role), 'models.role');

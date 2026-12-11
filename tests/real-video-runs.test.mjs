@@ -74,10 +74,13 @@ test('real-video-run/v1 accepts a complete manifest and rejects unsafe refs, mis
   ordinaryChinese.variants[0].edlSummary.summary = '开头：00:03-00:08，镜头占比 65%，保留原声（不加配乐）。';
   assert.equal(validateRealVideoRun(ordinaryChinese), ordinaryChinese);
   const relativeArtifact = clone(good);
-  relativeArtifact.variants[0].edlSummary.summary = '产物 artifacts/cut-a.mp4，保留原声。';
+  relativeArtifact.variants[0].edlSummary.summary = '开头/结尾，1/3 镜头用 A/B 对照；产物 artifacts/cut-a.mp4。';
   assert.equal(validateRealVideoRun(relativeArtifact), relativeArtifact);
   for (const unsafe of ['镜头：/Users/example/private.mp4', '镜头（/home/runner/clip.mp4）',
     '素材在/Users/someone/x.mp4', '“/Users/someone/x.mp4”', "'/home/a/b'", '"C:\\Users\\a\\b"',
+    '素材在/data/private.mp4', '“/workspace/run/clip.mp4”', "'/mnt-like/raw/clip.mov'",
+    '素材在~/cache/raw.mp4', '“~/exports/run/clip.mp4”', '"/source.mov"',
+    '来源 //server/share/clip.mp4', '来源 \\\\server\\share\\clip.mp4',
     '口播 password=sample-value', '说明 token: abc123', '来源 C:/Users/example/clip.mp4', '来源 C:\\Users\\example\\clip.mp4']) {
     const bad = clone(good); bad.variants[0].edlSummary.summary = unsafe; rejects(bad);
   }
