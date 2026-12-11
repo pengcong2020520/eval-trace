@@ -27,7 +27,8 @@
     "observability:prepare": "node scripts/prepare-observability.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1"
+    "@playwright/test": "1.65.1",
+    "ajv": "8.20.0"
   },
   "dependencies": {
     "@openai/codex": "0.154.0"

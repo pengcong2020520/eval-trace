@@ -34,6 +34,14 @@ import {
   getComparisonTriageContext,
   linkComparisonReviewCase,
 } from './comparisons.mjs';
+import {
+  MAX_CONCURRENT_VIDEO_UPLOADS,
+  ensureRealVideoSchema,
+  reconcileRealVideoMedia,
+  stageRealVideoMedia,
+  importRealVideoRun,
+  serveRealVideoMedia,
+} from './real-video-runs.mjs';
 import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile, lstat, readdir, realpath, rm } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
@@ -128,6 +136,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   ensureTriageSchema(db);
   ensureRolloutSchema(db);
   ensureComparisonSchema(db);
+  ensureRealVideoSchema(db);
   const providerMode = provider.mode || 'replay';
   const rollout = createRolloutEngine({ db, provider, instanceId: hash(dataDir).slice(0, 16) });
   function transaction(fn) { db.exec('BEGIN IMMEDIATE'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } }
@@ -157,6 +166,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   const active = new Map();
   const streams = new Map();
   const pendingRequests = new Set();
+  let videoUploadCount = 0, videoImportActive = false;
   let closing = false, closed = false, pumping = false, appBaseUrl = null;
   let closePromise;
 
@@ -169,6 +179,12 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     return user;
   }
   function requireAdmin(user) { if (user.role !== 'admin') fail(403, 'ADMIN_REQUIRED'); }
+  async function importVideo(input, user) {
+    if (videoImportActive || videoUploadCount) fail(409, 'MEDIA_IMPORT_BUSY');
+    videoImportActive = true;
+    try { return await importRealVideoRun(db, dataDir, platform, user, input); }
+    finally { videoImportActive = false; }
+  }
   function ownedSession(user, id) {
     string(id, 'threadId', 128);
     const session = q('SELECT * FROM sessions WHERE id=? AND owner_id=?', id, user.id);
@@ -497,6 +513,21 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       return send(res, 200, { token, user: publicUser(user), mode: providerMode });
     }
     const user = authenticate(req);
+    if (req.method === 'PUT' && url.pathname.startsWith('/admin/evals/video-media/staging/')) {
+      requireAdmin(user);
+      if (videoImportActive) fail(409, 'MEDIA_IMPORT_BUSY');
+      if (videoUploadCount >= MAX_CONCURRENT_VIDEO_UPLOADS) fail(429, 'MEDIA_UPLOAD_BUSY');
+      videoUploadCount++;
+      const sha256 = url.pathname.slice('/admin/evals/video-media/staging/'.length);
+      try {
+        const staged = await stageRealVideoMedia(dataDir, req, sha256);
+        return send(res, 201, staged);
+      } finally { videoUploadCount--; }
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/admin/evals/video-media/')) {
+      requireAdmin(user);
+      return serveRealVideoMedia(db, dataDir, url.pathname.slice('/admin/evals/video-media/'.length), req.headers.range, res, req.method === 'HEAD');
+    }
     if (route === 'POST /admin/eval-trials') {
       requireAdmin(user);
       const id = randomUUID(), username = `eval_trial_${id.replaceAll('-', '')}`;
@@ -904,7 +935,15 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     if (route === 'POST /admin/evals/runs/import') {
       requireAdmin(user);
       const input = await body(req, false, MAX_IMPORT_BYTES);
+      if (input?.schemaVersion === 'real-video-run/v1') {
+        return send(res, 201, await importVideo(input, user));
+      }
       return send(res, 201, importEvalRuns(db, platform, user, input));
+    }
+    if (route === 'POST /admin/evals/video-runs/import') {
+      requireAdmin(user);
+      const input = await body(req, false, MAX_IMPORT_BYTES);
+      return send(res, 201, await importVideo(input, user));
     }
     if (route === 'GET /admin/evals/compare') {
       requireAdmin(user);
@@ -954,6 +993,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     async listen(port = 0, host = '127.0.0.1') {
       if (closing || server.listening) throw new Error('Application is closed or already listening');
       await platform.ready();
+      await reconcileRealVideoMedia(db, dataDir);
       await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, () => { server.off('error', reject); resolve(); }); });
       const address = server.address(); appBaseUrl = `http://${host.includes(':') ? `[${host}]` : host}:${address.port}`;
       queueMicrotask(pump); return appBaseUrl;

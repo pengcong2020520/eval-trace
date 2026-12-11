@@ -43,6 +43,6 @@ Choose the page for the task at hand. The [README](../README.md) has the shortes
 
 - [Configuration](reference/env-and-config.md) · [CLI](reference/cli-commands.md)
 - [UI and HTTP](reference/ui-and-api-contracts.md) · [Console API](reference/platform-console-api.md) · [Console controls](reference/console-controls.md)
-- [Evaluation jobs](reference/evaluation-jobs.md) · [Evaluation artifacts](reference/evaluation-artifacts.md)
+- [Evaluation jobs](reference/evaluation-jobs.md) · [Evaluation artifacts](reference/evaluation-artifacts.md) · [Real video run protocol](reference/real-video-runs.md)
 - [Runtime observations](reference/runtime-observability.md)
 - [Changelog](../CHANGELOG.md)

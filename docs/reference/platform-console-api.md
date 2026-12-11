@@ -58,6 +58,8 @@ Before-vs-After run snapshots and maintainer reviews live in `eval_run_records` 
 - `GET /admin/evals/compare/case?baselineRunId=&candidateRunId=&caseId=` returns full left/right case detail (`before`, `after`, including `output`, `checks`, `failures`, `roleSteps`, `usage`, `elapsedMs`) and all saved `reviews` for that case.
 - `POST /admin/evals/compare/review` accepts `{baselineRunId,candidateRunId,caseId,roleScope?,decision:"improved"|"regressed"|"needs_work"|"same",primaryFailure?,note,enqueueTriage?}` and upserts `comparison_reviews` with redacted notes and a `platform_audit` entry. When `enqueueTriage:true`, the same transaction inserts or updates a linked `triage` row with `sourceBucket:"comparison_review"` and `reasons:["comparison_<decision>"]`.
 
+The [real video run protocol](real-video-runs.md) adds administrator-only raw media staging (`PUT /admin/evals/video-media/staging/<sha256>`), manifest import (existing `POST /admin/evals/runs/import` or `POST /admin/evals/video-runs/import`), and authenticated committed-media reads (`GET` or `HEAD /admin/evals/video-media/<sha256>`, with single HTTP Range support). Video manifests enter the same `eval_run_records` comparison storage; case details include the per-variant metadata in `case.video`.
+
 `GET /admin/flywheel` returns known signal/filter/hydration/outbox/annotation counts, `knownL1Errors`, `triageBuckets`, live `saturation` progress and `tddVerification` counts with a source label. Saved regression cases and committed repository assertions are distinct counters.
 
 ## Browser expectations
