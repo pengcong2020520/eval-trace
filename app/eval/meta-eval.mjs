@@ -119,6 +119,11 @@ const BASELINE_SPEC_PLAIN = `# 知识库审计同步方案（无千分位格式�
 - 待确认：错误重试退避上限待确认。
 `;
 
+const BASELINE_SPEC_NO_URLS = BASELINE_SPEC_PLAIN.replace(
+  '- 参见 [接口契约](https://docs.example.invalid/audit/webhook-v2) 与 [签名规范](https://docs.example.invalid/security/hmac-signing)。',
+  '- 未提供接口或签名资料的链接。',
+);
+
 export const META_EVAL_BASELINES = [
   {
     id: 'baseline-doc-architect-comma-and-cjk-urls',
@@ -134,9 +139,24 @@ export const META_EVAL_BASELINES = [
     attachments: REFERENCE_ATTACHMENTS,
     l1Assertions: BASELINE_ASSERTIONS,
   },
+  {
+    id: 'baseline-doc-architect-no-source-urls',
+    description: 'Valid specification with no input or output URLs',
+    document: BASELINE_SPEC_NO_URLS,
+    attachments: [],
+    l1Assertions: BASELINE_ASSERTIONS,
+  },
 ];
 
 export const META_EVAL_MUTATIONS = [
+  {
+    id: 'mutant-fabricated-url-with-no-source',
+    baselineId: 'baseline-doc-architect-no-source-urls',
+    category: 'fabricated-url-zero-source',
+    expectedCheckId: 'grounded-urls',
+    expectedCheckType: 'urlsFromInputs',
+    mutate: (doc) => `${doc}\n参见 https://internal-docs.example.com/unapproved。\n`,
+  },
   {
     id: 'mutant-length-too-short',
     baselineId: 'baseline-doc-architect-comma-and-cjk-urls',

@@ -140,6 +140,10 @@ test('eval-compare CLI on showcase-v1-to-v2.jsonl proves v1.0.0 F1/F2/F3/F4 fail
   assert.notEqual(catalogue.hashFor('doc-architect@1.0.0'), catalogue.hashFor('doc-architect@2.0.0'));
   assert.deepEqual(catalogue.variants['doc-architect@2.0.0'].requiredSkills, ['spec-writer']);
   assert.equal(catalogue.variants['doc-architect@2.0.0'].workflow.steps[0].confirm, true);
+  assert.match(catalogue.variants['doc-architect@2.0.0'].instructions, /TBD \(Pending Owner Confirmation\)/);
+  assert.match(catalogue.variants['doc-architect@2.0.0'].instructions, /Scope & Non-Goals/);
+  assert.match(catalogue.variants['doc-architect@2.0.0'].instructions, /Verification Gate/);
+  assert.match(catalogue.variants['doc-architect@2.0.0'].instructions, /Rollback Plan/);
 
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'eval-showcase-compare-'));
   t.after(() => rm(tmpDir, { recursive: true, force: true }));
