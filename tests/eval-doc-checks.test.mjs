@@ -153,6 +153,32 @@ test('doc-checks primitives handle thousand separators, regex modes, URL groundi
   assert.equal(promptUrlResult.pass, true);
 });
 
+test('L1 URL grounding accepts zero URLs and supplied references, but rejects an invented URL with no source', () => {
+  const assertions = { expectedStatus: 'completed', minOutputFiles: 1,
+    checks: [{ id: 'grounded-urls', type: 'urlsFromInputs', includePrompt: true }] };
+  const evaluate = (document, { prompt = 'Draft a spec with no external references.', attachments = [] } = {}) =>
+    evaluateL1Assertions(assertions, { job: { status: 'completed' }, prompt, attachments,
+      artifacts: [{ path: 'outputs/spec.md', content: document, sha256: sha256(document) }], replyText: document });
+  const plain = evaluate('# Spec\n\nNo external references were supplied.');
+  assert.equal(plain.pass, true, JSON.stringify(plain));
+  assert.match(plain.checks[0].reason, /all 0 output URL\(s\) grounded/);
+
+  const invented = evaluate('# Spec\n\nSee https://internal-docs.example.com/unapproved.');
+  assert.equal(invented.pass, false);
+  assert.match(invented.checks[0].reason, /ungrounded URL.*internal-docs\.example\.com\/unapproved/);
+
+  const supplied = 'https://docs.example.invalid/approved';
+  assert.equal(evaluate(`# Spec\n\nSee ${supplied}.`, { prompt: `Use ${supplied}.` }).pass, true);
+  const attachmentText = `Approved reference: ${supplied}`;
+  assert.equal(evaluate(`# Spec\n\nSee ${supplied}.`, { attachments: [
+    { path: 'inputs/uploads/reference.md', content: attachmentText, sha256: sha256(attachmentText) },
+  ] }).pass, true);
+  const mixed = evaluate(`# Spec\n\nSee ${supplied} and https://internal-docs.example.com/unapproved.`,
+    { prompt: `Use ${supplied}.` });
+  assert.equal(mixed.pass, false);
+  assert.match(mixed.checks[0].reason, /internal-docs\.example\.com\/unapproved/);
+});
+
 test('validateDocChecks fails closed on malformed check specs', () => {
   assert.ok(validateDocChecks([]).length > 0);
   assert.ok(validateDocChecks('not-array').length > 0);
