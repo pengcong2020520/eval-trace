@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
@@ -41,6 +41,7 @@ function fixtureBuffers() {
 }
 function clone(value) { return structuredClone(value); }
 function rejects(value) { assert.throws(() => validateRealVideoRun(value), { code: 'INVALID_VIDEO_MANIFEST' }); }
+function assertKeys(value, keys) { assert.deepEqual(Object.keys(value).sort(), [...keys].sort()); }
 async function exists(file) { try { await stat(file); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } }
 
 test('existing E2 score tables gain the blind review binding without losing scores', () => {
@@ -315,6 +316,8 @@ test('blind A/B assignment and score receipts stay server-owned until every MP4 
   }
   const baseline = manifest(mp4, png, 'blind-baseline');
   const candidate = manifest(mp4, png, 'blind-candidate');
+  const hiddenMarker = `hidden-${randomUUID()}`;
+  candidate.variants[0].edlSummary.summary = hiddenMarker;
   candidate.variants[0].qc.push({ id: 'run-note', rawValue: 'blind-candidate', unit: 'candidate', verdict: 'PASS' });
   assert.equal((await importRun(app.baseUrl, admin, baseline)).status, 201);
   assert.equal((await importRun(app.baseUrl, admin, candidate)).status, 201);
@@ -334,12 +337,27 @@ test('blind A/B assignment and score receipts stay server-owned until every MP4 
   const first = await fetch(readUrl, { headers: headers(admin) });
   assert.equal(first.status, 200);
   const payload = await first.json();
-  assert.equal(Object.hasOwn(payload, 'caseId'), false);
+  assertKeys(payload, ['reviewId', 'scoredCount', 'totalCount', 'complete', 'sides']);
+  for (const side of payload.sides) {
+    assertKeys(side, ['side', 'variants']);
+    for (const variant of side.variants) {
+      assertKeys(variant, ['variantId', 'mp4', 'cover', 'edlSummary', 'qc', 'score']);
+      assertKeys(variant.mp4, ['url', 'expiresAt', 'durationSec']);
+      assertKeys(variant.cover, ['url', 'expiresAt']);
+      assertKeys(variant.edlSummary, ['durationSec', 'clipCount']);
+      for (const check of variant.qc) {
+        assert.ok(Object.keys(check).every((key) => ['id', 'rawValue', 'unit'].includes(key)));
+        assert.match(check.id, /^QC \d+$/);
+        assert.notEqual(typeof check.rawValue, 'string');
+      }
+    }
+  }
   assert.deepEqual(payload.sides.map((side) => side.side), ['A', 'B']);
   assert.equal(payload.totalCount, 2);
   assert.equal(payload.scoredCount, 0);
   assert.match(payload.sides[0].variants[0].mp4.url, /^\/admin\/evals\/video-play\//);
   assert.doesNotMatch(JSON.stringify(payload), /blind-baseline|blind-candidate|baselineRun|candidateRun|before|after|artifactSha256|cost_source|verdict/i);
+  assert.equal(JSON.stringify(payload).includes(hiddenMarker), false);
   assert.equal(payload.sides.flatMap((side) => side.variants[0].qc).some((check) => check.rawValue === undefined), true);
   assert.equal((await fetch(readUrl, { headers: headers(alice) })).status, 403);
   assert.equal((await fetch(`${app.baseUrl}/admin/evals/runs`, { headers: headers(admin) })).status, 423);
