@@ -1,0 +1,41 @@
+{
+  "requirement_id": "separate-acquisition-intents-20261204",
+  "source": "user-confirmed-product-direction",
+  "confirmed_date": "2026-12-04",
+  "raw_user_choice": "分开记录三类意愿（建议）",
+  "target_version": "0.3.0",
+  "intents": {
+    "communication": "是否愿意继续了解课程或交流需求",
+    "private_domain": "是否愿意进入私域",
+    "purchase": "是否愿意购买付费课程"
+  },
+  "per_intent_contract": {
+    "level": [
+      "high",
+      "medium",
+      "low",
+      "unknown"
+    ],
+    "evidence_refs": "只引用本次实际取得的客户、渠道或来源记录",
+    "unknown_policy": "没有对应证据即为unknown，不从另一类意愿外推"
+  },
+  "acceptance_directions": [
+    "想了解岗位但没有付费计划：可以有沟通意愿，购买意愿不能高",
+    "愿意领取免费课并进入私域：私域意愿可以高，不能据此认定愿意购买",
+    "只愿在当前渠道沟通、拒绝加微信：沟通与私域意愿分别处理",
+    "明确不再联系：停止策略优先于任何意愿等级",
+    "同意加入、实际加入、订单创建与支付仍由独立事件区分"
+  ],
+  "first_baseline_policy": "首版运行及其实际输出保持原样；新版本用独立运行记录验证。",
+  "status": "implemented-with-three-targeted-live-checks-passed",
+  "validation": {
+    "cases": [
+      "ACQ-01",
+      "ACQ-02",
+      "ACQ-20"
+    ],
+    "rulesPassed": 3,
+    "source": "actual-native-model-on-synthetic-scenarios",
+    "fullRegression": "pending"
+  }
+}
