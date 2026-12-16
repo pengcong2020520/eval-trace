@@ -30,6 +30,7 @@ Choose the page for the task at hand. The [README](../README.md) has the shortes
 
 - [Use the three consoles](guides/use-the-consoles.md)
 - [Run evaluation gates](guides/run-evaluation-gates.md)
+- [Run a simulated multi-user acquisition campaign (中文)](reference/acquisition-campaign.md)
 - [Calibrate a binary judge](guides/calibrate-binary-judge.md)
 - [Prepare human review](guides/prepare-human-review.md)
 - [Deliver badcases reliably](guides/deliver-badcases-reliably.md)

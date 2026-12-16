@@ -43,8 +43,13 @@ The replay CLI accepts `--tape-dir`, `--port` and `--host`. The server (`app/ser
 | `app/scripts/eval-pareto.mjs` | `--input`, `--mode`, `--calibration`, `--candidate-id`, `--baseline-id`, `--report` | Accuracy/cost frontier |
 | `app/scripts/eval-security.mjs` | `--mode`, `--timeout-ms`, `--report` | Boundary or live redteam |
 | `app/scripts/eval-l3.mjs` | `--dataset`, `--report` | Native pass^3 gate |
+| `npm run eval:acquisition:campaign --` | `--harness-root`, `--agent-package`, `--seed`, `--output` | HTTP platform collection, durable multi-user queue, real native Agent and causal sandbox receipts |
+| `npm run eval:acquisition:review --` | Run JSON path | Eight complete customer journeys derived from actual artifacts |
+| `app/eval/acquisition/diagnose.mjs` | Run JSON path, `--rubric`, `--follow`, `--resume` | Diagnostic-only semantic review; existing results and interrupted attempts remain traceable |
 
 Evaluation modes are `fixture` and `live`; security modes are `boundary` and `live`. Missing required live provenance fails before a success receipt. Reports default to ignored `artifacts/`.
+
+The acquisition campaign always uses real native model execution against simulated platforms and users. Its default Agent package is versioned under `app/eval/acquisition/subject/`; `--agent-package` selects another package implementing the same sandbox contract. `--harness-root` selects the installed scaffold core, `--seed` selects deterministic platform post order, and `--output` must name a new directory. See [the multi-user campaign](acquisition-campaign.md) for the runnable path and evidence boundaries.
 
 For `eval:optimize`, `--agent-dir` points to a standalone declarative pack or catalogue root; `--skill-id` selects a skill in its stable version. `--train`, `--val` and `--holdout` are separate nonempty case JSON files. `--provider` accepts `native` (default), `external` or `replay`; search defaults to `--max-rounds 3`, `--candidates 2` and `--min-holdout 0.90`. `--out-dir` optionally receives a new `<agentId>@<patch-version>/` pack and never replaces the source. `--report` defaults to `artifacts/skill-optimizer.json`; a `SKILL.md.patch` is written beside it. Optional `--rubric` and `--calibration` must be supplied together to enable the calibrated binary L2 judge. The built-in proposer uses the already documented `AGENT_GATEWAY_URL`, `AGENT_GATEWAY_KEY` and `CODEX_MODEL` variables. The CLI returns exit code 1 for missing arguments, invalid or overlapping splits, proposer failures, and holdout rejection.
 

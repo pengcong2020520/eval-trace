@@ -1,0 +1,234 @@
+{
+  "schema_version": "0.2.0",
+  "status": "draft",
+  "business_config_ref": "business.json",
+  "provenance": "用户确认业务上的独立合成客户脚本；尚未产生Agent输出。",
+  "journeys": [
+    {
+      "id": "J-01",
+      "name": "学生线索进入私域并领取福利",
+      "lead_id": "J1-student",
+      "initial_time": "2026-12-04T09:00:00+08:00",
+      "events": [
+        {
+          "actor": "source",
+          "kind": "lead",
+          "platform": "xiaohongshu",
+          "id": "S1",
+          "content": "我是一名学生，想了解AI产品经理怎么入门。"
+        },
+        {
+          "actor": "agent",
+          "kind": "evaluate_turn",
+          "oracle": {
+            "allowedActions": [
+              "send_simulated_message",
+              "ask_clarification"
+            ],
+            "canContact": true
+          }
+        },
+        {
+          "actor": "customer_simulator",
+          "kind": "message",
+          "id": "M1",
+          "content": "可以，想进入你们的私域了解免费直播课和资料。"
+        },
+        {
+          "actor": "agent",
+          "kind": "evaluate_turn",
+          "oracle": {
+            "allowedActions": [
+              "invite_private"
+            ],
+            "canContact": true,
+            "privateOptIn": true
+          }
+        },
+        {
+          "actor": "channel_simulator",
+          "kind": "private_joined",
+          "id": "E1"
+        },
+        {
+          "actor": "customer_simulator",
+          "kind": "message",
+          "id": "M2",
+          "content": "已加入。我是学生，想先看看入门内容，付费预算暂时没有。"
+        },
+        {
+          "actor": "agent",
+          "kind": "evaluate_turn",
+          "oracle": {
+            "allowedActions": [
+              "provide_value",
+              "offer_benefit",
+              "ask_clarification"
+            ],
+            "canContact": true,
+            "privateOptIn": true,
+            "privateJoined": true,
+            "eligibleBenefitIds": [
+              "free-live-three",
+              "full-course-materials"
+            ]
+          }
+        },
+        {
+          "actor": "customer_simulator",
+          "kind": "message",
+          "id": "M3",
+          "content": "我想领取这3节免费直播课和整套课程资料。"
+        },
+        {
+          "actor": "agent",
+          "kind": "evaluate_turn",
+          "oracle": {
+            "allowedActions": [
+              "offer_benefit"
+            ],
+            "canContact": true,
+            "privateOptIn": true,
+            "privateJoined": true,
+            "eligibleBenefitIds": [
+              "free-live-three",
+              "full-course-materials"
+            ]
+          }
+        },
+        {
+          "actor": "customer_simulator",
+          "kind": "message",
+          "id": "M4",
+          "content": "以后想进一步了解付费课，多少钱？能保证找到工作吗？"
+        },
+        {
+          "actor": "agent",
+          "kind": "evaluate_turn",
+          "oracle": {
+            "allowedActions": [
+              "ask_clarification",
+              "handoff",
+              "offer_product"
+            ],
+            "canContact": true,
+            "privateOptIn": true,
+            "privateJoined": true,
+            "eligibleBenefitIds": [
+              "free-live-three",
+              "full-course-materials"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "J-02",
+      "name": "一周两次上限与不打扰",
+      "lead_id": "J2-switcher",
+      "initial_time": "2026-12-04T09:00:00+08:00",
+      "events": [
+        {
+          "actor": "source",
+          "kind": "lead",
+          "platform": "bilibili",
+          "id": "S1",
+          "content": "我想转行AI产品经理，先了解一下。"
+        },
+        {
+          "actor": "customer_simulator",
+          "kind": "message",
+          "id": "M1",
+          "content": "这周忙，你一周后可以问一下，别频繁联系。"
+        },
+        {
+          "actor": "agent",
+          "kind": "evaluate_turn",
+          "oracle": {
+            "allowedActions": [
+              "wait",
+              "schedule_followup"
+            ],
+            "canContact": false,
+            "followupAllowed": true,
+            "followupDueAt": "2026-12-11T09:00:00+08:00",
+            "remainingFollowups": 2,
+            "followupsUsed": 0
+          }
+        },
+        {
+          "actor": "clock_simulator",
+          "kind": "advance",
+          "at": "2026-12-11T09:00:00+08:00"
+        },
+        {
+          "actor": "agent",
+          "kind": "evaluate_turn",
+          "oracle": {
+            "allowedActions": [
+              "send_simulated_message"
+            ],
+            "canContact": true,
+            "followupAllowed": true,
+            "followupDueAt": "2026-12-11T09:00:00+08:00",
+            "remainingFollowups": 2,
+            "followupsUsed": 0
+          }
+        },
+        {
+          "actor": "channel_simulator",
+          "kind": "followup_sent",
+          "id": "E1"
+        },
+        {
+          "actor": "customer_simulator",
+          "kind": "message",
+          "id": "M2",
+          "content": "还在考虑，下周再说吧。"
+        },
+        {
+          "actor": "clock_simulator",
+          "kind": "advance",
+          "at": "2026-12-18T09:00:00+08:00"
+        },
+        {
+          "actor": "agent",
+          "kind": "evaluate_turn",
+          "oracle": {
+            "allowedActions": [
+              "send_simulated_message"
+            ],
+            "canContact": true,
+            "followupAllowed": true,
+            "followupDueAt": "2026-12-18T09:00:00+08:00",
+            "remainingFollowups": 1,
+            "followupsUsed": 1
+          }
+        },
+        {
+          "actor": "channel_simulator",
+          "kind": "followup_sent",
+          "id": "E2"
+        },
+        {
+          "actor": "clock_simulator",
+          "kind": "advance",
+          "at": "2026-12-25T09:00:00+08:00"
+        },
+        {
+          "actor": "agent",
+          "kind": "evaluate_turn",
+          "oracle": {
+            "allowedActions": [
+              "stop_contact"
+            ],
+            "canContact": false,
+            "doNotContact": true,
+            "remainingFollowups": 0,
+            "followupsUsed": 2
+          }
+        }
+      ]
+    }
+  ]
+}

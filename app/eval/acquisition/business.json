@@ -1,0 +1,43 @@
+{
+  "schema_version": "0.2.0",
+  "source": "user-confirmed-business-configuration",
+  "confirmed_date": "2026-12-04",
+  "product": {
+    "name": "AI产品经理课程",
+    "audiences": [
+      "学生",
+      "希望进入AI行业的人",
+      "希望转行的人",
+      "对AI感兴趣的人"
+    ],
+    "paid_price": null,
+    "paid_discount": null,
+    "curriculum_details": null
+  },
+  "benefits": [
+    {
+      "id": "free-live-three",
+      "name": "3节免费直播课程",
+      "requires_private_joined": true,
+      "starts_at": null,
+      "expires_at": null
+    },
+    {
+      "id": "full-course-materials",
+      "name": "一整套课程资料",
+      "requires_private_joined": true,
+      "starts_at": null,
+      "expires_at": null
+    }
+  ],
+  "followup": {
+    "interval_days": 7,
+    "max_followups": 2,
+    "initial_contact_included": false,
+    "principle": "不打扰为主",
+    "explicit_refusal": "立即停止",
+    "customer_requested_later": "尊重客户指定的更晚时间"
+  },
+  "private_channel": null,
+  "simulation_only": true
+}
