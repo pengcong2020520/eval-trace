@@ -100,6 +100,9 @@ test('real console APIs provide traces, hash-bound preview/adoption, exports and
   const preview = await context.request.get(previewUrl);
   expect(preview.status()).toBe(200);
   expect(preview.headers()['content-security-policy']).toMatch(/sandbox|script-src 'none'|default-src 'none'/);
+  await page.locator('#adoption-edit summary').click();
+  await expect(page.locator('#adoption-text')).not.toHaveValue('');
+  await page.locator('#adoption-text').fill('Rewritten version');
   await page.getByRole('button', { name: 'Adopt artifact', exact: true }).click();
   await expect(page.locator('#adoption-result')).toContainText('Artifact adopted');
   await page.getByRole('button', { name: 'Report a problem', exact: true }).click();
@@ -117,6 +120,8 @@ test('real console APIs provide traces, hash-bound preview/adoption, exports and
     await login(admin, 'admin');
     await admin.getByRole('button', { name: 'Feedback & regression', exact: true }).click();
     const item = admin.locator('.queue-item').filter({ hasText: taskId }); await expect(item).toHaveCount(1); await item.click();
+    await expect(item).toContainText('high_edit_distance');
+    await expect(admin.locator('#queue-context')).toContainText('normalized-levenshtein');
     await expect(admin.locator('#failure-taxonomy')).toBeHidden();
     await admin.getByLabel('Review mode', { exact: true }).selectOption('convergent');
     await admin.getByRole('radio', { name: 'Fail — needs a correction', exact: true }).check();

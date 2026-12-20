@@ -10,9 +10,13 @@ Goal: spend human review on unknown behavior, build an open failure taxonomy, an
 | 2. Implicit anomaly cluster | Negative feedback and behavioral signals | Merge reasons into one `(owner, session, task, step)` queue row |
 | 3. Green baseline audit | Completed, zero-error, unqueued tasks | Sample independently of complaints to counter selection bias |
 
-Tier 2 detects `revise_gte_2`, `user_cancelled`, `length_truncated`, `context_bloat` above 16,384 bytes, and `high_edit_distance` at `0.30` or more. Explicit negative feedback joins the same cluster. `GET /admin/queue?sort=priority` ranks unlabelled items by signal weight, multiple signals, novelty, and available uncertainty; it does not invent model confidence.
+Unclassified failures go to Tier 2 with the originating trace. The [triage settings](../reference/env-and-config.md) control the revision and edit thresholds. Custom revision thresholds emit `high_revision_count`. By default Tier 2 detects `revise_gte_2`, `user_cancelled`, `length_truncated`, `context_bloat` above 16,384 bytes, and `high_edit_distance` at `0.30` or more. Explicit negative feedback joins the same cluster. `GET /admin/queue?sort=priority` ranks unlabelled items by signal weight, multiple signals, novelty, and available uncertainty; it does not invent model confidence.
 
 As an administrator, inspect `GET /admin/triage/summary` for engineering counters, queue buckets, saturation, and TDD status. For Tier 3, call `POST /admin/triage/sample-green` with `{count:5,seed:"weekly-2026-01"}`. Count must be 1–20. Seeded SHA-256 ordering makes the sample reproducible and repeated identical requests idempotent.
+
+To try automatic sampling locally, run `EVAL_POSITIVE_SAMPLE_RATE=1 npm start` and complete a clean task. Open Diagnostics as admin. Check the pending sample and its stratum, then review the actual output. Sampling never assigns a verdict. The sampler uses a stable hash per task within each combination of variant, attachment presence and revision history. The rate is a probability, so small strata can yield zero samples.
+
+Failed attempts, trial accounts, negative feedback and earlier queue entries disqualify a task. Later negative feedback or substantial editing moves a sampled item to the anomaly bucket while preserving its sampling receipt. Manual and automatic audits share the same eligibility checks.
 
 ## Code openly before forcing a taxonomy
 

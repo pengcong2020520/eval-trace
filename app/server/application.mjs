@@ -9,6 +9,8 @@ import { DEFAULT_WORKFLOW_STEPS } from '../agents/catalogue.mjs';
 import {
   MAX_GREEN_AUDIT_SAMPLE_COUNT,
   ensureTriageSchema,
+  triagePolicy,
+  sampleCompletedTask,
   isKnownL1Error,
   extractFinishReason,
   detectImplicitSignals,
@@ -98,8 +100,9 @@ function workspacePath(value = '', allowRoot = false) {
 }
 
 /** A durable, loopback-first demonstrator. It provides no Linux uid sandbox. */
-export function createApplication({ dataDir, provider, accounts = null, allowDemoAccounts = true, services = null, transport = null, annotationQueueId = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null }) {
+export function createApplication({ dataDir, provider, accounts = null, allowDemoAccounts = true, services = null, transport = null, annotationQueueId = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null, triage = {} }) {
   if (!dataDir || typeof provider?.generate !== 'function') throw new TypeError('dataDir and provider.generate are required');
+  const policy = triagePolicy(triage);
   dataDir = path.resolve(dataDir);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const lock = claimApplicationLock(dataDir, applicationLock);
@@ -354,7 +357,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       environment: provider.evidenceMode === 'protocol-fixture' ? 'native-protocol-fixture' : 'production', previousTrace: previous ? { traceId: previous.trace_id, spanId: previous.span_id } : null,
       input: { text: task.prompt, attachments: parse(task.attachments_json, []).map(({ path, sha256 }) => ({ path, sha256 })) } });
     const endObservation = (outcome) => { if (!observationContext) return null; const context = observationContext; observationContext = null; return context.end(outcome); };
-    let result, status, turnStatus, nextStepIndex = task.step_index, observedGeneration, failureUsage;
+    let result, status, turnStatus, nextStepIndex = task.step_index, observedGeneration, failureUsage, knownFailure;
     try {
       const scene = await platform.beforeDispatch(task);
       const attachments = parse(task.attachments_json, []);
@@ -419,6 +422,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         artifacts: [{ path: relative, sha256: actual.sha256, size: actual.size }], checks: passedChecks, mode: providerMode,
         ...(generated.observation ? { observation: generated.observation } : {}), ...(generated.variant ? { variant: generated.variant, agentHash: generated.agentHash, nativeThreadId: generated.nativeThreadId, nativeTurnId: generated.nativeTurnId, selectedModel: generated.selectedModel, modelSource: generated.modelSource } : {}) };
     } catch (error) {
+      knownFailure = isKnownL1Error(error.code);
       failureUsage=error.observedUsage;
       const failedObservation = endObservation({ status: 'ERROR', error }); if (failedObservation) error.observation = failedObservation;
       if (closing || controller.signal.aborted || q('SELECT status FROM tasks WHERE owner_id=? AND id=?', task.owner_id, task.id)?.status !== 'running') return;
@@ -439,8 +443,13 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       platform.turnFact(q('SELECT * FROM turns WHERE id=?',turnId));
       for(const artifact of result.artifacts || []) platform.queue(task.owner_id,'recordWorkspaceFact',artifact);
       if (result.error) {
-        if (isKnownL1Error(result.error.code)) {
+        if (knownFailure) {
           recordKnownL1Error(db, { ownerId: task.owner_id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, errorCode: result.error.code, traceId });
+        } else {
+          enqueueOrMergeTriage(db, {
+            ownerId: task.owner_id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId,
+            reasons: [status === 'failed' ? 'task_failed' : 'task_unconfirmed'], text: result.error.code,
+          });
         }
       } else {
         const implicitReasons = detectImplicitSignals(observedGeneration);
@@ -448,6 +457,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
           enqueueOrMergeTriage(db, { ownerId: task.owner_id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId, text: '', reasons: implicitReasons, sourceBucket: 'anomaly_funnel' });
         } else {
           refreshTriageTrace(db, { ownerId: task.owner_id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId });
+          if (status === 'completed') sampleCompletedTask(db, task, policy);
         }
       }
     });
@@ -471,7 +481,10 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         emitState(task.session_id);
         entry.promise = execute(task, controller).catch(() => {
           if (!closing) {
-            run("UPDATE tasks SET status='failed',error_json=?,updated_ms=? WHERE owner_id=? AND id=?", json({ code: 'RUNTIME_FAILED', message: 'The local runtime failed.' }), Date.now(), task.owner_id, task.id);
+            transaction(() => {
+              run("UPDATE tasks SET status='failed',error_json=?,updated_ms=? WHERE owner_id=? AND id=?", json({ code: 'RUNTIME_FAILED', message: 'The local runtime failed.' }), Date.now(), task.owner_id, task.id);
+              recordKnownL1Error(db, { ownerId: task.owner_id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, errorCode: 'RUNTIME_FAILED' });
+            });
             emitState(task.session_id);
           }
         }).finally(() => { release();active.delete(task.owner_id); if (!closing) queueMicrotask(pump); });
@@ -701,9 +714,10 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
             if (task.revise_count >= 10) fail(409, 'REVISE_LIMIT');
             const nextReviseCount = task.revise_count + 1;
             run("UPDATE tasks SET status='queued',revision=?,revise_count=revise_count+1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", string(input.text, 'text'), Date.now(), user.id, task.id);
-            if (nextReviseCount >= 2) {
+            const reasons = detectImplicitSignals(null, { ...policy, reviseCount: nextReviseCount });
+            if (reasons.length) {
               const lastTurn = q('SELECT trace_id FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', user.id, task.id, task.step_index);
-              enqueueOrMergeTriage(db, { ownerId: user.id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId: lastTurn?.trace_id || null, text: '', reasons: ['revise_gte_2'], sourceBucket: 'anomaly_funnel' });
+              enqueueOrMergeTriage(db, { ownerId: user.id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId: lastTurn?.trace_id || null, text: '', reasons, sourceBucket: 'anomaly_funnel' });
             }
           } else if (route === 'POST /tasks/confirm') {
             const steps = workflowStepsFor(task);
@@ -711,6 +725,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
               run("UPDATE tasks SET status='queued',step_index=step_index+1,error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
             } else {
               run("UPDATE tasks SET status='completed',error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
+              sampleCompletedTask(db, task, policy);
             }
           } else run("UPDATE tasks SET status='queued',error_json=NULL,updated_ms=? WHERE owner_id=? AND id=?", Date.now(), user.id, task.id);
           platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,task.id));
@@ -755,7 +770,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const lastTurn = q('SELECT trace_id FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', user.id, task.id, task.step_index);
       transaction(() => {
         run('INSERT INTO feedback VALUES(?,?,?,?,?,?) ON CONFLICT(owner_id,task_id,step_index) DO UPDATE SET rating=excluded.rating,text=excluded.text,updated_ms=excluded.updated_ms', user.id, task.id, task.step_index, input.rating, text, Date.now());
-        if (input.rating === 'down') enqueueOrMergeTriage(db, { ownerId: user.id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId: lastTurn?.trace_id || null, text, reasons: ['explicit_negative_feedback'], sourceBucket: 'anomaly_funnel' });
+        if (input.rating === 'down') enqueueOrMergeTriage(db, { ownerId: user.id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId: lastTurn?.trace_id || null, text: platform.redactor.text(text), reasons: ['explicit_negative_feedback'], sourceBucket: 'anomaly_funnel' });
         platform.event(user.id,task.id,input.rating==='down'?'rating_down':'rating_up',`rating:${task.step_index}`);
         if(input.rating==='down' && lastTurn?.trace_id && platform.services.worker){
           const turn=q('SELECT * FROM turns WHERE trace_id=?',lastTurn.trace_id);
@@ -823,6 +838,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const capturedInput = sourceTurnResult.input || (task ? { text: task.prompt, revision: task.revision, attachments: parse(task.attachments_json, []) } : { text: comparisonContext?.prompt || comparisonContext?.caseTitle || item.task_id, revision: '', attachments: [] });
       const createdAt = Date.now();
       const reviewedCase = { id: `${targetDataset}-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
+        sourceBucket: item.source_bucket, ...(item.sampling_json ? { sampling: parse(item.sampling_json) } : {}),
         candidateOutput: sourceTurnResult.reply || sourceTurnResult.rejectedOutput || comparisonContext?.candidateOutput || comparisonContext?.baselineOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date(createdAt).toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review,
         ...(reviewMode === 'convergent' ? { addedNewCategory, modifiedCategoryBoundary } : {}),
         tddStatus: 'unverified', annotatorId:user.id, input: capturedInput, createdAt, evidence: providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':providerMode==='external'?'authenticated-annotation-on-external-agent':'authenticated-annotation-on-live-model' };
@@ -855,7 +871,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         run('INSERT INTO artifact_adoptions VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',user.id,task.id,input.path,file.sha256,distance.value,distance.method,Date.now());
         platform.event(user.id,task.id,'artifact_adopted',`adopt:${input.path}`,distance.value===null?{}:{editDistance:distance.value});
         platform.audit(user.id,'artifact_adopted',{taskId:task.id,path:input.path,sha256:file.sha256,editDistance:distance.value});
-        const adoptionReasons = detectImplicitSignals(null, { editDistance: distance.value });
+        const adoptionReasons = detectImplicitSignals(null, { ...policy, editDistance: distance.value });
         if (adoptionReasons.length) {
           enqueueOrMergeTriage(db, { ownerId: user.id, taskId: task.id, sessionId: task.session_id, stepIndex: task.step_index, traceId: lastTurn?.trace_id || null, text: '', reasons: adoptionReasons, sourceBucket: 'anomaly_funnel' });
         }
@@ -866,8 +882,11 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const task=q('SELECT * FROM tasks WHERE owner_id=? AND id=?',item.owner_id,item.task_id);
       const turn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
       const turnResult = parse(turn?.result_json, {});
+      const adoption = turnResult.artifacts?.length && q(
+        'SELECT distance AS editDistance,method AS editDistanceMethod FROM artifact_adoptions WHERE owner_id=? AND task_id=? AND path=?',
+        item.owner_id, item.task_id, turnResult.artifacts[0].path);
       const comparisonContext = item.source_bucket === 'comparison_review' ? getComparisonTriageContext(db, item) : null;
-      return send(res,200,{item:platform.redactor.object({id:item.id,queueId:item.id,taskId:item.task_id,threadId:item.session_id,stepIndex:item.step_index,status:item.status,text:item.text,reasons:parse(item.reasons_json,[]),sourceBucket:item.source_bucket || 'anomaly_funnel',input:comparisonContext?{text:comparisonContext.prompt || comparisonContext.caseTitle || comparisonContext.caseId,revision:'',attachments:[]}:{text:turnResult.input?.text || task?.prompt,revision:turnResult.input?.revision ?? task?.revision,attachments:(turnResult.input?.attachments || []).map(({path,sha256})=>({path,sha256}))},output:comparisonContext?(comparisonContext.candidateOutput || comparisonContext.baselineOutput || ''):(turnResult.reply || turnResult.rejectedOutput || ''),snapshot:turn?platform.snapshot(turn):null,source:comparisonContext?(comparisonContext.candidateRun?.provenance || comparisonContext.baselineRun?.provenance || providerMode):providerMode,...(comparisonContext?{comparison:comparisonContext}:{})})});}
+      return send(res,200,{item:platform.redactor.object({...formatTriageItem(item),...(adoption ? { adoption } : {}),input:comparisonContext?{text:comparisonContext.prompt || comparisonContext.caseTitle || comparisonContext.caseId,revision:'',attachments:[]}:{text:turnResult.input?.text || task?.prompt,revision:turnResult.input?.revision ?? task?.revision,attachments:(turnResult.input?.attachments || []).map(({path,sha256})=>({path,sha256}))},output:comparisonContext?(comparisonContext.candidateOutput || comparisonContext.baselineOutput || ''):(turnResult.reply || turnResult.rejectedOutput || ''),snapshot:turn?platform.snapshot(turn):null,source:comparisonContext?(comparisonContext.candidateRun?.provenance || comparisonContext.baselineRun?.provenance || providerMode):providerMode,...(comparisonContext?{comparison:comparisonContext}:{})})});}
     if (route === 'GET /admin/triage/summary') {
       requireAdmin(user);
       const rawMinBase = url.searchParams.get('minBase');
@@ -883,7 +902,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         if (!Number.isSafeInteger(parsed) || parsed < 1) fail(400, 'INVALID_REQUEST', 'windowSize must be a positive integer.');
         opts.windowSize = parsed;
       }
-      return send(res, 200, summarizeTriage(db, opts));
+      return send(res, 200, { ...summarizeTriage(db, opts), policy });
     }
     if (route === 'POST /admin/triage/sample-green') {
       requireAdmin(user);

@@ -161,7 +161,12 @@ function clearReviewState() {
   if ($('annotation-title')) $('annotation-title').textContent = t('review.selectItem');
   if ($('save-annotation')) $('save-annotation').disabled = true;
 }
+function clearAdoptionEdit() {
+  $('adoption-edit').open = false;
+  $('adoption-text').value = '';
+}
 function showLogin() {
+  clearAdoptionEdit();
   stopEvents(); consoles.reset();
   clearInterval(app.timer);
   app.timer = null;
@@ -192,6 +197,7 @@ function setView(name) {
 async function startSession(user, { preserveView = false } = {}) {
   const previousView = app.view;
   app.user = user;
+  clearAdoptionEdit();
   stopEvents(); consoles.reset(); clearReviewState();
   app.artifactsSignature = ''; app.lastEventId = 0;
   app.taskId = null;
@@ -466,7 +472,12 @@ function renderTask(task, turns) {
 function updateArtifactActions() {
   const path = app.artifact?.path || '';
   $('signed-preview').disabled = app.action || app.context.capabilities?.previews !== true || !path.startsWith('outputs/');
-  $('adopt-artifact').disabled = app.action || app.context.capabilities?.adoption !== true || app.task?.status !== 'completed' || !app.task?.artifacts?.some((file) => file.path === path);
+  const canAdopt = app.context.capabilities?.adoption === true && app.task?.status === 'completed' &&
+    app.task.artifacts?.some((file) => file.path === path && file.sha256 === app.artifact?.sha256);
+  $('adopt-artifact').disabled = app.action || !canAdopt;
+  $('adoption-edit').hidden = !canAdopt;
+  $('adoption-text').disabled = app.action;
+  if (!canAdopt) clearAdoptionEdit();
 }
 function renderAttachments() {
   $('attachment-list').replaceChildren();
@@ -525,6 +536,7 @@ async function refreshArtifacts() {
     $('artifact-list').append(element('p', t('artifacts.empty'), 'empty-message'));
     $('artifact-preview').hidden = true;
     app.artifact = null;
+    clearAdoptionEdit();
   } else if (preferred && files.some((file) => (file.path || `${area}/${file.name}`) === preferred)) {
     await showArtifact(preferred);
   } else if (!app.artifact || !files.some((file) => (file.path || `${area}/${file.name}`) === app.artifact.path)) {
@@ -534,6 +546,7 @@ async function refreshArtifacts() {
 async function showArtifact(path) {
   const artifact = await api(`/workspace/read?path=${encodeURIComponent(path)}`);
   if (!app.token) return;
+  if (app.artifact?.path !== path || app.artifact?.sha256 !== artifact.sha256) clearAdoptionEdit();
   app.artifact = { ...artifact, path };
   $('artifact-name').textContent = path.split('/').at(-1);
   $('artifact-content').textContent = artifact.content.slice(0, 262144);
@@ -639,7 +652,7 @@ function renderTriageSummary(summary) {
   const byBucket = q.byBucket || {};
   if ($('funnel-tier2-count')) $('funnel-tier2-count').textContent = String(byBucket.anomaly_funnel ?? 0);
   if ($('funnel-tier2-detail')) $('funnel-tier2-detail').textContent = t('triage.tier2Detail', { pending: q.pending ?? 0, annotated: q.annotated ?? 0 });
-  if ($('funnel-tier3-count')) $('funnel-tier3-count').textContent = String(byBucket.weekly_green_audit ?? 0);
+  if ($('funnel-tier3-count')) $('funnel-tier3-count').textContent = String((byBucket.weekly_green_audit ?? 0) + (byBucket.stratified_positive_sample ?? 0));
 }
 
 function renderQueueAndDataset() {
@@ -915,11 +928,16 @@ $('signed-preview').addEventListener('click', () => action(async () => {
   $('preview-frame').src = url.href; $('preview-expiry').textContent = `Expires: ${String(result.expiresAt)} · SHA-256 bound`; $('signed-preview-panel').hidden = false;
 }));
 $('close-preview').addEventListener('click', () => { $('preview-frame').removeAttribute('src'); $('signed-preview-panel').hidden = true; });
+$('adoption-edit').addEventListener('toggle', () => {
+  $('adoption-text').value = $('adoption-edit').open ? app.artifact?.content || '' : '';
+});
 $('adopt-artifact').addEventListener('click', () => action(async () => {
   if (!app.artifact) return;
-  const result = await api('/tasks/adopt', { method: 'POST', body: taskBody({ path: app.artifact.path, sha256: app.artifact.sha256 }) });
+  const edit = $('adoption-edit').open ? { editedText: $('adoption-text').value } : {};
+  const result = await api('/tasks/adopt', { method: 'POST', body: taskBody({ path: app.artifact.path, sha256: app.artifact.sha256, ...edit }) });
   if (result.adopted !== true || result.sha256 !== app.artifact.sha256) throw new Error('The adoption receipt did not confirm this artifact hash.');
-  $('adoption-result').textContent = t('review.artifactAdopted', {
+  clearAdoptionEdit();
+  $('adoption-result').textContent = (result.duplicate ? t('review.duplicateAdoption') + ' ' : '') + t('review.artifactAdopted', {
     distance: result.editDistance === null || result.editDistance === undefined ? consoles.scalar(null) : result.editDistance,
     method: result.editDistanceMethod || t('review.methodNotSupplied'),
   });

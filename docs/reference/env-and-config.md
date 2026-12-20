@@ -17,6 +17,14 @@ Run `npm ci && npm start` with **zero environment variables**. The server listen
 | `APP_TOKEN_LIMIT` | `1000000` | Daily UTC dispatch token limit |
 | `APP_ADMIN_PASSWORD` | `local-demo` on loopback | Required at 16–512 characters for non-loopback native/external binds; disables demo provisioning |
 
+The triage policy is optional. Invalid values stop startup. The corresponding `createApplication({triage})` options take precedence over the environment.
+
+| Variable | Default | Option and range |
+| --- | --- | --- |
+| `EVAL_TRIAGE_REVISION_THRESHOLD` | `2` | `revisionThreshold` from 1 to 10 revisions, inclusive |
+| `EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD` | `0.30` | `editDistanceThreshold` greater than 0 and at most 1 |
+| `EVAL_POSITIVE_SAMPLE_RATE` | `0` | `positiveSampleRate` from 0 to 1 per stratum. Set to `0.05` for an expected 5% sample |
+
 Local test harnesses additionally read `BROWSER_TEST_PORT` (default `4327`), optional `BROWSER_TEST_CHANNEL=chrome`, and `CI`. They are not application runtime requirements. A second process on one data directory fails with `APP_DATA_DIR_BUSY`.
 
 ## Tier 1 — live Codex Harness
