@@ -1,3 +1,6 @@
+import { agentStability } from './acquisition-stability.mjs';
+import { importDiagnostics, diagnosticEvidence } from './acquisition-diagnostics.mjs';
+import { traceAttribution, blindQueueItem, blindMaterial, isBlindView, reviewProgress } from './trace-attribution.mjs';
 import http from 'node:http';
 import { claimApplicationLock } from './application-lock.mjs';
 import {
@@ -811,6 +814,16 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /admin/ab-metrics') { requireAdmin(user); return send(res, 200, rollout.abMetrics()); }
     if (route === 'POST /admin/ab-metrics/simulate') { requireAdmin(user); return send(res, 200, rollout.simulate(await body(req))); }
+    if (route === 'POST /admin/acquisition/diagnostics') {
+      requireAdmin(user);
+      const input = await body(req,false,MAX_IMPORT_BYTES);
+      const result = transaction(() => {
+        const receipt = importDiagnostics(db,input,user.id,platform.redactor);
+        if (receipt.added) platform.audit(user.id,'acquisition_diagnostics_received',receipt);
+        return receipt;
+      });
+      return send(res,result.added ? 201 : 200,result);
+    }
     if (route === 'POST /admin/acquisition/runs') {
       requireAdmin(user);
       const raw = await body(req,true,MAX_IMPORT_BYTES);
@@ -828,14 +841,20 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     if (route === 'GET /admin/queue') {
       requireAdmin(user);
       const items = all('SELECT * FROM triage ORDER BY created_ms,rowid').map(formatTriageItem);
+      const project = rows => isBlindView(url) ? rows.map(blindQueueItem) : rows;
       if (url.searchParams.get('sort') === 'priority') {
         const rankedPending = rankUnlabelledQueue(items);
         const annotatedItems = items.filter((item) => ['annotated', 'reviewed'].includes(item.status));
-        return send(res, 200, { items: [...rankedPending, ...annotatedItems] });
+        return send(res, 200, { items:project([...rankedPending, ...annotatedItems]) });
       }
-      return send(res, 200, { items });
+      return send(res, 200, { items:project(items) });
     }
-    if (route === 'GET /admin/dataset') { requireAdmin(user); return send(res, 200, { cases: all('SELECT case_json FROM cases ORDER BY rowid').map((item) => parse(item.case_json)) }); }
+    if (route === 'GET /admin/dataset') {
+      requireAdmin(user);
+      const cases=all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json));
+      if (isBlindView(url)) return send(res,200,{cases:[],total:cases.length});
+      return send(res,200,{cases});
+    }
     if (route === 'POST /admin/annotations') {
       requireAdmin(user);
       const input = await body(req), item = q('SELECT * FROM triage WHERE id=?', string(input.queueId, 'queueId', 128));
@@ -862,7 +881,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const existing = q('SELECT * FROM cases WHERE queue_id=?', item.id);
       if (existing) { if (existing.content_hash !== contentHash) fail(409, 'ALREADY_ANNOTATED'); return send(res, 200, { case: parse(existing.case_json), duplicate: true }); }
       const task = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', item.owner_id, item.task_id);
-      const sourceTurn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
+      const sourceTurn=q('SELECT * FROM turns WHERE trace_id=? AND owner_id=?',item.trace_id,item.owner_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
       const sourceTurnResult = parse(sourceTurn?.result_json, {});
       const comparisonContext = item.source_bucket === 'comparison_review' ? getComparisonTriageContext(db, item) : null;
       const acquisition = acquisitionContext(db, item);
@@ -912,18 +931,24 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if(route.startsWith('GET /admin/queue/')){requireAdmin(user);const item=q('SELECT * FROM triage WHERE id=?',url.pathname.slice('/admin/queue/'.length));if(!item)fail(404,'QUEUE_ITEM_NOT_FOUND');
       const task=q('SELECT * FROM tasks WHERE owner_id=? AND id=?',item.owner_id,item.task_id);
-      const turn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
+      const turn=q('SELECT * FROM turns WHERE trace_id=? AND owner_id=?',item.trace_id,item.owner_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
       const turnResult = parse(turn?.result_json, {});
       const acquisition = acquisitionContext(db,item);
-      if (acquisition) return send(res,200,{item:platform.redactor.object({
-        ...formatTriageItem(item), input:{text:acquisition.input,revision:'',attachments:[]},
-        output:acquisition.output,source:acquisition.source,snapshot:null,acquisition
-      })});
+      const detail = formatTriageItem(item);
+      const respond = data => {
+        if (isBlindView(url)) return send(res,200,{item:platform.redactor.object(blindMaterial({...detail,...data}))});
+        const diagnostics = acquisition ? diagnosticEvidence(db,item.task_id) : undefined;
+        const attribution = traceAttribution(detail,{acquisition,diagnostics,snapshot:data.snapshot});
+        return send(res,200,{item:platform.redactor.object({...detail,...data,diagnostics,attribution})});
+      };
+      if (acquisition) return respond({input:{text:acquisition.input,revision:'',attachments:[]},
+        output:acquisition.output,source:acquisition.source,snapshot:null,acquisition,agentStability:agentStability(db,item.task_id)});
       const adoption = turnResult.artifacts?.length && q(
         'SELECT distance AS editDistance,method AS editDistanceMethod FROM artifact_adoptions WHERE owner_id=? AND task_id=? AND path=?',
         item.owner_id, item.task_id, turnResult.artifacts[0].path);
       const comparisonContext = item.source_bucket === 'comparison_review' ? getComparisonTriageContext(db, item) : null;
-      return send(res,200,{item:platform.redactor.object({...formatTriageItem(item),...(adoption ? { adoption } : {}),input:comparisonContext?{text:comparisonContext.prompt || comparisonContext.caseTitle || comparisonContext.caseId,revision:'',attachments:[]}:{text:turnResult.input?.text || task?.prompt,revision:turnResult.input?.revision ?? task?.revision,attachments:(turnResult.input?.attachments || []).map(({path,sha256})=>({path,sha256}))},output:comparisonContext?(comparisonContext.candidateOutput || comparisonContext.baselineOutput || ''):(turnResult.reply || turnResult.rejectedOutput || ''),snapshot:turn?platform.snapshot(turn):null,source:comparisonContext?(comparisonContext.candidateRun?.provenance || comparisonContext.baselineRun?.provenance || providerMode):providerMode,...(comparisonContext?{comparison:comparisonContext}:{})})});}
+      return respond({...(adoption ? { adoption } : {}),input:comparisonContext?{text:comparisonContext.prompt || comparisonContext.caseTitle || comparisonContext.caseId,revision:'',attachments:[]}:{text:turnResult.input?.text || task?.prompt,revision:turnResult.input?.revision ?? task?.revision,attachments:(turnResult.input?.attachments || []).map(({path,sha256})=>({path,sha256}))},output:comparisonContext?(comparisonContext.candidateOutput || comparisonContext.baselineOutput || ''):(turnResult.reply || turnResult.rejectedOutput || ''),snapshot:turn?platform.snapshot(turn):null,source:comparisonContext?(comparisonContext.candidateRun?.provenance || comparisonContext.baselineRun?.provenance || providerMode):providerMode,...(comparisonContext?{comparison:comparisonContext}:{})});
+    }
     if (route === 'GET /admin/triage/summary') {
       requireAdmin(user);
       const rawMinBase = url.searchParams.get('minBase');
@@ -939,7 +964,14 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         if (!Number.isSafeInteger(parsed) || parsed < 1) fail(400, 'INVALID_REQUEST', 'windowSize must be a positive integer.');
         opts.windowSize = parsed;
       }
-      return send(res, 200, { ...summarizeTriage(db, opts), policy });
+      const summary = summarizeTriage(db, opts);
+      const review = reviewProgress(db);
+      const recentErrors = all('SELECT trace_id AS traceId,error_code AS code,created_ms AS at FROM known_l1_errors ORDER BY created_ms DESC,rowid DESC LIMIT 20');
+      if (isBlindView(url)) {
+        delete summary.queue.byReason;
+        return send(res,200,{...summary,policy});
+      }
+      return send(res, 200, platform.redactor.object({ ...summary, policy, review, recentErrors }));
     }
     if (route === 'POST /admin/triage/sample-green') {
       requireAdmin(user);
@@ -974,7 +1006,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         fail(409, 'TDD_REQUIRES_REGRESSION_CASE');
       }
       const triageItem = q('SELECT * FROM triage WHERE id=?', row.queue_id);
-      const sourceTurn = (triageItem?.trace_id && q('SELECT * FROM turns WHERE trace_id=?', triageItem.trace_id))
+      const sourceTurn = (triageItem?.trace_id && q('SELECT * FROM turns WHERE trace_id=? AND owner_id=?', triageItem.trace_id,triageItem.owner_id))
         || (triageItem && q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', triageItem.owner_id, triageItem.task_id, triageItem.step_index))
         || null;
       const turnResult = parse(sourceTurn?.result_json, {});

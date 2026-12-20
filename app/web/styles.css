@@ -4065,3 +4065,26 @@ legend {
     scale: none;
   }
 }
+
+#trace-attribution:not([hidden]), #review-progress:not([hidden]) {
+  margin: 10px 0;
+  padding: 12px 14px;
+  max-height: 260px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.65;
+  background: var(--bg-subtle);
+  border-left: 3px solid var(--ink-secondary);
+}
+
+#trace-attribution summary, #review-progress summary {
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+#trace-attribution blockquote {
+  margin: 6px 0 12px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line-strong);
+}

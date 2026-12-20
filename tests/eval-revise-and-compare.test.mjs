@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createApplication } from '../app/server/application.mjs';
 import { executeTrial } from '../app/eval/runner.mjs';
 import { createReviseSimulator } from '../app/eval/revise-simulator.mjs';
-import { calibrateFromFiles } from '../app/scripts/eval-calibrate.mjs';
+import { calibrateFromFiles, evaluateRepeatedPair } from '../app/scripts/eval-calibrate.mjs';
 import { compareVariants } from '../app/scripts/eval-compare.mjs';
 import { validateCalibrationArtifact } from '../app/eval/calibration.mjs';
 import { roganGladen } from '../app/eval/metrics.mjs';
@@ -418,7 +418,7 @@ test('eval-calibrate CLI enforces N>=50, class balance, two-order consistency, T
     makeRows({ positives: 25, negatives: 25, fnCount: 1, fpCount: 1 }).map((row) => [row.candidateOutput, row.forwardPass]),
   );
   let reqCounter = 0;
-  const liveArtifact = await calibrateFromFiles({
+  const liveOptions = {
     annotationsFile: liveInputFile,
     rubricInput: rubric,
     outFile: path.join(root, 'live-calibration.json'),
@@ -455,7 +455,8 @@ test('eval-calibrate CLI enforces N>=50, class balance, two-order consistency, T
         { status: 200, headers: { 'content-type': 'application/json' } },
       );
     },
-  });
+  };
+  const liveArtifact = await calibrateFromFiles(liveOptions);
   assert.equal(liveArtifact.provenance, 'live-calibrated');
   assert.equal(liveArtifact.eligibleForLive, true);
   assert.equal(reqCounter, 100); // 50 samples * 2 position-swapped orders
@@ -469,6 +470,23 @@ test('eval-calibrate CLI enforces N>=50, class balance, two-order consistency, T
     }),
     liveArtifact,
   );
+  const repeated=await calibrateFromFiles({...liveOptions,outFile:null,repeats:2});
+  assert.equal(repeated.total,50);
+  assert.equal(repeated.repeatStability.requestCount,200);
+  assert.equal(repeated.repeatStability.groups.length,50);
+  assert.equal(reqCounter,300);
+  const check={rubric,model:'judge-model-v2',modelRevision:'rev-2026-12',revisionPolicy:'response-revision',requireLive:true};
+  assert.equal(validateCalibrationArtifact(repeated,check),repeated);
+  await assert.rejects(calibrateFromFiles({...liveOptions,repeats:2,allowFixtures:true}),{code:'CALIBRATION_FRESH_REPEATS_REQUIRED'});
+});
+
+test('judge stability refuses changed decisions and reused requests even when each pair agrees',async()=>{
+  for (const [field,code] of [['baselinePass','CALIBRATION_REPEAT_DISAGREEMENT'],['pass','CALIBRATION_REPEAT_DISAGREEMENT'],['requestIds','CALIBRATION_REQUEST_REUSED']]) {
+    const first={pass:true,baselinePass:true,requestIds:['first','second'],judgments:[]};
+    const second={...first,requestIds:['third','fourth'],[field]:field==='requestIds'?first.requestIds:false};
+    const pairs=[first,second];
+    await assert.rejects(evaluateRepeatedPair({evaluatePair:async()=>pairs.shift()},{},2,new Set()),{code});
+  }
 });
 
 async function writeTape(tapeDir, { prompt, step, revision = '', instructions, output }) {

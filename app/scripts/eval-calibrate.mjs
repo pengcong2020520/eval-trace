@@ -271,16 +271,42 @@ function buildFixtureJudgment(row, base, { rubric, fingerprint }) {
  * Run full judge calibration from annotations + rubric, enforcing N>=50, pos>=20, neg>=20,
  * two-order position-swapped consistency, TPR>=0.90, TNR>=0.90, and Rogan–Gladen estimation.
  */
+// Stability is an extra check on the same human examples. It must never
+// increase the number of people or examples credited to calibration.
+export async function evaluateRepeatedPair(judge, pair, repeats, seen) {
+  const attempts = [];
+  let first;
+  for (let index=0; index<repeats; index++) {
+    const result = await judge.evaluatePair(pair);
+    for (const id of result.requestIds) {
+      if (seen.has(id)) fail('CALIBRATION_REQUEST_REUSED');
+      seen.add(id);
+    }
+    if (first && (first.pass!==result.pass || first.baselinePass!==result.baselinePass)) {
+      fail('CALIBRATION_REPEAT_DISAGREEMENT','Binary verdict changed between two-order trials');
+    }
+    first ||= result;
+    attempts.push({candidate:result.pass, baseline:result.baselinePass, requestIds:result.requestIds,
+      revisionEvidence:result.revisionEvidence, orderEvidenceSha256:digest(result.judgments)});
+  }
+  return {first,attempts};
+}
+
 export async function calibrateFromFiles({
   annotationsFile,
   rubricInput,
   outFile = 'artifacts/calibration.json',
   predictionsFile = null,
   allowFixtures = false,
+  repeats = 1,
   env = process.env,
   fetchImpl = globalThis.fetch,
 } = {}) {
+  finite(repeats,'repeats',{min:1,max:10,integer:true});
   const rawAnnotations = await readJsonOrJsonl(annotationsFile, 'annotations');
+  if (repeats>1 && (allowFixtures || rawAnnotations.some(r=>r?.judgment))) {
+    fail('CALIBRATION_FRESH_REPEATS_REQUIRED');
+  }
   // Application receipts identify a reviewer but do not establish independent gold labels.
   if (!allowFixtures && rawAnnotations.some(row => row?.targetDataset === 'regression' ||
       row?.requiresIndependentHumanReview || row?.review?.source === 'authenticated-annotation' ||
@@ -312,6 +338,7 @@ export async function calibrateFromFiles({
 
   const fingerprint = judgeFingerprint({ rubric, model, modelRevision, revisionPolicy });
   const records = [];
+  const repeatGroups = [], seenRequests = new Set();
   let consistentCount = 0;
 
   for (let i = 0; i < rawAnnotations.length; i++) {
@@ -329,13 +356,15 @@ export async function calibrateFromFiles({
       }
       consistentCount++;
     } else {
-      judgment = await judge.evaluatePair({
+      const trial = await evaluateRepeatedPair(judge,{
         input: base.input,
         candidateOutput: base.candidateOutput,
         baselineOutput: base.baselineOutput,
         rubric,
         admission: 'calibration',
-      });
+      },repeats,seenRequests);
+      judgment = trial.first;
+      if (repeats>1) repeatGroups.push({id:base.id,attempts:trial.attempts});
       consistentCount++;
     }
 
@@ -389,6 +418,7 @@ export async function calibrateFromFiles({
     ...baseArtifact,
     provenance: allowFixtures ? 'fixture-demo' : 'live-calibrated',
     twoOrderConsistency,
+    ...(repeats>1 ? {repeatStability:{repeats,groups:repeatGroups,requestCount:seenRequests.size}} : {}),
     prevalenceEstimate,
   };
   const finalArtifact = {
@@ -409,6 +439,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const { values } = parseArgs({
       options: {
         annotations: { type: 'string' },
+        repeats: { type: 'string', default:'1' },
         rubric: { type: 'string' },
         out: { type: 'string', default: 'artifacts/calibration.json' },
         predictions: { type: 'string' },
@@ -421,6 +452,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     const artifact = await calibrateFromFiles({
       annotationsFile: values.annotations,
+      repeats: Number(values.repeats),
       rubricInput: values.rubric,
       outFile: values.out,
       predictionsFile: values.predictions || null,
@@ -438,6 +470,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
           tpr: artifact.tpr,
           tnr: artifact.tnr,
           twoOrderConsistency: artifact.twoOrderConsistency,
+          repeats:artifact.repeatStability?.repeats ?? 1,
           prevalenceEstimate: artifact.prevalenceEstimate,
           artifactSha256: artifact.artifactSha256,
           out: values.out,

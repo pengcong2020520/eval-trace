@@ -140,7 +140,7 @@ export const I18N = {
     'review.noteEyebrow': "REVIEWER'S NOTE",
     'review.selectItem': 'Select a review item',
     'review.modeLabel': 'Review mode',
-    'review.modeBlind': 'Blind exploration — taxonomy hidden',
+    'review.modeBlind': 'Blind exploration — input and output only',
     'review.modeConvergent': 'Convergent review — first failure',
     'review.verdictLegend': 'Binary verdict',
     'review.verdictFail': 'Fail — needs a correction',
@@ -529,7 +529,7 @@ export const I18N = {
     'review.noteEyebrow': '评审记录',
     'review.selectItem': '请选择一条待审记录',
     'review.modeLabel': '评审模式',
-    'review.modeBlind': '盲审探索 — 隐藏分类法',
+    'review.modeBlind': '盲审探索 — 仅展示输入和输出',
     'review.modeConvergent': '收敛评审 — 定位首个失效归因',
     'review.verdictLegend': '二元判定',
     'review.verdictFail': '不通过 — 需要修正',
@@ -1297,8 +1297,8 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
       empty('trace-inspector', isZh() ? '未生成替代链路。' : 'No substitute trace has been generated.');
     }
   }
-  async function queueContext(item) {
-    const data = await api(`/admin/queue/${encodeURIComponent(item.queueId || item.id)}`);
+  async function queueContext(item, blind = false) {
+    const data = await api(`/admin/queue/${encodeURIComponent(item.queueId || item.id)}${blind ? '?view=blind' : ''}`);
     return data.item || data;
   }
 

@@ -241,6 +241,10 @@ test('P0 直接接收整条旅程，拒绝越权或损坏的台账，重试不�
       openNote:'协议测试，无人工金标',correctedOutput:'{"leadStatus":"stopped"}',targetDataset:'regression',
       assertionSpec:{layer:'L1',expectedStatus:'completed',mustInclude:['"leadStatus":"stopped"']}},201);
     assert.equal(saved.evidence,item.source);
+    assert.deepEqual(await request(baseUrl,'/admin/dataset?view=blind',{token}),{cases:[],total:1});
+    const progress=(await request(baseUrl,'/admin/triage/summary',{token})).review;
+    assert.equal(progress.blind,1);
+    assert.equal(progress.verified,0);
     assert.equal(saved.input.text,item.input.text);
     assert.equal(saved.candidateOutput,item.output);
     assert.equal((await post('/admin/cases/verify-tdd',{caseId:saved.id})).passed,true);
@@ -262,4 +266,69 @@ test('拒绝不安全的 P0 目标，免费模型不可用或价格变化时不�
   entry.cost.text.output.price=1;
   await assert.rejects(selectModel(FREE_MODEL,'test',available),/FREE_MODEL_UNAVAILABLE/);
   await assert.rejects(selectModel('other','test',available),/MODEL_UNSUPPORTED/);
+});
+
+test('语义信号按原始轨迹入队，盲审隔离诊断，重复评审只能用独立回执', async t => {
+  const {f,report}=await protocolRun(t,true);
+  const subject=f.actor('student').lead_id, deferred=f.actor('deferred').lead_id;
+  const rubric=JSON.parse(readFileSync('app/eval/acquisition/campaign/rubric.json','utf8'));
+  const src=compileJourneyReview(report,digest(JSON.stringify(report)));
+  function batch(n,score) {
+    return {runId:src.runId,sourceRunSha256:digest(JSON.stringify(src,null,2)+'\n'),status:'completed',
+      admission:'diagnostic_only',human_annotation:null,calibration:null,releaseDecision:'not-evaluated',
+      model:FREE_MODEL,rubric,rubricSha256:digest(rubric),items:src.cases.map(c=>{
+        const text=JSON.stringify(c.artifact.decision,null,2);
+        return {id:c.id,inputSha256:digest(c.input),candidateSha256:digest(text),status:'diagnostic_only',
+          providerStatus:'completed',human_annotation:null,receipt:{status:'passed',model:FREE_MODEL,apiId:n+'-'+c.id},
+          judgment:{criteria:rubric.criteria.map(({id},index)=>({id,score:index===0&&[subject,deferred].includes(c.id)?score:1,
+            evidenceQuotes:['next_action'],reason:'protocol diagnostic',uncertainties:[]}))}};
+      })};
+  }
+  await withApplication(async ({baseUrl})=>{
+    const {token}=await login(baseUrl,'admin'),operator=await login(baseUrl,'alice');
+    const post=(path,body,status=200,auth=token)=>request(baseUrl,path,{method:'POST',token:auth,body,status});
+    const get=path=>request(baseUrl,path,{token});
+    const url='/admin/acquisition/diagnostics',route='/admin/acquisition/runs';
+    const initial=await post(route,report,201);
+    const queued=initial.journeys.find(j=>j.leadId===deferred).queueId;
+    await post('/admin/triage/sample-green',{acquisitionRunId:report.runId,count:8,seed:1});
+    const first=batch('one',0.5);
+    await post(url,first,403,operator.token);
+    await post(url,{...first,sourceRunSha256:'0'.repeat(64)},409);
+    const tampered=structuredClone(first);
+    tampered.items.at(-1).judgment.criteria[0].evidenceQuotes=['not in decision'];
+    await post(url,tampered,400);
+    const received=await post(url,first,201);
+    assert.equal(received.added,8);
+    assert.equal(received.flagged,2);
+    assert.equal((await post(url,first)).added,0);
+    await post(url,batch('one',1),409);
+    const next=await post(url,batch('two',1),201);
+    assert.equal(next.stability.comparable,8);
+    assert.equal(next.stability.consistent,6);
+    const run=await get(route+'/'+report.runId);
+    assert.equal(run.journeys.find(j=>j.leadId===deferred).queueId,queued);
+    const student=run.journeys.find(j=>j.leadId===subject);
+    assert.equal(student.bucket,'anomaly_funnel');
+    assert.ok(student.reasons.includes('semantic:grounded-communication'));
+    assert.ok(student.reasons.includes('judge_disagreement'));
+    const full=(await get('/admin/queue/'+queued)).item;
+    assert.equal(full.attribution.admission,'diagnostic_only');
+    assert.ok(full.acquisition.steps[0].execution.inputSha256);
+    assert.ok(full.acquisition.timeline.some(e=>e.kind==='agent.decided' && e.action==='stop_contact'));
+    assert.ok(full.attribution.findings.some(f=>f.code==='stopped-status-consistent' && f.refs.length));
+    assert.equal(full.diagnostics.attempts.length,2);
+    const blind=(await get('/admin/queue/'+queued+'?view=blind')).item;
+    assert.deepEqual(Object.keys(blind).sort(),['id','input','output','status']);
+    assert.ok(blind.output.includes('stop_contact'));
+    assert.doesNotMatch(JSON.stringify(blind),/protocol diagnostic|stopped-status-consistent|judge_disagreement/);
+    const list=await get('/admin/queue?sort=priority&view=blind');
+    assert.equal(list.items.length,8);
+    assert.ok(list.items.every(row=>!row.reasons&&!row.priorityScore&&!row.traceId&&!row.text));
+    const later=batch('three',1);
+    later.items[0]={id:later.items[0].id,status:'invalid-judge-output',error:'DIAGNOSTIC_EVIDENCE_INVALID',candidateSha256:later.items[0].candidateSha256,inputSha256:later.items[0].inputSha256,receipt:later.items[0].receipt};
+    const invalid=await post(url,later,201);
+    assert.equal(invalid.stability.unavailable,1);
+    assert.equal((await get('/admin/dataset')).cases.length,0);
+  });
 });
