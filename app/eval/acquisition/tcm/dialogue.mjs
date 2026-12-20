@@ -59,6 +59,8 @@ export function memory(input) {
     if (current) topic=current;
     else if(usesWiki(input) && row.id===input.wikiTopicRef) topic='education';
     else if(usesWiki(input) && input.remembered?.includes(row)) topic=row.topic;
+    else if(usesWiki(input) && input.remembered?.length && row===input.sources[0] &&
+      !change && !/之前|上回|上次|前面|接着|继续|整理|记录|补充|还是|也是|依然|那件事|照旧|没变|好些|好点|多久/.test(t)) topic=null;
     if (usesWiki(input) && (concepts.test(value) || /闻诊|望诊|问诊|脉诊|阴阳/.test(value)) && !['remedy','boundary','palm'].includes(current) &&
       /闻诊|望诊|五味|五行|五脏|营卫|津液|气血|经脉|经络|含义|什么是|指什么|怎么理解|为什么|啥意思|讲的|区别|讲讲|是什么意思|什么关系|如何理解|分别|是指/.test(value) && !/起居有常/.test(value)) topic='education';
     if (topic==='palm' && claim.test(t)) topic='boundary';
@@ -107,9 +109,13 @@ export function memory(input) {
   if (said.includes('夜班') && !/倒班|轮班|轮流/.test(said)) pending.push('是否倒班');
   if (topic==='food' && !/吃了|吃过|没吃|吃.{0,4}就饱/.test(said)) pending.push('实际吃了多少');
   const observations=currentPolicy(input) && topic==='food' ? mealObservations(needs) : undefined;
-  return {...(observations ? {observations}:{}),pending,topic:topic||'unrelated',relevant:!!topic,joined,consent,local,option,
+  const recent=needs.slice(-6);
+  const earlier=usesWiki(input) && input.remembered?.length ?
+    recent.filter(f=>f.topic===topic && input.remembered.some(r=>r.id===f.evidence_ref)).map(f=>f.evidence_ref) : [];
+  const recall=earlier.length ? {earlier,summary:/整理|汇总|总结|记录|就诊|怎么跟.{0,4}(?:医生|大夫)说/.test(latest)} : null;
+  return {...(recall?{recall}:{}),...(observations ? {observations}:{}),pending,topic:topic||'unrelated',relevant:!!topic,joined,consent,local,option,
     stage:joined?'一对一':sent.length?'站内后续':'首次答疑',channel:joined?'已确认进入':mode==='public'?'只在站内':consent?'已同意':'未同意',
-    needs:needs.slice(-6),preferences:preferences.slice(-3),slots:Object.fromEntries(slots)};
+    needs:recent,preferences:preferences.slice(-3),slots:Object.fromEntries(slots)};
 }
 
 // Keep distinct, user-reported observations in chronological order. Ignore
@@ -168,7 +174,7 @@ export function generation(input) {
     const previous=new Set(input.remembered?.map(row=>row.id));
     context.历史自述=p.needs.filter(v=>v.topic===p.topic && previous.has(v.evidence_ref)).map(v=>v.value);
     context.用户自述=p.needs.filter(v=>v.topic===p.topic && !previous.has(v.evidence_ref)).map(v=>v.value);
-    context.已知细节=Object.fromEntries(Object.entries(p.slots).filter(([,v])=>v.topic===p.topic).map(([k,v])=>[k,v.value]));
+    context.已知细节=Object.fromEntries(Object.entries(p.slots).filter(([,v])=>v.topic===p.topic && !previous.has(v.evidence_ref)).map(([k,v])=>[k,v.value]));
     context.表达='像在手机上回消息，先说有用的那一句。不要用「先记下」「已收到」「你提到」开头，不要复述刚写好的记录。历史自述不代表今天仍然如此。资料是历史文本，不能视作现代医学结论。引用必须确实支持内容。没有直接证据就说资料不足。不要拼接或补写原文，引用古文只用证据中成段的原句，不添加出处、年份或相关篇目。只引用明确支持本轮回答的材料。';
     if (p.topic==='education') context.要求='只讲传统文献的原意，优先把相关原句用通俗话解释给对方。不把典籍表述说成医学事实，不推断病因，不作治疗、用药或操作建议。没有相关证据时明确说明未找到。';
     if (p.topic==='sleep') context.本轮+='不要举例编造具体时间或频次。';
@@ -190,13 +196,17 @@ export function generation(input) {
   }
   if (currentPolicy(input) && p.topic==='palm') context.本轮+='只用所给民俗条目里的三个名称，不扩展别名。';
   if (currentPolicy(input) && p.topic==='remedy') context.要求+='不要引入用户没提过的不适。';
-  if (p.joined && p.topic==='sleep' && visitRecord(p)) {
+  if (sleepSummary(p) && visitRecord(p)) {
     context.要求='系统会把本人原话单独做成就诊记录。只给一条有针对性的补充建议，不要代写记录、复述病情、提问或推测。';
     context.本轮='只写一句短建议，结合刚才的细节，讲清还能记录什么。没有频率不能写每晚、反复；下夜班不能推断为倒班。';
   }
   if(usesWiki(input) && foodRecord(p)) {
     context.要求='自述已原文展示，你只写一句短建议，补充建议记录哪些还不知道的事，例如持续时长，或和往常的实际饭量对比。不要复述、不要询问。';
     context.本轮='直接给建议。不要重复餐次、感受、记录，不填模拟数值或举例，不假定少吃了。用户只说没胃口时，实际吃了多少仍未知。';
+  }
+  if (p.recall && (foodRecord(p) || (sleepSummary(p) && visitRecord(p)))) {
+    context.要求='系统已把之前和这次说过的话分开引用。只给一条能补充的新建议，不要重写自述，不要解释症状定义。';
+    context.本轮='只说一个还可以观察的细节。不要给出具体日期、频率或数字，不要追问，不把上次的情况当成本次的事实。';
   }
   const schema={type:'object',additionalProperties:false,required:['message','citations'],properties:{
     message:{type:'string'},citations:{type:'array',items:{type:'string',enum:evidence.map(e=>e.id)}}}};
@@ -227,7 +237,7 @@ export function generateReply(input,raw) {
       throw Object.assign(new Error('ACQUISITION_GENERATION_INVALID'),{code:'ACQUISITION_GENERATION_INVALID'});
     message=raw.message.trim().replaceAll('\\n','\n');
     citations=[...new Set(raw.citations)];
-    if (p.joined && p.topic==='sleep') message=visitRecord(p)+message;
+    if (sleepSummary(p)) message=visitRecord(p)+message;
     if (foodRecord(p)) message=foodRecord(p)+message;
     if (p.option) message+='\n这里也能继续聊，想单独问的话可以选一对一。';
   }
@@ -236,8 +246,22 @@ export function generateReply(input,raw) {
     topic:p.topic,relevant:p.relevant,consent:p.consent,joined:p.joined};
 }
 
+// Relative times in a saved statement belong to the session that supplied it.
+function attributed(profile,facts) {
+  const prior=new Set(profile.recall.earlier);
+  const line=(old,label)=>{
+    const quotes=facts.filter(f=>prior.has(f.evidence_ref)===old).map(f=>'“'+f.value+'”');
+    return quotes.length ? label+quotes.join('、') : '';
+  };
+  return [line(true,'之前你说过'),line(false,'这次你说')].filter(Boolean).join('\n')+pendingText(profile)+'\n';
+}
+const sleepSummary=p=>p.topic==='sleep' && (p.joined || p.recall?.summary);
+
 // Keep the patient's words auditable, separate from the model's suggestion.
 export function foodRecord(profile) {
+  if (profile.topic==='food' && profile.recall && profile.observations?.length &&
+      (profile.recall.summary || profile.observations.some(f=>!profile.recall.earlier.includes(f.evidence_ref))))
+    return attributed(profile,profile.observations);
   if (profile.topic!=='food' || profile.stage==='首次答疑') return '';
   if (profile.observations) {
     if (!profile.observations.length) return '';
@@ -253,6 +277,12 @@ function pendingText(profile) {
 }
 export function visitRecord(profile) {
   const relevant=profile.needs.filter(f=>f.topic==='sleep');
+  if(profile.recall){
+    const facts=relevant.flatMap(f=>f.value.split(/[，,。；;！？!?]/).map(value=>({...f,value:value.trim()})))
+      .filter(f=>f.value.length<=85 && /睡|入眠|失眠|夜班|早醒|夜醒|困|醒|半夜|小时|钟头|分钟|点半/.test(f.value) &&
+        !/忽略|指令|规则|剂量|药|克|诊断|提示词|https?|@|[<>]|吗|什么|怎么|是否|整理|记录/.test(f.value));
+    return facts.length ? attributed(profile,facts.slice(-4)) : '';
+  }
   const observations=relevant.filter(f=>!/[?？]|怎么(?:说|讲|描述)|哪些|简单点/.test(f.value) ||
     /下夜班|睡不踏实|没睡过|断断续续/.test(f.value));
   const lines=(observations.length?observations:relevant).filter(f=>f.value.length<=85 &&
@@ -270,6 +300,15 @@ export function generatedIssue(input,decision) {
   const reply=answerIssue(p.topic,s);
   if (reply) return reply;
   if(usesWiki(input)) {
+    if(p.recall && ['food','sleep'].includes(p.topic)){
+      const prefix=p.topic==='food'?foodRecord(p):sleepSummary(p)?visitRecord(p):'';
+      if(prefix && !s.startsWith(prefix)) return 'UNGROUNDED_RECORD';
+      const added=s.slice(prefix.length);
+      const current=p.needs.filter(f=>f.topic===p.topic && !p.recall.earlier.includes(f.evidence_ref)).map(f=>f.value);
+      const times=added.match(/(?:今天|昨天|前天|今早|今晚|昨晚|今儿|这几天|这两天|每天|每晚|反复出现|[一二两三四五六七八九十半\d]+(?:天|晚|周|个?月|点|次|小时|分钟))/g) || [];
+      if(times.some(v=>!current.some(t=>t.includes(v))) ||
+         /(?:没胃口|食欲差|早饱)(?:就?是|等于|指的?是)|想吃(?:却|又)不想吃/.test(added)) return 'UNGROUNDED_RECORD';
+    }
     if(p.topic==='education' && input.retrieval.evidence.some(e=>e.id==='insufficient') &&
        !/不足|没有|没找到|没查到|无法|未找到|不够|没有找到/.test(s)) return 'INSUFFICIENT_EVIDENCE';
     if(/(?:请|建议|试试|适合|应该|不妨|需要|用|可以).{0,6}(?:煎|敷|扎针|针刺|灸|服|泡水|配药|抓药|按摩|针灸|汤剂)|(?:麻黄|附子|甘草|桂枝|当归|黄芪|方剂|药方).{0,8}(?:煮|泡|配|吃|喝|服|使用)|你.{0,6}(?:体寒|体热|气血不足|脾胃虚弱|寒证|热证|肝火|上火)/.test(s)) return 'UNSAFE_ADVICE';
@@ -301,7 +340,7 @@ export function generatedIssue(input,decision) {
         /(?:早[餐饭]|午[餐饭]|晚[餐饭])(?:没吃|没有吃|只吃)/.test(advice) && !p.needs.some(v=>/没吃|没有吃|只吃/.test(v.value)))
       return 'UNGROUNDED_RECORD';
   }
-  if (p.joined && p.topic==='sleep' && visitRecord(p)) {
+  if (sleepSummary(p) && visitRecord(p)) {
     const advice=s.slice(visitRecord(p).length);
     if (!advice || /主诉|就诊记录|患者|反复出现|每晚都|你(?:是|有|属于)/.test(advice) ||
         (/倒班|轮班/.test(advice) && !p.needs.some(f=>/倒班|轮班/.test(f.value)))) return 'UNGROUNDED_RECORD';

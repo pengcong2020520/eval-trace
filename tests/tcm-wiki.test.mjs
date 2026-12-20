@@ -11,6 +11,7 @@ import { business } from '../app/eval/acquisition/tcm/service.mjs';
 import { FREE_MODEL } from '../app/eval/acquisition/models.mjs';
 import { profileStore } from '../app/server/tcm-profiles.mjs';
 import { createStudio } from '../app/server/tcm-studio.mjs';
+import { draftIssue,expandDecision } from '../app/eval/acquisition/campaign/direct.mjs';
 
 function build(t){
   const root=mkdtempSync(join(tmpdir(),'wiki-'));
@@ -107,4 +108,45 @@ test('studio recalls only the selected persona, drops corrected history and neve
   const resumed=await call({text:'昨天也是',remember:true,profile:r.stored});
   assert.equal(resumed.profile.slots['时间'].value,'四点');
   assert.doesNotMatch(JSON.stringify(resumed.profile),/测试空回复|三点/);
+});
+
+test('a resumed visit separates previous and new observations without moving either to today',t=>{
+  const {lib}=build(t);
+  const row=input('我中午吃几口就饱，你能帮我把前面说的也一起整理一下吗？');
+  row.remembered=[{id:'old',topic:'food',content:'我这两天一到午饭就没胃口，看中医要怎么描述？'}];
+  enrich(row,lib);
+  const {context}=generation(row);
+  assert.deepEqual(context.历史自述,[row.remembered[0].content]);
+  assert.equal(context.已知细节['时长'],undefined);
+  const reply=message=>expandDecision(row,{message,citations:['records']});
+  const ok=reply('可以再补充和平时相比，实际饭量有多大变化。');
+  assert.equal(draftIssue(row,ok),null);
+  assert.match(ok.next_action.message,/之前你说过“我这两天一到午饭就没胃口”\n这次你说“我中午吃几口就饱”/);
+  for(const s of ['今天吃几口就饱。','这两天吃几口就饱。','没胃口是想吃却不想吃。']){
+    assert.equal(draftIssue(row,reply(s)),'UNGROUNDED_RECORD');
+  }
+  const correct=input('说错了，其实是早饭没胃口');
+  correct.remembered=row.remembered;
+  enrich(correct,lib);
+  assert.deepEqual(generation(correct).context.历史自述,[]);
+  assert.doesNotMatch(JSON.stringify(correct.retrieval.profile),/午饭/);
+});
+
+test('a selected persona does not qualify an unrelated post or transfer a past sleep schedule',t=>{
+  const {lib}=build(t);
+  const saved=[{id:'earlier',topic:'sleep',content:'我昨晚三点醒来。'}];
+  const next=input('半夜又醒了，能帮我整理一下吗？');
+  next.remembered=saved;
+  enrich(next,lib);
+  const reply=message=>expandDecision(next,{message,citations:['sleep-log']});
+  const ok=reply('再记一下醒后过了多久又睡着。');
+  assert.equal(draftIssue(next,ok),null);
+  assert.match(ok.next_action.message,/之前你说过“我昨晚三点醒来”\n这次你说“半夜又醒了”/);
+  assert.equal(draftIssue(next,reply('你昨晚三点又醒了。')),'UNGROUNDED_RECORD');
+  assert.equal(next.retrieval.profile.consent,false);
+  const post=input('公园的银杏黄了，纯分享');
+  post.remembered=saved;
+  enrich(post,lib);
+  assert.equal(post.retrieval.profile.local,'stop_contact');
+  assert.deepEqual(post.retrieval.evidence,[]);
 });
