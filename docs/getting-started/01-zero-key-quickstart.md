@@ -1,11 +1,15 @@
 # Run the zero-key contract gate
 
-> **Audience**: Developers opening the checkout for the first time  
-> **Time**: About one minute  
-> **Prerequisites**: Node.js 24 or later; no Docker or model API key  
+Run a batch export through the local HTTP service and inspect the regression report in `artifacts/`. The smoke test confirms and reads a file in a temporary workspace, then removes that workspace.
+
+> **Audience**: Developers opening the checkout for the first time<br>
+> **Time**: About one minute<br>
+> **Prerequisites**: Node.js 24 or later, with no Docker or model API key<br>
 > **Result**: A real local HTTP workflow and an offline regression report
 
-Run these commands from the repository root:
+## Run the smoke test and offline gate
+
+From a fresh checkout, install the locked dependencies with `npm ci`. Then run the checks from the repository root.
 
 ```bash
 node --test tests/replay.test.mjs tests/runtime.test.mjs
@@ -15,16 +19,31 @@ node scripts/smoke.mjs
 
 The smoke test starts an ephemeral application, authenticates a demo user, submits the supplied batch-export request, waits for review, confirms it, and reads the generated artifact. It removes its temporary workspace afterward.
 
-The offline gate consumes the checked-in SSE tapes through the replay HTTP server. These tapes are handwritten protocol examples. The output report records their provenance; it must not be read as a model-quality result.
-
-Successful smoke output ends with:
+Successful smoke output ends as shown below.
 
 ```text
 SMOKE PASS: health -> login -> waiting -> confirm -> artifact
 ```
 
-The offline report is written under `artifacts/`. It identifies `source: handwritten-protocol-fixture`, `sampleCount: 3`, `passed: 3`, and `modelApiCalls: 0`. Missing or corrupt tapes, missing completion, wrong skills and broken content assertions fail closed.
+## Check the offline report and provenance
 
-To use the browser, run `npm start` in a separate terminal and open [localhost:4317](http://127.0.0.1:4317). Select the local demo account and use the prefilled scenario. The catalogue intentionally contains a small known request; changing it to an unsupported request returns a replay error.
+The offline gate consumes the checked-in SSE tapes through the replay HTTP server and writes its report under `artifacts/`. Confirm that the report records these values.
 
-Next, follow the [feedback-loop tutorial](03-first-flywheel-loop.md). Development and browser-test dependencies are described in [CONTRIBUTING.md](../../CONTRIBUTING.md).
+- `source: handwritten-protocol-fixture`
+- `sampleCount: 3`
+- `passed: 3`
+- `modelApiCalls: 0`
+
+Missing or corrupt tapes, missing completion, wrong skills, and broken content assertions fail closed.
+
+> [!IMPORTANT]
+> The checked-in SSE tapes are handwritten protocol examples. The report records their provenance and must not be read as a model-quality result.
+
+## Open the local workbench
+
+Run `npm start` in a separate terminal and open [localhost:4317](http://127.0.0.1:4317). Select the local demo account and use the prefilled scenario. The catalogue intentionally contains a small known request, so changing it to an unsupported request returns a replay error.
+
+## Next steps
+
+- Follow the [feedback-loop tutorial](03-first-flywheel-loop.md) to turn a reported failure into a repeatable regression check.
+- Read [CONTRIBUTING.md](../../CONTRIBUTING.md) for development and browser-test dependencies.

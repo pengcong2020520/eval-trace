@@ -1,6 +1,6 @@
 # Commands
 
-Run commands from the repository root with Node.js 24 or later.
+Run these commands from the repository root with Node.js 24 or later to launch local replay, export verified review datasets, run native protocol checks, evaluate or optimize agents, and execute acquisition campaigns. Evaluation and export outputs default to ignored `artifacts/`.
 
 | Command | Result |
 | --- | --- |
@@ -23,11 +23,16 @@ Run commands from the repository root with Node.js 24 or later.
 | `npm run observability:prepare` | Verify optional external Langfuse queue and score configuration |
 | `npm run verify` | All local merge gates |
 
-The replay CLI accepts `--tape-dir`, `--port` and `--host`. The server (`app/server/main.mjs`), preflight (`app/scripts/eval-preflight.mjs`) and offline gate (`app/scripts/offline-eval.mjs`) accept `--agent-dir` to mount an external declarative Agent Pack or catalogue root (defaulting to `APP_AGENT_DIR` or the built-in `app/agents/` catalogue). The offline gate also accepts `--suite-file`, `--report` and test-only `--inject-contract-regression`. Node test and syntax commands use `--test` and `--check`.
+| Entry point | Accepted flags | Behavior |
+| --- | --- | --- |
+| Replay CLI | `--tape-dir`, `--port`, `--host` | Sets the tape directory and listening address |
+| Server (`app/server/main.mjs`), preflight (`app/scripts/eval-preflight.mjs`), offline gate (`app/scripts/offline-eval.mjs`) | `--agent-dir` | Mounts an external declarative Agent Pack or catalogue root (defaults to `APP_AGENT_DIR` or the built-in `app/agents/` catalogue) |
+| Offline gate (`app/scripts/offline-eval.mjs`) | `--suite-file`, `--report`, `--inject-contract-regression` | Selects suite and report paths. `--inject-contract-regression` is test-only |
+| Node test and syntax commands | `--test`, `--check` | Runs test files and syntax checks |
 
 ## Export and verify reviewed data
 
-Download **All reviewed cases** from [Diagnostics](platform-console-api.md#reviewed-datasets) and save the archive as `artifacts/reviews.json`. With at least one L1 case that has a matching replay tape, run
+Download **All reviewed cases** from [Diagnostics](platform-console-api.md#reviewed-datasets) and save the archive as `artifacts/reviews.json`. With at least one L1 case that has a matching replay tape, run the following command.
 
 ```sh
 npm run eval:dataset -- --input artifacts/reviews.json --target regression --dataset-version 1.0.0
@@ -35,7 +40,7 @@ npm run eval:dataset -- --verify artifacts/dataset-export/1.0.0/regression
 npm run eval:offline -- --suite-file artifacts/dataset-export/1.0.0/regression/regression.json
 ```
 
-For L2 candidates, select `--target calibration`. The resulting `calibration.json` includes the individual rubric and review receipt. It requires independent review. The live calibration CLI rejects application annotations before making judge requests.
+For L2 candidates, select `--target calibration`. The resulting `calibration.json` includes the individual rubric and review receipt, and it requires independent review. The live calibration CLI rejects application annotations before making judge requests.
 
 For optimization, use at least three distinct L1 inputs and reserve the holdout for final scoring.
 
@@ -44,15 +49,15 @@ npm run eval:dataset -- --input artifacts/reviews.json --target optimization --d
 npm run eval:dataset -- --verify artifacts/dataset-export/1.0.0/optimization
 ```
 
-The example shows the default split policy. The exporter normalizes Unicode and whitespace in prompts and attachment contents, then compares attachments in path order. Equivalent inputs with matching assertions share one entry. Conflicting assertions or revisions, overlap with calibration inputs in the archive and insufficient unique inputs block export. The seed fixes the ordering. After reserving the minimum for each split, the largest remaining deficit gets the next case. Pass `train.json`, `val.json` and `holdout.json` to the corresponding optimizer flags.
-
-The input may also be a JSON array or JSONL of application review records. For an already targeted browser download, provide just `--input` and optionally `--out-dir` to preserve its version and file hashes. Add `--validate-only` for a dry run. The default destination is `artifacts/dataset-export/<version>/<target>`. Each export requires a new directory.
-
-`dataset-manifest.json` records the version, sample totals, skipped and duplicate counts, slice counts, split policy where relevant, and SHA-256 of each data file including its trailing newline. Verification checks the manifest, exact file bytes and split isolation. Keep a trusted copy of the manifest for provenance. To exercise the complete flow with synthetic reviews in temporary storage, run `node --test tests/eval-dataset-export.test.mjs`.
+- **Default split policy.** The example shows the default split policy. The exporter normalizes Unicode and whitespace in prompts and attachment contents, then compares attachments in path order. Equivalent inputs with matching assertions share one entry. The seed fixes the ordering. After reserving the minimum for each split, the largest remaining deficit gets the next case. Pass `train.json`, `val.json`, and `holdout.json` to the corresponding optimizer flags.
+- **Blocking conditions.** Conflicting assertions or revisions, overlap with calibration inputs in the archive, and insufficient unique inputs block export.
+- **Alternative inputs and flags.** The input may also be a JSON array or JSONL of application review records. For an already targeted browser download, provide only `--input` and optionally `--out-dir` to preserve its version and file hashes. Add `--validate-only` for a dry run.
+- **Destination.** The default destination is `artifacts/dataset-export/<version>/<target>`. Each export requires a new directory.
+- **Manifest and verification.** `dataset-manifest.json` records the version, sample totals, skipped and duplicate counts, slice counts, split policy where relevant, and SHA-256 of each data file including its trailing newline. Verification checks the manifest, exact file bytes, and split isolation. Keep a trusted copy of the manifest for provenance. To exercise the complete flow with synthetic reviews in temporary storage, run `node --test tests/eval-dataset-export.test.mjs`.
 
 ## Native protocol checks
 
-`node --test tests/native.integration.test.mjs tests/observability.test.mjs tests/three-env-native.test.mjs` runs the pinned Codex harness against handwritten Responses protocol fixtures on macOS and Linux. Codex uses `--version` and `--listen`.
+Run `node --test tests/native.integration.test.mjs tests/observability.test.mjs tests/three-env-native.test.mjs` to exercise the pinned Codex harness against handwritten Responses protocol fixtures on macOS and Linux. Codex uses `--version` and `--listen`.
 
 ## Evaluation scripts
 
@@ -74,25 +79,87 @@ The input may also be a JSON array or JSONL of application review records. For a
 | `npm run eval:acquisition:review --` | Run JSON path | Eight complete customer journeys derived from actual artifacts |
 | `app/eval/acquisition/diagnose.mjs` | Run JSON path, `--rubric`, `--follow`, `--resume`, `--model`, `--p0-url` | Diagnostic-only semantic review; existing results and interrupted attempts remain traceable |
 
-Evaluation modes are `fixture` and `live`; security modes are `boundary` and `live`. Missing required live provenance fails before a success receipt. Reports default to ignored `artifacts/`.
+Evaluation modes are `fixture` and `live`. Security modes are `boundary` and `live`. Missing required live provenance fails before a success receipt. Reports default to ignored `artifacts/`.
 
-The acquisition campaign always uses real native model execution against simulated platforms and users. Its default Agent package is versioned under `app/eval/acquisition/subject/`; `--agent-package` selects another package implementing the same sandbox contract. `--harness-root` selects the installed scaffold core, `--seed` selects deterministic platform post order, and `--output` must name a new directory. See [the multi-user campaign](acquisition-campaign.md) for the runnable path and evidence boundaries.
+### Optimize a skill
 
-For `eval:optimize`, `--agent-dir` points to a standalone declarative pack or catalogue root; `--skill-id` selects a skill in its stable version. `--train`, `--val` and `--holdout` are separate nonempty case JSON files. `--provider` accepts `native` (default), `external` or `replay`; search defaults to `--max-rounds 3`, `--candidates 2` and `--min-holdout 0.90`. `--out-dir` optionally receives a new `<agentId>@<patch-version>/` pack and never replaces the source. `--report` defaults to `artifacts/skill-optimizer.json`; a `SKILL.md.patch` is written beside it. Optional `--rubric` and `--calibration` must be supplied together to enable the calibrated binary L2 judge. The built-in proposer uses the already documented `AGENT_GATEWAY_URL`, `AGENT_GATEWAY_KEY` and `CODEX_MODEL` variables. The CLI returns exit code 1 for missing arguments, invalid or overlapping splits, proposer failures, and holdout rejection.
+`eval:optimize` searches for skill patches and writes a report plus a sibling `SKILL.md.patch` without modifying the source pack.
 
-Use `--repeats 2` with `eval:calibrate` to test repeatability on fresh binary judgments. The default is one swapped pair per sample. With 2–10 repeats, every pair requires two fresh requests. Changed candidate or baseline verdicts, a reused request ID, fixtures or precomputed judgments block repeated calibration. The artifact records the evidence in `repeatStability`. The human sample count stays unchanged.
+| Flag | Default or values | Purpose |
+| --- | --- | --- |
+| `--agent-dir` | Required | Points to a standalone declarative pack or catalogue root |
+| `--skill-id` | Required | Selects a skill in its stable version |
+| `--train`, `--val`, `--holdout` | Required | Separate nonempty case JSON files |
+| `--provider` | `native` (default), `external`, `replay` | Execution provider |
+| `--max-rounds` | `3` | Maximum search rounds |
+| `--candidates` | `2` | Candidates per round |
+| `--min-holdout` | `0.90` | Minimum holdout score |
+| `--out-dir` | Optional | Writes a new `<agentId>@<patch-version>/` pack and never replaces the source |
+| `--report` | `artifacts/skill-optimizer.json` | Report path. Writes `SKILL.md.patch` beside it |
+| `--rubric`, `--calibration` | Optional pair | Must be supplied together to enable the calibrated binary L2 judge |
 
-For `eval:calibrate`, `--annotations` accepts a JSON or JSONL gold review file and `--rubric` accepts a rubric JSON file or inline JSON/text. Without `--allow-fixtures`, it requires live judge credentials (`EVAL_JUDGE_URL`, `EVAL_JUDGE_API_KEY`, `EVAL_JUDGE_MODEL`) and invokes two-order position-swapped judgments; `--allow-fixtures` is strictly for offline fixture demos (`provenance: "fixture-demo"`). It enforces `N >= 50`, `positives >= 20`, `negatives >= 20`, two-order consistency, and `TPR >= 0.90` / `TNR >= 0.90`, writing Rogan–Gladen corrected prevalence and bootstrap 95% CI (over `--predictions` or the validation split) to `--out` (`artifacts/calibration.json`) and exiting non-zero if any gate fails.
+The built-in proposer uses the already documented `AGENT_GATEWAY_URL`, `AGENT_GATEWAY_KEY`, and `CODEX_MODEL` variables. The CLI returns exit code `1` for missing arguments, invalid or overlapping splits, proposer failures, and holdout rejection.
 
-For `eval:compare`, `--agent-dir` defaults to the built-in `app/agents/` catalogue, `--baseline` and `--candidate` select variants, `--dataset` accepts JSON or JSONL (defaulting to `app/eval/golden-dataset/core-l1.json`), `--repeat` sets trial count `k` (default `3`), `--provider` selects `replay` (default), `native` or `external`, optional `--calibration` applies Rogan–Gladen L2 correction, and `--fail-on-regression` exits with status `1` whenever candidate `l1PassRate`, `passAllK`, or `reviseRetentionRate` regresses below baseline. `--timeout-ms` sets the whole trial budget (1,000–3,600,000 ms) and, for an external provider without `EXTERNAL_AGENT_TIMEOUT_MS`, the per-call timeout (capped at 1,500,000 ms). Without the flag, `EVAL_TRIAL_TIMEOUT_MS` sets the whole trial budget; otherwise an external run with `EXTERNAL_AGENT_TIMEOUT_MS` derives one from workflow steps and revision rounds, and other runs use 180,000 ms. Optional `--save-db <dataDir>` persists the evaluated baseline and candidate snapshots directly into `<dataDir>/eval-trace.sqlite` (`eval_run_records`), with optional `--baseline-label`, `--candidate-label`, and `--git-ref` metadata; `--single` evaluates only the selected baseline variant and writes a single `eval-run` snapshot. It writes JSON (`--out-json`, default `artifacts/eval-compare.json`) and Markdown (`--out-md`, default `artifacts/eval-compare.md`) reports covering L1 pass rate, multi-turn `/revise` retention, `pass^k` vs `pass@k`, per-case outputs/checks/failures/usage/roleSteps, and the 4D Pareto frontier.
+### Calibrate an L2 judge
 
-When an external adapter declares `usage.source: "replay-fixture"`, comparison reports and saved runs retain `replay-fixture` provenance, and reports set `syntheticEvidence: true`. This labels deterministic replay evidence; it never represents real-model or real-video evidence. The 4D Pareto calculation follows the same rules for all providers. See the [short video growth pack](../../examples/short-video-growth/README.md) for a deterministic four-role example.
+`eval:calibrate` validates a binary judge against human gold reviews, writes Rogan–Gladen corrected prevalence and bootstrap 95% CI, and exits non-zero if any gate fails.
 
-`node scripts/prepare-observability.mjs` verifies the optional external queue. `node --env-file=.env scripts/langfuse-v4-smoke.mjs --resume` resumes a synthetic Langfuse acceptance run from its sanitized checkpoint. `--resume` belongs to this script. Its remote endpoint must be configured independently.
+| Flag | Default or values | Purpose |
+| --- | --- | --- |
+| `--annotations` | Required | JSON or JSONL gold review file |
+| `--rubric` | Required | Rubric JSON file or inline JSON/text |
+| `--repeats` | One swapped pair per sample (`2`–`10` supported) | Tests repeatability on fresh binary judgments |
+| `--predictions` | Optional | Data used for prevalence correction and bootstrap 95% CI (defaults to the validation split) |
+| `--out` | `artifacts/calibration.json` | Calibration artifact path |
+| `--allow-fixtures` | Off | Strictly for offline fixture demos (`provenance: "fixture-demo"`) |
 
-The opt-in live security example is `node --env-file=.env app/scripts/eval-security.mjs --mode live --timeout-ms 480000`. It exercises generated attack cases, not reviewed business gold.
+Without `--allow-fixtures`, `eval:calibrate` requires live judge credentials (`EVAL_JUDGE_URL`, `EVAL_JUDGE_API_KEY`, `EVAL_JUDGE_MODEL`) and invokes two-order position-swapped judgments. It enforces `N >= 50`, `positives >= 20`, `negatives >= 20`, two-order consistency, and `TPR >= 0.90` / `TNR >= 0.90`.
 
+Use `--repeats 2` with `eval:calibrate` to test repeatability on fresh binary judgments. With 2–10 repeats, every pair requires two fresh requests. Changed candidate or baseline verdicts, a reused request ID, fixtures, or precomputed judgments block repeated calibration. The artifact records the evidence in `repeatStability`. The human sample count stays unchanged.
+
+### Compare agent variants
+
+`eval:compare` writes JSON and Markdown reports covering L1 pass rate, multi-turn `/revise` retention, `pass^k` vs `pass@k`, per-case outputs/checks/failures/usage/roleSteps, and the 4D Pareto frontier.
+
+| Flag | Default or values | Purpose |
+| --- | --- | --- |
+| `--agent-dir` | `app/agents/` | Built-in catalogue or custom pack root |
+| `--baseline`, `--candidate` | Variant selectors | Selects baseline and candidate variants |
+| `--single` | Off | Evaluates only the selected baseline variant and writes a single `eval-run` snapshot |
+| `--dataset` | `app/eval/golden-dataset/core-l1.json` | JSON or JSONL dataset |
+| `--repeat` | `3` | Trial count `k` |
+| `--provider` | `replay` (default), `native`, `external` | Execution provider |
+| `--calibration` | Optional | Applies Rogan–Gladen L2 correction |
+| `--fail-on-regression` | Off | Exits with status `1` whenever candidate `l1PassRate`, `passAllK`, or `reviseRetentionRate` regresses below baseline |
+| `--timeout-ms` | `1,000`–`3,600,000` ms | Whole trial budget. Also sets the per-call timeout (capped at `1,500,000` ms) for an external provider without `EXTERNAL_AGENT_TIMEOUT_MS` |
+| `--save-db <dataDir>` | Optional | Persists evaluated baseline and candidate snapshots directly into `<dataDir>/eval-trace.sqlite` (`eval_run_records`) |
+| `--baseline-label`, `--candidate-label`, `--git-ref` | Optional | Metadata saved with `--save-db` |
+| `--out-json` | `artifacts/eval-compare.json` | JSON report output path |
+| `--out-md` | `artifacts/eval-compare.md` | Markdown report output path |
+
+Without `--timeout-ms`, `EVAL_TRIAL_TIMEOUT_MS` sets the whole trial budget. Otherwise an external run with `EXTERNAL_AGENT_TIMEOUT_MS` derives one from workflow steps and revision rounds, and other runs use 180,000 ms.
+
+> [!IMPORTANT]
+> When an external adapter declares `usage.source: "replay-fixture"`, comparison reports and saved runs retain `replay-fixture` provenance, and reports set `syntheticEvidence: true`. This labels deterministic replay evidence and never represents real-model or real-video evidence.
+
+The 4D Pareto calculation follows the same rules for all providers. See the [short video growth pack](../../examples/short-video-growth/README.md) for a deterministic four-role example.
+
+### Verify observability and live security
+
+- `node scripts/prepare-observability.mjs` verifies the optional external queue.
+- `node --env-file=.env scripts/langfuse-v4-smoke.mjs --resume` resumes a synthetic Langfuse acceptance run from its sanitized checkpoint. `--resume` belongs to this script. Its remote endpoint must be configured independently.
+- `node --env-file=.env app/scripts/eval-security.mjs --mode live --timeout-ms 480000` is the opt-in live security example. It exercises generated attack cases rather than reviewed business gold.
 
 ## Acquisition campaigns
 
-See [multi-user acquisition](acquisition-campaign.md) for a runnable example and retry instructions. The campaign accepts `--p0-url` to submit completed journeys to the review service. Without this flag it writes only local evidence. Both the campaign and the diagnostic reviewer accept `--model subq-savant-1.4-free` to require the zero-price route or `--model deepseek-v4.1-flash` for the default model.
+The acquisition campaign always uses real native model execution against simulated platforms and users. See [multi-user acquisition](acquisition-campaign.md) for the runnable path, retry instructions, and evidence boundaries.
+
+| Flag | Behavior |
+| --- | --- |
+| `--agent-package` | Selects another package implementing the same sandbox contract (default versioned under `app/eval/acquisition/subject/`) |
+| `--harness-root` | Selects the installed scaffold core |
+| `--seed` | Selects deterministic platform post order |
+| `--output` | Must name a new directory |
+| `--p0-url` | Submits completed journeys to the review service. Without this flag it writes only local evidence |
+| `--model subq-savant-1.4-free` | Requires the zero-price route (accepted by both the campaign and the diagnostic reviewer) |
+| `--model deepseek-v4.1-flash` | Selects the default model (accepted by both the campaign and the diagnostic reviewer) |

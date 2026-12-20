@@ -1,6 +1,6 @@
 # Local UI and HTTP contracts
 
-All data routes require a Bearer token. The server derives the owner from that token. Unknown or foreign sessions return 404; administrator-only routes return 403 to ordinary users.
+All data routes require a Bearer token, and the server derives the owner from that token. Unknown or foreign sessions return `404`, and administrator-only routes return `403` to ordinary users.
 
 | Route | Contract |
 | --- | --- |
@@ -34,10 +34,32 @@ All data routes require a Bearer token. The server derives the owner from that t
 | `POST /admin/eval-trials` | Provision a fresh trial account and workspace; administrator only |
 | `DELETE /admin/eval-trials/:username` | Remove an idle trial account and workspace; administrator only |
 
-Workflows are declared by the mounted Agent Pack (`1..10` steps, optional `confirm: true` review gates). The built-in `doc-architect` pack uses two steps: outline generation ends in waiting, a revision repeats the current step (at most ten times per task), and confirmation advances to final generation. Single-step direct-delivery packs (`confirm: false`) complete in one step without pausing. A completed task must have a real create-only artifact.
+## Workflows and artifacts
 
-When a rollout policy is active, `POST /sessions` resolves a sticky `agent_variant`/`agent_hash` from a SHA-256 bucket and `GET /sessions` reports it with `experimentId` and `isWhitelist`. Whitelisted owners always receive the canary version and are excluded from A/B cohorts. A halted canary hash rejects new turns with `409 {error:"CANARY_ROLLED_BACK",stableVersion}`; the halt is served from memory so it takes effect in under one millisecond. The [console API reference](platform-console-api.md) documents policy configuration, guardrail-driven rollback, cohort evidence and the fixture-only simulation endpoint.
+Mounted Agent Packs declare workflows with `1..10` steps and optional `confirm: true` review gates.
 
-The replay catalogue is exposed by `GET /demo-scenario`. It contains the supplied request and revision. Unsupported semantic requests fail; they are never presented as a model answer.
+- The built-in `doc-architect` pack uses two steps. Outline generation ends in waiting, a revision repeats the current step (at most ten times per task), and confirmation advances to final generation.
+- Single-step direct-delivery packs (`confirm: false`) complete in one step without pausing.
+- Every completed task must produce a real create-only artifact.
 
-The three browser views are Workbench, Diagnostics and Evaluation (`工作台`, `诊断与标注`, `评测与灰度` when toggled via the topbar `中文 / EN` switch persisted in `localStorage` under `eval_trace_lang`, defaulting to English). When `/health` reports Replay demo mode, the topbar exposes a 1-click `alice ⇄ admin` perspective switcher backed by `POST /auth/login`. Diagnostics displays waterfall context-bloat (`>16 KiB`) and truncation indicators, theoretical saturation progress with 3-tier pre-triage counts (`GET /admin/triage/summary`, `POST /admin/triage/sample-green`), and 1-click Red→Green TDD verification (`POST /admin/cases/verify-tdd`). Evaluation displays Pareto provenance (`live-model` vs `fixture-demo`), rollout policy controls with `<1ms` emergency rollback, and fixture-only A/B cohort simulation (`canPromote: false`). Admin evaluation routes are `GET/POST /admin/evals` and `GET /admin/flywheel`; the [console API reference](platform-console-api.md) details their evidence fields. An evaluation-only variant override must match a trusted catalogue version and come from an ephemeral trial account.
+## Rollout policy and canary halts
+
+When a rollout policy is active, `POST /sessions` resolves a sticky `agent_variant`/`agent_hash` from a SHA-256 bucket. `GET /sessions` returns that assignment together with `experimentId` and `isWhitelist`. Whitelisted owners always receive the canary version and stay excluded from A/B cohorts.
+
+A halted canary hash rejects new turns with `409 {error:"CANARY_ROLLED_BACK",stableVersion}`. Because the halt is served from memory, it takes effect in under one millisecond. See the [console API reference](platform-console-api.md) for policy configuration, guardrail-driven rollback, cohort evidence, and the fixture-only simulation endpoint.
+
+## Replay catalogue
+
+`GET /demo-scenario` exposes the replay catalogue containing the supplied request and revision. Unsupported semantic requests fail and are never presented as a model answer.
+
+## Browser views and controls
+
+The topbar `中文 / EN` switch persists in `localStorage` under `eval_trace_lang` and defaults to English. When `/health` reports Replay demo mode, the topbar also shows a 1-click `alice ⇄ admin` perspective switcher backed by `POST /auth/login`.
+
+| English view | Chinese view | Key indicators and routes |
+| --- | --- | --- |
+| Workbench | `工作台` | Task execution and review flow |
+| Diagnostics | `诊断与标注` | Waterfall context-bloat (`>16 KiB`) and truncation indicators, theoretical saturation progress with 3-tier pre-triage counts (`GET /admin/triage/summary`, `POST /admin/triage/sample-green`), and 1-click Red→Green TDD verification (`POST /admin/cases/verify-tdd`) |
+| Evaluation | `评测与灰度` | Pareto provenance (`live-model` vs `fixture-demo`), rollout policy controls with `<1ms` emergency rollback, and fixture-only A/B cohort simulation (`canPromote: false`) |
+
+Admin evaluation routes are `GET/POST /admin/evals` and `GET /admin/flywheel`, with evidence fields documented in the [console API reference](platform-console-api.md). An evaluation-only variant override must match a trusted catalogue version and come from an ephemeral trial account.

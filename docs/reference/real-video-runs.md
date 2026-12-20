@@ -1,10 +1,12 @@
 # Real video run protocol
 
-`real-video-run/v1` lets a video producer deliver run metadata and finished media to Eval Trace without a source-code dependency. The [JSON Schema](real-video-run-v1.schema.json) is the exchange contract; `app/server/real-video-runs.mjs` validates it and enforces the additional byte and reference checks below. The comparison drawer plays and scores each imported MP4.
+Use `real-video-run/v1` to deliver run metadata and finished media to Eval Trace without a source-code dependency. The [JSON Schema](real-video-run-v1.schema.json) defines the exchange contract, while `app/server/real-video-runs.mjs` validates the schema and enforces the byte and reference checks below. Once imported, each MP4 plays and accepts scores inside the Evaluation comparison drawer.
 
-## Manifest
+## Validate the manifest
 
-The top level has `schemaVersion`, `runId`, `caseId`, `provenance`, `agent`, `pack`, `models`, `sources`, and `variants`. `runId` is unique in the application. `caseId` plus sorted source SHAs produces the comparison dataset SHA, so runs with different source material show a compatibility warning. `provenance` is explicitly `live-run` or `protocol-fixture`; it is a producer declaration, not proof that a live model or human review occurred.
+The top-level manifest contains `schemaVersion`, `runId`, `caseId`, `provenance`, `agent`, `pack`, `models`, `sources`, and `variants`. `runId` is unique in the application. `caseId` plus sorted source SHAs produces the comparison dataset SHA, so runs built from different source material show a compatibility warning.
+
+Set `provenance` explicitly to `live-run` or `protocol-fixture`. That field is a producer declaration and does not prove that a live model or human review occurred.
 
 | Field | Contract |
 | --- | --- |
@@ -16,27 +18,68 @@ The top level has `schemaVersion`, `runId`, `caseId`, `provenance`, `agent`, `pa
 | `qc[]` | `{id,rawValue,unit?,verdict}` with a raw scalar value and `PASS` or `BLOCK`. `PASS` requires a non-null raw measurement. A run's comparison pass flag means all supplied technical QC results passed; it is not a creative-quality judgment. |
 | `cost` | `{amount,currency,cost_source,inputTokens?,outputTokens?}` per variant. `cost_source` is `vendor_receipt`, `configured_rate`, `unpriced_tokens`, or `unknown`. The last two require null amount and currency; unknown cost never becomes zero. |
 
-Artifact MIME is limited to `video/mp4`, `image/jpeg`, and `image/png`, with matching extensions and byte signatures. Each MP4 is at most 64 MiB and each cover at most 8 MiB. The import requires a finished MP4 and cover for every variant, including variants whose QC contains `BLOCK`; a failed render without these files needs a later manifest version. Narrative text rejects path-shaped absolute host references (`/...` or `~/...` with multiple segments or a filename), traversal, URLs, control characters, and obvious credentials, while allowing ordinary slash-separated prose and relative artifact names. Import also rejects text that the application's redactor would change, including email addresses and known secrets. The producer must remove private content from media before upload; this importer verifies file identity and access, not visual privacy.
+| Check | Requirement |
+| --- | --- |
+| Artifact MIME types | `video/mp4`, `image/jpeg`, and `image/png` only, with matching extensions and byte signatures |
+| MP4 size limit | At most 64 MiB per file |
+| Cover size limit | At most 8 MiB per file |
+| Required files per variant | One finished MP4 and one cover for every variant, including variants whose QC contains `BLOCK` |
 
-## Import and retrieve
+A failed render without finished MP4 and cover files requires a later manifest version.
+
+Narrative text rejects path-shaped absolute host references (`/...` or `~/...` with multiple segments or a filename), traversal, URLs, control characters, and obvious credentials. Ordinary slash-separated prose and relative artifact names are allowed. Import also rejects text that the application's redactor would change, including email addresses and known secrets.
+
+> [!IMPORTANT]
+> Remove private content from media before upload. This importer verifies file identity and access without inspecting visual privacy.
+
+## Upload, import, and fetch media
 
 1. Sign in as an administrator with `POST /auth/login`. Existing comparison and media routes use its Bearer token.
-2. Upload each finished artifact with `PUT /admin/evals/video-media/staging/<sha256>`, sending the raw bytes and matching `Content-Type`. The server streams bytes to a temporary file while checking SHA, size, and byte signature; a SHA mismatch returns `409`. At most two uploads run at once. It stages files under its own data directory; the request contains no source path.
-3. Send the manifest JSON directly to `POST /admin/evals/runs/import` (or its video-specific alias, `POST /admin/evals/video-runs/import`). The server validates every reference, copies verified staged bytes into content-addressed objects in its data directory, and commits one `eval_run_records` row plus media bindings. Staged files referenced by the attempt are removed after success or failure; unbound objects are collected after the database commit or rollback and on server startup. Abandoned staging files expire after 24 hours on startup or the next upload or import. Already committed objects with the same SHA can be reused. Duplicate `runId` returns `409`.
-4. Read `GET /admin/evals/runs` and `GET /admin/evals/compare/case?baselineRunId=...&candidateRunId=...&caseId=...`. Each case detail has `before.video` or `after.video` with the validated manifest and per-variant references. `GET /admin/evals/video-media/<sha256>` returns committed bytes; `HEAD` and single `Range: bytes=start-end`, open-ended, or suffix ranges are supported. Invalid ranges return `416`.
+2. Upload each finished artifact with `PUT /admin/evals/video-media/staging/<sha256>`, sending raw bytes and a matching `Content-Type`. The server streams bytes to a temporary file while checking SHA, size, and byte signature. A SHA mismatch returns `409`. At most two uploads run at once. Files are staged under the server's own data directory, and the request contains no source path.
+3. Send the manifest JSON directly to `POST /admin/evals/runs/import` (or its video-specific alias `POST /admin/evals/video-runs/import`). The server validates every reference, copies verified staged bytes into content-addressed objects in its data directory, and commits one `eval_run_records` row plus media bindings. Staged files referenced by the attempt are removed after success or failure. Unbound objects are collected after the database commit or rollback and on server startup. Abandoned staging files expire after 24 hours on startup or on the next upload or import. Committed objects with the same SHA can be reused. A duplicate `runId` returns `409`.
+4. Read `GET /admin/evals/runs` and `GET /admin/evals/compare/case?baselineRunId=...&candidateRunId=...&caseId=...`. Each case detail includes `before.video` or `after.video` with the validated manifest and per-variant references. `GET /admin/evals/video-media/<sha256>` returns committed bytes. `HEAD` and single `Range: bytes=start-end`, open-ended, or suffix ranges are supported. Invalid ranges return `416`.
 
-The staging, import, and media routes are administrator-only. Media requests require the Bearer token on each request and return `Cache-Control: no-store`. GET and HEAD verify the whole object SHA using bounded memory; GET then streams only the requested range, while HEAD sends no body. A staged but unimported file has no read route. The route accepts only a committed SHA, never a path or URL. Clients displaying media should fetch with their authenticated request path; a bare public media URL will return `401`.
+Staging, import, and media routes are administrator-only. Media requests require the Bearer token on each request and return `Cache-Control: no-store`. `GET` and `HEAD` verify the whole object SHA using bounded memory. `GET` then streams only the requested range, and `HEAD` sends no body. A staged file has no read route before import. The media route accepts only a committed SHA, never a path or URL. Clients displaying media should fetch through their authenticated request path. A bare public media URL returns `401`.
 
-The stored comparison run uses `provider:external` and `provenance:external-agent` for declared live runs, or `provider:replay` and `provenance:replay-fixture` for protocol fixtures. The exact video declaration remains in `case.video.provenance` and `summary.videoEvidence`. The current comparison metrics remain unchanged; no video score or production improvement claim is derived from import.
+| Declared `provenance` | Stored `provider` | Stored `provenance` |
+| --- | --- | --- |
+| `live-run` | `provider:external` | `provenance:external-agent` |
+| `protocol-fixture` | `provider:replay` | `provenance:replay-fixture` |
 
-## Compare, play, and score
+The exact video declaration stays in `case.video.provenance` and `summary.videoEvidence`. Existing comparison metrics remain unchanged, and import derives no video score or production improvement claim.
 
-In Evaluation, select two runs and open their case. The drawer aligns variants by `variantId`, with a player and cover for each available MP4, duration, EDL summary, raw QC measurements and verdicts, and cost with `cost_source`. The per-run summary shows the mean and lowest **scored** rating, number of QC `BLOCK` results, and scored/total variants. A partial set of ratings is labeled incomplete; the app does not infer that either run improved from those ratings. Text-only cases retain their existing artifact and qualitative review controls.
+## Compare, play, and score runs
 
-The browser cannot attach a Bearer header to native video Range requests. An administrator therefore requests `POST /admin/evals/video-media/grants` with `{ "sha256": "<committed artifact SHA>" }` and the normal Bearer token. The response has a same-origin `url` and `expiresAt`; its opaque grant is held only in server memory for five minutes. The grant is a bearer capability for one SHA: a copied URL can be replayed by a non-browser client while the issuing admin session remains valid and the grant has not expired. `GET` and `HEAD` on that URL call the same whole-object SHA verification and bounded-memory Range streamer as the Bearer media route; an explicit cross-site browser request is rejected. Grants cannot import, list, or score anything. Responses use `no-store`; the page sends no referrer, and application logs and SQLite never contain grant values. Revoking the Bearer session also revokes its grants. Grant digests are indexed with a per-process keyed hash. The UI does not display or persist grant URLs.
+Open Evaluation, select two runs, and open their case. The drawer aligns variants by `variantId` and shows a player and cover for each available MP4, duration, EDL summary, raw QC measurements and verdicts, and cost with `cost_source`.
 
-An administrator can enter a 1–5 rating and a comment of at most 2,000 characters for each MP4. In the labelled view, `POST /admin/evals/compare/video-score` takes `{runId,caseId,variantId,artifactSha256,score,comment}` and records `blind=false`. The server derives the reviewer from the authenticated session, checks that the SHA is the current MP4 for that run/case/variant, and upserts only that reviewer's row. Case detail returns only the signed-in reviewer's scores and timestamps. A new render SHA has no inherited score. Comments are plain text in the UI and never enter the existing qualitative comparison review.
+The per-run summary reports the mean and lowest **scored** rating, the count of QC `BLOCK` results, and scored/total variants. A partial set of ratings is labeled incomplete, and the app does not infer that either run improved from those ratings. Text-only cases keep their existing artifact and qualitative review controls.
 
-For blind review, select the toggle **before opening a video case**. `POST /admin/evals/compare/blind/start` takes the two run IDs and case ID, chooses the A/B order on the server, and stores it for the authenticated reviewer session. One session can have only one active blind assignment. `GET /admin/evals/compare/blind/<reviewId>` returns opaque A/B sides, matching variant IDs, media grant URLs, duration, clip count, and neutral numeric or Boolean QC raw values. Free text QC values and unrecognized units are withheld because they could identify a run. It omits run IDs, artifact SHAs, narrative EDL, QC verdicts, cost, outcome buckets, and the A/B mapping. During an unrevealed blind review, that session cannot read the labelled run list, comparison, or case detail. The page clears its labelled comparison state and DOM and can resume with the opaque review ID after reload.
+### Stream video with short-lived grants
 
-`POST /admin/evals/compare/blind/score` takes `{reviewId,side,variantId,score,comment}`. The server maps A/B to the current MP4 SHA and records `blind=true`; the client cannot set that flag. `POST /admin/evals/compare/blind/reveal` returns the A/B mapping only after this reviewer has saved a blind score for every shown MP4. The labelled comparison, full QC/cost summary, and separate qualitative review return after reveal. Blind mode prevents the application from revealing its assignment before scoring; it cannot prevent an administrator from using a separate session or prior knowledge to recognize media.
+Browsers cannot attach a Bearer header to native video Range requests. An administrator requests `POST /admin/evals/video-media/grants` with `{ "sha256": "<committed artifact SHA>" }` and the normal Bearer token. The response returns a same-origin `url` and `expiresAt` backed by an opaque grant kept only in server memory for five minutes.
+
+- The grant is a bearer capability for one SHA. A copied URL can be replayed by a non-browser client while the issuing admin session remains valid and the grant has not expired.
+- `GET` and `HEAD` on that URL run the same whole-object SHA verification and bounded-memory Range streamer as the Bearer media route. An explicit cross-site browser request is rejected.
+- Grants cannot import, list, or score anything.
+- Responses use `no-store`. The page sends no referrer, and application logs and SQLite never store grant values.
+- Revoking the Bearer session also revokes its grants. Grant digests are indexed with a per-process keyed hash.
+- The UI never displays or persists grant URLs.
+
+### Score in labelled view
+
+An administrator can enter a 1–5 rating and a comment of at most 2,000 characters for each MP4. In the labelled view, `POST /admin/evals/compare/video-score` takes `{runId,caseId,variantId,artifactSha256,score,comment}` and records `blind=false`. The server derives the reviewer from the authenticated session, checks that the SHA matches the current MP4 for that run, case, and variant, and upserts only that reviewer's row.
+
+Case detail returns only the signed-in reviewer's scores and timestamps. A new render SHA inherits no score. Comments appear as plain text in the UI and never enter the existing qualitative comparison review.
+
+### Run blind A/B review
+
+Enable the blind review toggle **before opening a video case**.
+
+1. Call `POST /admin/evals/compare/blind/start` with the two run IDs and case ID. The server chooses the A/B order and stores it for the authenticated reviewer session. One session can hold only one active blind assignment.
+2. Call `GET /admin/evals/compare/blind/<reviewId>` to receive opaque A/B sides, matching variant IDs, media grant URLs, duration, clip count, and neutral numeric or Boolean QC raw values.
+3. Call `POST /admin/evals/compare/blind/score` with `{reviewId,side,variantId,score,comment}`. The server maps A/B to the current MP4 SHA and records `blind=true`. The client cannot set that flag.
+4. Call `POST /admin/evals/compare/blind/reveal` after this reviewer saves a blind score for every shown MP4 to retrieve the A/B mapping. The labelled comparison, full QC/cost summary, and separate qualitative review return after reveal.
+
+During an unrevealed blind review, the endpoint omits run IDs, artifact SHAs, narrative EDL, QC verdicts, cost, outcome buckets, and the A/B mapping. Free text QC values and unrecognized units are withheld because they could identify a run. That session cannot read the labelled run list, comparison, or case detail until reveal. The page clears its labelled comparison state and DOM and can resume with the opaque review ID after reload.
+
+Blind mode stops the application from revealing its assignment before scoring. It cannot stop an administrator from using a separate session or prior knowledge to recognize media.

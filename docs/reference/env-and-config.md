@@ -1,6 +1,16 @@
 # Environment and configuration
 
-Eval Trace starts with no environment file and progresses through four opt-in tiers. All durable application state uses built-in `node:sqlite` under `.data/`; no external database, Python runtime, or container service is configured. Keep credentials in the parent shell or a protected, ignored `.env`, never in Agent Packs or reports.
+Start Eval Trace with no environment file on `127.0.0.1:4317`, then opt into live execution, calibrated judging, optional OTEL/Langfuse delivery, or external agents as needed. All durable application state uses built-in `node:sqlite` under `.data/`. No external database, Python runtime, or container service is configured.
+
+| Tier | Mode | What it enables |
+| --- | --- | --- |
+| Tier 0 | Zero-config local Replay | Deterministic replay, `app/agents/`, `.data/eval-trace.sqlite`, and demo users |
+| Tier 1 | Live Codex Harness | Native macOS or Linux execution with Gateway Tap composition, TTFT, token receipts, and optional priced cost |
+| Tier 2 | Calibrated L2 Judge and optional OTEL | Binary judge calibration, local L2/L3 preflight, and optional Langfuse score/queue delivery |
+| Tier 3 | BYO External Agent and Custom Pack | External agent transport, pack upgrade comparisons, and Feishu team adapter |
+
+> [!IMPORTANT]
+> Keep credentials in the parent shell or a protected, ignored `.env`. Never store them in Agent Packs or reports.
 
 ## Tier 0 — zero-config local Replay
 
@@ -28,11 +38,11 @@ Triage samples 10% of clean completions in each stratum by default. Invalid valu
 | `EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD` | `0.30` | `editDistanceThreshold` greater than 0 and at most 1 |
 | `EVAL_POSITIVE_SAMPLE_RATE` | `0.10` | `positiveSampleRate` from 0 to 1 per stratum. Set to `0` to disable automatic sampling |
 
-Local test harnesses additionally read `BROWSER_TEST_PORT` (default `4327`), optional `BROWSER_TEST_CHANNEL=chrome`, and `CI`. They are not application runtime requirements. A second process on one data directory fails with `APP_DATA_DIR_BUSY`.
+Local test harnesses additionally read `BROWSER_TEST_PORT` (default `4327`), optional `BROWSER_TEST_CHANNEL=chrome`, and `CI`. Application runtime does not require them. A second process on one data directory fails with `APP_DATA_DIR_BUSY`.
 
 ## Tier 1 — live Codex Harness
 
-Set these three variables together to auto-select native mode on macOS or Linux:
+Set these three variables together to auto-select native mode on macOS or Linux.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -41,9 +51,9 @@ Set these three variables together to auto-select native mode on macOS or Linux:
 | `CODEX_MODEL` | None | Quality-scene model ID accepted by the gateway |
 | `CODEX_FAST_MODEL` | None | Optional fast-scene model ID |
 
-Native execution uses the pinned Codex harness, current OS user, read-only sandbox, and short-lived loopback capability. The parent offers controlled reads and records Gateway Tap composition, TTFT, and token receipts. The child receives `PATH` for executable lookup; `NODE_OPTIONS` is not forwarded.
+Native execution uses the pinned Codex harness, current OS user, read-only sandbox, and short-lived loopback capability. The parent offers controlled reads and records Gateway Tap composition, TTFT, and token receipts. The child receives `PATH` for executable lookup. `NODE_OPTIONS` is not forwarded.
 
-For priced evidence, set all three rates together:
+For priced evidence, set all three rates together.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -76,9 +86,9 @@ Incomplete rates leave cost unknown and fail priced comparisons. Cost is `(uncac
 | `APP_EVAL_TRIAL_TIMEOUT_MS` | `480000` | Whole live trial timeout |
 | `EVAL_TRIAL_TIMEOUT_MS` | `180000` for `eval:compare` | Whole `eval:compare` trial timeout, including all workflow steps; accepts 1,000–3,600,000 ms |
 
-`JUDGE_BASE_URL`, `JUDGE_API_KEY`, `JUDGE_MODEL`, `JUDGE_MODEL_REVISION`, and `JUDGE_REVISION_POLICY` are accepted aliases in the calibration/comparison clients. Prefer the `EVAL_JUDGE_*` names for a single consistent deployment contract.
+`JUDGE_BASE_URL`, `JUDGE_API_KEY`, `JUDGE_MODEL`, `JUDGE_MODEL_REVISION`, and `JUDGE_REVISION_POLICY` are accepted aliases in the calibration and comparison clients. Prefer the `EVAL_JUDGE_*` names for a single consistent deployment contract.
 
-Run `npm run eval:calibrate` for the `N>=50`, class, two-order, TPR/TNR calibration gate. Run `npm run eval:preflight` to validate local L2/L3 admission without network calls. Evidence file paths and credentials are trusted bootstrap configuration, never evaluation POST fields. See [evaluation jobs](evaluation-jobs.md).
+Run `npm run eval:calibrate` for the `N>=50`, class, two-order, TPR/TNR calibration gate. Run `npm run eval:preflight` to validate local L2/L3 admission without network calls. Keep evidence file paths and credentials in trusted bootstrap configuration. They are never accepted as evaluation POST fields. See [evaluation jobs](evaluation-jobs.md).
 
 ### Optional OTEL/Langfuse delivery
 
@@ -95,11 +105,11 @@ Run `npm run eval:calibrate` for the `N>=50`, class, two-order, TPR/TNR calibrat
 | `LANGFUSE_PORT` | `3030` for localhost setup | Setup URL port fallback |
 | `LANGFUSE_SCORE_CONFIG_ID` | None | Score configuration written/read by setup |
 
-`npm run observability:prepare` uses a protected `.env` to verify optional score and queue configuration. Replay and all local evaluation gates need none of these services. Delivery semantics are in [the badcase guide](../guides/deliver-badcases-reliably.md).
+`npm run observability:prepare` uses a protected `.env` to verify optional score and queue configuration. Replay and all local evaluation gates need none of these services. Delivery semantics are documented in [the badcase guide](../guides/deliver-badcases-reliably.md).
 
 ## Tier 3 — BYO External Agent and Custom Pack
 
-Set `APP_AGENT_DIR` to a pack/catalogue and `APP_PROVIDER=external`, then choose exactly one transport:
+Set `APP_AGENT_DIR` to a pack or catalogue and `APP_PROVIDER=external`, then choose exactly one transport.
 
 | Variable | Default | Contract |
 | --- | --- | --- |
@@ -108,7 +118,10 @@ Set `APP_AGENT_DIR` to a pack/catalogue and `APP_PROVIDER=external`, then choose
 | `EXTERNAL_AGENT_TIMEOUT_MS` | `180000` | Per external agent call timeout; accepts 1,000–1,500,000 ms. In `eval:compare`, also sets the default whole-trial budget to this value times the workflow steps and dataset revision rounds, capped at 3,600,000 ms |
 | `APP_AGENT_DIR` | `app/agents/` | Trusted role, skills, workflow, versions, and hashes sent to the external agent |
 
-Requests contain `{prompt,step,stepConfig,revision,attachments,agent,ownerId,threadId,taskId}` and responses contain nonempty `text` with optional `tools`, `usage`, and `telemetry`. External usage is marked `external-agent`; missing usage leaves cost unavailable. CLI children run in a temporary directory without gateway or administrator credentials.
+- Requests contain `{prompt,step,stepConfig,revision,attachments,agent,ownerId,threadId,taskId}`.
+- Responses contain nonempty `text` with optional `tools`, `usage`, and `telemetry`.
+- External usage is marked `external-agent`. Missing usage leaves cost unavailable.
+- CLI children run in a temporary directory without gateway or administrator credentials.
 
 Use `npm run eval:pack-upgrade -- --baseline-dir ./v1 --candidate-dir ./v2 --dataset ./cases.json --provider external` for the isolated comparison. Follow the [30-minute BYO guide](../guides/byo-agent-and-pack-upgrade.md) and [command reference](cli-commands.md) for all flags.
 
