@@ -1,3 +1,4 @@
+import { acquisitionPilot } from './acquisition-batches.mjs';
 import { diagnosticEvidence } from './acquisition-diagnostics.mjs';
 import { traceAttribution, reviewProgress } from './trace-attribution.mjs';
 
@@ -23,7 +24,8 @@ export function campaignSignals(evidence) {
 }
 
 export function operationsData(db, user, runId) {
-  const runs = db.prepare('SELECT run_id AS id,created_ms AS at FROM acquisition_runs WHERE owner_id=? ORDER BY created_ms DESC,rowid DESC LIMIT 50').all(user.id);
+  const runs = db.prepare('SELECT r.run_id AS id,r.created_ms AS at,b.stage,b.batch,json_extract(b.meta_json,\'$.version\') AS version '+
+    'FROM acquisition_runs r LEFT JOIN acquisition_batches b USING(run_id) WHERE r.owner_id=? ORDER BY r.created_ms DESC,r.rowid DESC LIMIT 50').all(user.id);
   const selected = runId || runs[0]?.id;
   let campaign = null;
   if (selected) {
@@ -31,10 +33,12 @@ export function operationsData(db, user, runId) {
       'JOIN acquisition_runs r USING(run_id) LEFT JOIN triage t ON t.owner_id=r.owner_id AND t.task_id=j.id AND t.session_id=j.session_id AND t.step_index=0 ' +
       'WHERE r.owner_id=? AND j.run_id=? ORDER BY j.lead_id').all(user.id, selected);
     if (!rows.length) throw Object.assign(new Error('ACQUISITION_RUN_NOT_FOUND'), { status: 404, code: 'ACQUISITION_RUN_NOT_FOUND' });
-    campaign = { id: selected, version: JSON.parse(rows[0].evidence_json).agentVersion, source: 'imported-acquisition-simulation',
+    const versions = [...new Set(rows.map(r => JSON.parse(r.evidence_json).agentVersion))].sort();
+    campaign = { id: selected, version: versions.join(' / '), source: 'imported-acquisition-simulation',
       leads: rows.map(row => {
         const diagnostics = diagnosticEvidence(db, row.id), evidence = JSON.parse(row.evidence_json);
         return { leadId: row.lead_id, traceId: row.trace_id, review: row.status,
+          arm: evidence.exposure?.arm, version: evidence.agentVersion, scenario:evidence.scenarioId,
           attempts: diagnostics.attempts.length, consistent: diagnostics.consistent,
           flagged: !!(diagnostics.signals.length || evidence.reasons.length), ...campaignSignals(evidence) };
       }) };
@@ -43,7 +47,7 @@ export function operationsData(db, user, runId) {
   const recent = db.prepare("SELECT tr.trace_id AS traceId,tr.status,tr.elapsed_ms AS elapsedMs,tr.created_ms AS at,t.agent_variant AS version, " +
     "json_extract(tr.result_json,'$.usage.source') AS source FROM turns tr JOIN tasks t ON tr.task_id=t.id AND tr.owner_id=t.owner_id " +
     "JOIN users u ON t.owner_id=u.id WHERE t.is_shadow=0 AND substr(u.username,1,11)!='eval_trial_' ORDER BY tr.created_ms DESC,tr.rowid DESC LIMIT 12").all();
-  return { runs, campaign, recent, pending, review: reviewProgress(db) };
+  return { runs, campaign, recent, pending, pilot:acquisitionPilot(db,user.id,selected,campaignSignals), review: reviewProgress(db) };
 }
 
 // Acquisition evidence belongs to its importer. Runtime incident response
@@ -55,7 +59,9 @@ export function operationTrace(db, platform, user, traceId) {
     const reasons = [...new Set([...acquisition.reasons, ...diagnostics.signals])];
     const attribution = traceAttribution({ traceId, reasons }, { acquisition, diagnostics });
     return { traceId, leadId: journey.lead_id, source: acquisition.source, messages: acquisition.messages,
-      events: acquisition.timeline, steps: acquisition.steps, attribution };
+      events: acquisition.timeline, steps: acquisition.steps, attribution, version:acquisition.agentVersion,
+      scenario:acquisition.scenarioId, arm:acquisition.exposure?.arm, bucket:acquisition.exposure?.bucket,
+      failedGoals:acquisition.failedGoals, diagnostics:diagnostics.attempts.map(({model,criteria,error}) => ({model,criteria,error})) };
   }
   const turn = db.prepare('SELECT owner_id,task_id FROM turns WHERE trace_id=?').get(traceId);
   if (!turn) return null;

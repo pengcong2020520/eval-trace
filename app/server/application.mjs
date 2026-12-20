@@ -1,4 +1,5 @@
 import { createReleaseControl } from './release-control.mjs';
+import { importRevision } from './acquisition-revisions.mjs';
 import { operationsData, operationTrace } from './operations.mjs';
 import { createBlindReview } from './blind-review.mjs';
 import { agentStability } from './acquisition-stability.mjs';
@@ -855,6 +856,16 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /admin/ab-metrics') { requireAdmin(user); return send(res, 200, rollout.abMetrics()); }
     if (route === 'POST /admin/ab-metrics/simulate') { requireAdmin(user); return send(res, 200, rollout.simulate(await body(req))); }
+    if (route === 'POST /admin/acquisition/revisions') {
+      requireAdmin(user);
+      const input = await body(req,false,MAX_IMPORT_BYTES);
+      const result = transaction(() => {
+        const receipt = importRevision(db,input,user.id);
+        if (!receipt.duplicate) platform.audit(user.id,'acquisition_revision_received',{thread:receipt.thread,passed:receipt.passed});
+        return receipt;
+      });
+      return send(res,result.duplicate ? 200 : 201,result);
+    }
     if (route === 'POST /admin/acquisition/diagnostics') {
       requireAdmin(user);
       const input = await body(req,false,MAX_IMPORT_BYTES);

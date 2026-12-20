@@ -134,3 +134,20 @@ body:has(dialog[open]){overflow:hidden}
   .sticky{padding:14px}#traceBody{padding:0 13px 30px}.chat{max-width:90%}
   #traceNav{gap:4px}#traceNav button{padding:6px 9px}.mono{font-size:12px}
 }
+
+.estimate{text-align:right;font-size:20px;line-height:1.2}
+.funnel{display:grid;grid-template-columns:repeat(6,1fr);margin:16px 0;gap:8px}
+.funnel>div{background:var(--pale);padding:11px 16px;border-radius:8px;font-size:21px}
+.funnel>div:nth-last-child(-n+2){background:#f2f5f7}
+.issue,.evidence{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.issue summary{cursor:pointer;font-weight:600}
+.issue[open]>summary{margin-bottom:14px}
+.evidence p,.evidence blockquote{margin:10px 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.evidence blockquote{border-left:3px solid #65af99;background:#f3f8f6;padding:8px 14px;font-size:14px}
+@media(max-width:740px){
+  nav{gap:4px}nav a{font-size:13px}
+  .funnel{grid-template-columns:repeat(3,1fr)}
+  .funnel>div{padding:10px}
+  .estimate{text-align:left}
+  .stat strong{font-size:24px}
+}

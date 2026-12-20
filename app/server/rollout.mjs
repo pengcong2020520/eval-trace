@@ -11,7 +11,7 @@ const hash = (value) => createHash('sha256').update(String(value)).digest('hex')
 const parse = (value, fallback) => { try { return value ? JSON.parse(value) : fallback; } catch { return fallback; } };
 const invalid = (code, message = code) => { throw Object.assign(new Error(message), { code, status: 400 }); };
 
-export function ensureRolloutSchema(db) {
+export function ensureRolloutPolicy(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS rollout_policies(
     agent_id TEXT PRIMARY KEY, experiment_id TEXT, mode TEXT NOT NULL DEFAULT 'off', canary_weight_pct INTEGER NOT NULL DEFAULT 0,
     stable_version TEXT, stable_hash TEXT, canary_version TEXT, canary_hash TEXT,
@@ -20,6 +20,10 @@ export function ensureRolloutSchema(db) {
     max_p95_ms REAL NOT NULL DEFAULT 12000, max_avg_cost REAL NOT NULL DEFAULT 0.25, currency TEXT NOT NULL DEFAULT 'CNY',
     unit_adopted_value REAL NOT NULL DEFAULT 1, min_users_per_arm INTEGER NOT NULL DEFAULT 5, min_tasks_per_arm INTEGER NOT NULL DEFAULT 5,
     baseline_rate REAL NOT NULL DEFAULT 0.2, mde REAL NOT NULL DEFAULT 0.5, window_start TEXT, window_end TEXT, updated_ms INTEGER NOT NULL)`);
+}
+
+export function ensureRolloutSchema(db) {
+  ensureRolloutPolicy(db);
   for (const [name, type] of [['agent_variant', 'TEXT'], ['agent_hash', 'TEXT'], ['experiment_id', 'TEXT'], ['is_whitelist', 'INTEGER NOT NULL DEFAULT 0']])
     if (!db.prepare('PRAGMA table_info(sessions)').all().some((column) => column.name === name)) db.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${type}`);
   if (!db.prepare('PRAGMA table_info(tasks)').all().some((column) => column.name === 'is_shadow')) db.exec('ALTER TABLE tasks ADD COLUMN is_shadow INTEGER NOT NULL DEFAULT 0');
@@ -35,6 +39,10 @@ export function ensureRolloutSchema(db) {
     created_ms INTEGER NOT NULL)`);
   if (!db.prepare('PRAGMA table_info(shadow_runs)').all().some(column => column.name === 'live'))
     db.exec('ALTER TABLE shadow_runs ADD COLUMN live INTEGER NOT NULL DEFAULT 0');
+}
+
+export function rolloutBucket(instanceId, experimentId, ownerId) {
+  return Number.parseInt(hash(`${instanceId}:${experimentId}:${ownerId}`).slice(0, 8), 16) % 100;
 }
 
 /** A deterministic Canary/Shadow/A-B funnel over the unified eval-trace.sqlite. */
@@ -70,7 +78,7 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
       thresholds: { minSamples: row.min_samples, maxErrorRate: row.max_error_rate, maxReviewRate: row.max_review_rate, maxP95Ms: row.max_p95_ms, maxAvgCost: row.max_avg_cost } };
   }
   function versions() { return catalogue?.versions ? catalogue.versions.map((item) => ({ variant: item.variant, version: item.version, hash: item.hash })) : []; }
-  function bucket(experimentId, ownerId) { return Number.parseInt(hash(`${instanceId}:${experimentId}:${ownerId}`).slice(0, 8), 16) % 100; }
+  const bucket = (experimentId, ownerId) => rolloutBucket(instanceId, experimentId, ownerId);
 
   function resolveSession(ownerId, username = null) {
     const row = rows();

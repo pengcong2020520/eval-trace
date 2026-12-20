@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
+import { revisionCase } from '../app/eval/acquisition/campaign/revision-case.mjs';
+import { revisePlan } from '../app/eval/acquisition/campaign/revise.mjs';
 import { createHarnessClient } from '../app/eval/acquisition/harness-client.mjs';
 
 // 实际回环 HTTP 上的协议替身；不运行真实 Codex/模型，也不代表获客质量。
@@ -70,4 +72,40 @@ test('提交响应丢失保留任务标识与不确定状态，绝不重发', as
     assert.equal(error.uncertain, true); assert.equal(error.message.includes('synthetic-password'), false); return true;
   });
   assert.equal(submissions, 1);
+});
+
+test('只能修改本地模拟流程中已核实的待确认任务，聊天和其他会话不可复用', async t => {
+  const f = await fixture(t,{waiting:true});
+  await f.client.login();
+  const threadId = (await f.client.createSession('lead-acquisition')).id;
+  const chat = await f.client.submitTurn({threadId,text:'chat'});
+  const attempt = {action:'revise',text:'change',threadId,taskId:chat.taskId};
+  await assert.rejects(f.client.simulationStep(attempt),{code:'HARNESS_CAMPAIGN_NOT_WAITING'});
+  const plan = await f.client.simulationStep({threadId,action:'plan',text:'test'});
+  assert.equal(plan.documents[0].content,'{"mode":"simulation"}');
+  await assert.rejects(f.client.simulationStep({...attempt,taskId:plan.taskId,threadId:'other'}),{code:'HARNESS_CAMPAIGN_NOT_WAITING'});
+  const revised = {...attempt,taskId:plan.taskId};
+  // A stale waiting response is not a second result. Do not retry the POST.
+  await assert.rejects(f.client.simulationStep(revised),{code:'HARNESS_CAMPAIGN_STEP_FAILED'});
+  await assert.rejects(f.client.simulationStep(revised),{code:'HARNESS_CAMPAIGN_NOT_WAITING'});
+  assert.equal(f.requests.filter(r => r.route === '/tasks/revise').length,1);
+  assert.equal(f.requests.filter(r => r.route === '/tasks/confirm').length,0);
+});
+
+test('两次修改和确认复用同一模拟任务，发现最终记录遗漏的规则', async()=>{
+  const results = [];
+  const client = {
+    createSession: async()=>({id:'sim-thread'}),uploadText:async()=>({path:'inputs/uploads/plan.md'}),
+    simulationStep:async({threadId,taskId,action})=>{
+      const i=results.length;
+      assert.equal(threadId,'sim-thread');
+      assert.equal(taskId,i?'task':undefined);
+      return {taskId:'task',turnId:'turn-'+i,documents:[{locator:action==='confirm'?'outputs/simulation.md':'outputs/review-'+i+'.md',
+        content:revisionCase.mustRetainAcrossRevisions.slice(action==='confirm'?1:0).join(' ')}]};
+    }
+  };
+  const last = await revisePlan(client,row=>results.push(row));
+  assert.deepEqual(results.map(r=>r.action),['plan','revise','revise','confirm']);
+  assert.equal(last.stateRetentionPassed,false);
+  assert.deepEqual(last.seenInDraftThenDropped,[revisionCase.mustRetainAcrossRevisions[0]]);
 });

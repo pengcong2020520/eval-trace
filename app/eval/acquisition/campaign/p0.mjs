@@ -38,6 +38,23 @@ async function publish(file, base, token, diagnostic) {
   return receipt;
 }
 
+export async function publishRevision(file, experiment, base, token) {
+  const url = p0Destination(base,token);
+  url.pathname = '/admin/acquisition/revisions';
+  const trial = JSON.parse(readFileSync(file,'utf8'));
+  if (trial.status !== 'completed') throw new Error('ACQUISITION_RUN_INCOMPLETE');
+  const res = await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
+    headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({experiment,trial})});
+  if (!res.ok) throw new Error('ACQUISITION_P0_HTTP_'+res.status);
+  const receipt = await res.json();
+  if (receipt.admission !== 'simulation_only' || receipt.thread !== digest(trial.steps[0].threadId) ||
+      receipt.evidence?.length !== trial.steps.length ||
+      !trial.steps.every((s,i)=>s.documents[0].revision===receipt.evidence[i].sha256))
+    throw new Error('ACQUISITION_P0_RECEIPT_INVALID');
+  writeFileSync(path.join(path.dirname(file),'p0-revision-receipt.json'),JSON.stringify(receipt,null,2)+'\n',{mode:0o600});
+  return receipt;
+}
+
 export const publishCampaign = (file,base,token) => publish(file,base,token,false);
 export const publishDiagnostics = (file,base,token) => publish(file,base,token,true);
 

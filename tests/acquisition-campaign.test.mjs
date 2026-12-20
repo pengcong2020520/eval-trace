@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { CampaignLedger, digest } from '../app/eval/acquisition/campaign/ledger.mjs';
+import { revisionCase } from '../app/eval/acquisition/campaign/revision-case.mjs';
+import { rehearseAB } from '../app/server/acquisition-drill.mjs';
+import { configureCampaign, allocateWorkers, PACKAGE_FILES, versionHash } from '../app/eval/acquisition/campaign/routing.mjs';
 import { createPopulation } from '../app/eval/acquisition/campaign/population.mjs';
 import { startSimulatedPlatforms, createPlatformClient } from '../app/eval/acquisition/campaign/platform.mjs';
 import { collectPlatforms } from '../app/eval/acquisition/campaign/collector.mjs';
@@ -24,8 +27,8 @@ test('新运行拒绝复用已有目录，保留旧证据且不读取模型配�
   await assert.rejects(campaignMain(['--harness-root','unused','--output',root]),{code:'EEXIST'});
   assert.equal(readFileSync(path.join(root,'run.json'),'utf8'),'previous-evidence');
 });
-async function fixture(t) {
-  const root = mkdtempSync(path.join(tmpdir(), 'campaign-unit-')), population = createPopulation('unit-seed');
+async function fixture(t, seed = 'unit-seed') {
+  const root = mkdtempSync(path.join(tmpdir(), 'campaign-unit-')), population = createPopulation(seed);
   const ledger = new CampaignLedger(path.join(root, 'ledger.sqlite'), { runId: 'protocol-fixture' });
   const world = await startSimulatedPlatforms({ population, ledger, campaign }), client = createPlatformClient(world);
   t.after(async () => { await world.close(); ledger.close(); rmSync(root, { recursive: true, force: true }); });
@@ -110,10 +113,11 @@ test('中文动作跨HTTP数据块仍完整，陈旧版本不能执行渠道动�
 });
 
 // 下列替身只验证闭环执行器和 HTTP 协议，不计入实际 Agent 的模型成绩。
-async function protocolRun(t, stale = false, trial = 0, message = '协议测试替身消息') {
-  const f = await fixture(t);
+async function protocolRun(t, stale = false, trial = 0, message = '协议测试替身消息', plan) {
+  const f = await fixture(t, plan && 'pilot-v1:' + plan.experiment + ':' + plan.batch);
   const runId = 'campaign-protocol-test'+(trial || '');
-  f.ledger.event('run.created',null,f.world.now(),{runId});
+  const routing = plan && configureCampaign(f.ledger,f.population,plan);
+  f.ledger.event('run.created',null,f.world.now(),{runId, ...(routing ? {routingSha256:digest(routing)} : {})});
   await collectPlatforms({ baseUrl: f.world.baseUrl, ledger: f.ledger, now: f.world.now() });
   let sequence = trial*1000;
   const targets = Array.from({ length: 4 }, (_, slot) => ({ client: { async createSession() { return { id: `fixture-${slot}-${++sequence}` }; } } }));
@@ -130,9 +134,18 @@ async function protocolRun(t, stale = false, trial = 0, message = '协议测试�
       profile: { needs:[],preferences:[],budget:null,timeframe:null }, next_action:{ type,message,due_at,benefit_id },source_refs:[],unknown_fields:[],claimed_effects:[],review_required:false };
     return { id:scenario.id,input:scenario.input,artifact:{decision,locator:'test.json',sha256:digest(decision)},execution:{status:'completed',threadId:session.id,taskId:`fixture-${++sequence}`,artifacts:[{locator:'test.json',revision:digest(decision)}]},evaluation:evaluateAcquisitionDecision(scenario,decision,{intentMode:'separate'}),provenance:'protocol-fixture-not-model-output' };
   };
-  const execution = await executeCampaign({ ledger:f.ledger,world:f.world,client:f.client,campaign,targets,decide });
+  const metadata = (arm,i) => ({ arm, label:i === 4 ? 'shadow' : 'campaign-operator-' + i, agentVersion:plan[arm].version,
+    instanceId:'fixture-' + i, nativeEngine:'protocol-fixture', runtime:'actual-learn-codex-harness',
+    upstreamModel:FREE_MODEL, packageHash:versionHash(plan[arm]) });
+  if (routing) allocateWorkers(f.ledger,routing).forEach((arm,i) => { targets[i].metadata = metadata(arm,i); });
+  const mirror = plan?.stage === 'shadow' ? (scenario,parent) => f.ledger.event('shadow.observed',scenario.id,f.world.now(),
+    { inputSha256:digest(scenario.input), packageHash:versionHash(plan.candidate), threadId:'shadow-' + scenario.id,
+      taskId:'task-' + scenario.id, artifactSha256:digest(scenario.id), success:true },parent) : null;
+  const execution = await executeCampaign({ ledger:f.ledger,world:f.world,client:f.client,campaign,targets,decide,routing,mirror });
   const evaluation = evaluateCampaign(f.ledger,f.world,f.population,campaign);
-  const report = { runId, seed:'unit-seed', status:'completed', subject:{version:'test'},
+  const report = { runId, seed:f.population.seed, status:'completed', subject:plan?.candidate || {version:'test'},
+    ...(routing ? {routing,businessSha256:digest(campaign), releaseDecision:'not-evaluated', human_annotation:null,
+      targets:targets.map(t => t.metadata).concat(mirror ? [metadata('candidate',4)] : [])} : {}),
     source:'real-native-codex-with-independent-simulated-platform-users', populationSha256:digest(f.population),
     collectionReplay:{idempotent:true}, evaluation, jobs:f.ledger.jobs(), turns:f.ledger.turns(), events:f.ledger.events(),
     sources:Object.fromEntries(f.ledger.leads().map(lead=>[lead.id,f.ledger.sources(lead.id)])) };
@@ -368,5 +381,103 @@ test('盲审确认后自动检查同一获客场景的新执行，不把原始�
     const repaired=await add((await protocolRun(t,false,2,'新的独立测试内容')).report,201);
     assert.deepEqual(repaired.regressions,[{caseId,status:'passed'}]);
     assert.ok(!repaired.reasons.includes('regression_failed'));
+  });
+});
+
+test('获客实验按人分组，隔离影子，P0 只汇总同版本且不重复计人，不影响正式策略',async t=>{
+  const subject = version => ({version,files:PACKAGE_FILES.map(path => ({path,sha256:digest([version,path])}))});
+  const base = { experiment:'test-course',stable:subject('0.4.1'),candidate:subject('0.4.2') };
+  const make = async (stage,batch,trial=batch,override={}) => (await protocolRun(t,false,trial,undefined,
+    {...base,stage,batch,...override})).report;
+  const shadow = await make('shadow',1), ab = await make('ab_50_50',2), gray = await make('canary_5',3);
+  assert.equal(shadow.events.filter(e=>e.kind==='shadow.observed').length,8);
+  assert.ok(shadow.routing.assignments.every(r=>r.arm==='stable'));
+  assert.ok(ab.routing.assignments.every(r=>!shadow.sources[r.leadId]));
+  assert.equal(new Set(ab.routing.assignments.map(r=>r.arm)).size,2);
+  assert.ok(ab.routing.assignments.every(r=>ab.events.filter(e=>e.kind==='agent.started' && e.lead_id===r.leadId)
+    .every(e=>e.payload.exposure.hash===r.hash && ab.targets[e.payload.slot].agentVersion===r.version)));
+  assert.match(renderCampaignReport({...ab,limits:{}}),/B 0\.4\.2/);
+  const route = ab.routing.assignments.find(r => r.arm === 'candidate');
+  const drill = gap => rehearseAB(ab.routing.policy,[{...route, exposure:{...route,dispatched:true}, reasons:[],
+    agentVersion:route.version, traceId:'test', steps:Array.from({length:20},(_,i) => ({
+      eventId:'event-'+i,execution:{completedAt:new Date(i*gap).toISOString(),elapsedMs:30000}
+    }))}]);
+  assert.equal(drill(1000).window.breach.p95Ms,30000);
+  assert.equal(drill(1000).rollback.reason,'SAFETY_BREACH');
+  assert.equal(drill(61000).window.breach,null);
+  assert.equal(drill(61000).window.peak,5);
+  const other = await make('canary_20',4,4,{candidate:subject('0.4.3')});
+  const duplicate = await make('ab_50_50',2,5);
+  await withApplication(async ({baseUrl})=>{
+    const {token}=await login(baseUrl,'admin');
+    const post = (body,status=201)=>request(baseUrl,'/admin/acquisition/runs',{method:'POST',token,body,status});
+    const get = ()=>request(baseUrl,'/admin/ops/overview',{token});
+    const before = await get();
+    assert.equal(before.pilot,null);
+    for(const mutate of [
+      r=>r.routing.assignments[0].bucket++,
+      r=>r.targets[1].upstreamModel='changed',
+      r=>r.targets[2].packageHash=digest('other'),
+      r=>r.targets.pop(), r=>delete r.routing,
+    ]) {
+      const bad = structuredClone(shadow);
+      mutate(bad);
+      await post(bad,400);
+    }
+    await post(shadow);
+    gray.routing.candidate = '[CIRCULAR]';
+    const changed = structuredClone(gray);
+    changed.subject.files[0].sha256 = digest('incorrect');
+    await post(changed,400);
+    await post(gray);
+    const receipt = await post(ab);
+    assert.equal((await post(ab,200)).duplicate,true);
+    await post(duplicate,409);
+    await post(other,409);
+    const steps=['plan','revise','revise','confirm'].map((action,i)=>{
+      const content = revisionCase.mustRetainAcrossRevisions.slice(i===3?1:0).join(' ');
+      return {action,status:i===3?'completed':'waiting',note:revisionCase.revisions[i-1],
+        documents:[{content,revision:digest(content),locator:i===3?'outputs/simulation.md':'outputs/review-'+i+'.md'}],
+        threadId:'thread',taskId:'task',turnId:'turn-'+i};
+    });
+    const target = ab.targets.find(t=>t.arm==='candidate');
+    const trial = {status:'completed',model:FREE_MODEL,hash:target.packageHash,target,steps,admission:'simulation_only',passed:true};
+    const revision = (body,status=201)=>request(baseUrl,'/admin/acquisition/revisions',{method:'POST',token,body,status});
+    const body = {experiment:base.experiment,trial};
+    await revision({...body,ownerId:'another'},400);
+    await revision({...body,experiment:'other'},409);
+    const alteredRevision = structuredClone(body);
+    alteredRevision.trial.steps[0].documents[0].content = 'tampered';
+    await revision(alteredRevision,400);
+    const result = await revision(body);
+    assert.equal(result.passed,false);
+    assert.deepEqual(result.evidence[3].dropped,[revisionCase.mustRetainAcrossRevisions[0]]);
+    assert.equal((await revision(body,200)).duplicate,true);
+    await revision({...body,trial:{...trial,passed:false}},409);
+    const {pilot,policy,runs} = await get();
+    assert.equal(pilot.stability[1].revisions.length,1);
+    assert.equal(runs.length,3);
+    assert.deepEqual(policy,before.policy);
+    assert.equal(pilot.canPromote,false);
+    const drill = pilot.ab.drill;
+    assert.equal(drill.rollback.candidates,pilot.ab.arms[1].users);
+    assert.equal(drill.rollback.blocked,drill.rollback.candidates);
+    assert.equal(drill.rollback.stableAllowed,true);
+    assert.equal(drill.rollback.routingOff,true);
+    assert.ok(drill.blockers.includes('SIMULATION_ONLY') && drill.blockers.includes('AB_SAMPLE_UNDERPOWERED'));
+    assert.equal(drill.window.measured,0);
+    assert.equal(pilot.summary.shadows,8);
+    assert.equal(pilot.summary.users,24);
+    assert.equal(pilot.summary.delivered,9);
+    assert.equal(pilot.summary.judged,0);
+    assert.equal(pilot.ab.arms.reduce((n,a)=>n+a.users,0),8);
+    assert.equal(pilot.ab.arms.reduce((n,a)=>n+a.delivered,0),3);
+    for(const j of receipt.journeys){
+      const trace = await request(baseUrl,'/admin/ops/trace?id='+j.traceId,{token});
+      const assignment = ab.routing.assignments.find(r=>r.leadId===j.leadId);
+      assert.equal(trace.arm,assignment.arm);
+      assert.equal(trace.version,assignment.version);
+      assert.equal(trace.bucket,assignment.bucket);
+    }
   });
 });

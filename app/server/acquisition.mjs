@@ -1,3 +1,5 @@
+import { validateRouting } from '../eval/acquisition/campaign/routing.mjs';
+import { recordBatch, ensureBatchSchema } from './acquisition-batches.mjs';
 import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
 import { registerTrials, agentStability } from './acquisition-stability.mjs';
 import { bindReviewSources, ensureDiagnosticSchema, diagnosticEvidence } from './acquisition-diagnostics.mjs';
@@ -24,6 +26,7 @@ export function ensureAcquisitionSchema(db) {
     CREATE INDEX IF NOT EXISTS acquisition_trials_group ON acquisition_trials(group_sha);
   `);
   ensureDiagnosticSchema(db);
+  ensureBatchSchema(db);
 }
 
 function fail(status, code) { throw Object.assign(new Error(code), { status, code }); }
@@ -57,9 +60,10 @@ function prepare(report) {
     Object.keys(report.sources).length === ids.size && report.turns.every(t => ids.has(t.leadId)) &&
     report.jobs.every(j => ids.has(j.lead_id)) && new Set(report.turns.map(t=>t.id)).size === report.turns.length);
   const known = verifyEvents(report, ids);
+  const routes = validateRouting(report,population);
   const threads = new Set();
   return population.actors.map(actor => {
-    const id = actor.lead_id;
+    const id = actor.lead_id, exposure = routes.get(id);
     const person = report.evaluation.people.find(p => p.leadId === id);
     const posts = report.sources[id];
     const expected = population.posts.filter(p => p.platform === actor.platform && p.author.id === actor.author_id);
@@ -91,19 +95,22 @@ function prepare(report) {
         if (thread && thread !== m.execution.threadId) reasons.add('session_mismatch');
         thread = m.execution.threadId;
       }
-      if (!t.executor?.accepted || m.evaluation?.passed !== true || !m.evaluation.checks?.length ||
-          m.evaluation.checks.some(c => c.status !== 'passed')) reasons.add('decision_failed');
+      const decisionFailed = !t.executor?.accepted || m.evaluation?.passed !== true || !m.evaluation.checks?.length ||
+        m.evaluation.checks.some(c => c.status !== 'passed');
+      if (decisionFailed) reasons.add('decision_failed');
       // Link business events to the captured harness turn. The simulated
       // campaign clock and elapsed runtime have different time bases.
       const execution = {
         startedEvent:t.startedEvent, threadId:start.payload.threadId, taskId:event.payload.nativeTaskId,
         turnId:m.execution?.turnId ?? null, inputSha256:start.payload.inputSha256,
+        completedAt:Number.isFinite(Date.parse(m.completedAt)) ? m.completedAt : null, reviewRequired:m.execution?.reviewRequired === true,
         elapsedMs:Number.isFinite(m.elapsedMs) && m.elapsedMs>=0 ? m.elapsedMs : null,
         tools:(m.execution?.tools || []).map(tool=>({name:tool.name,status:tool.status})),
       };
       return { eventId:t.decidedEvent, at:t.at, execution, action:m.artifact?.decision?.next_action?.type,
         leadStatus:m.artifact?.decision?.lead_status, intents:m.artifact?.decision?.intents,
-        artifactSha256:m.artifact?.sha256, failed:!t.executor?.accepted || m.evaluation?.passed !== true, error:m.error?.code || t.executor?.code || null };
+        failedChecks:(m.evaluation?.checks || []).filter(c=>c.status!=='passed').map(c=>c.id),
+        artifactSha256:m.artifact?.sha256, failed:decisionFailed, error:m.error?.code || t.executor?.code || null };
     });
     if (thread) { requireValid(!threads.has(thread)); threads.add(thread); }
     const conversation = buildConversation(report,id);
@@ -111,6 +118,8 @@ function prepare(report) {
     const messages = new Map(conversation.filter(m=>m.kind==='message').map(m=>[m.id,m.text]));
     const timeline = events.map(e => ({id:e.id,kind:e.kind,at:e.at,parent:e.parent,hash:e.hash,
       ...(messages.has(e.id) ? {text:messages.get(e.id)} : {}),
+      ...(e.kind==='agent.started' && exposure ? {version:exposure.version,arm:exposure.arm,bucket:exposure.bucket} : {}),
+      ...(e.kind==='shadow.observed' ? {success:e.payload.success,action:e.payload.action,elapsedMs:e.payload.elapsedMs} : {}),
       ...(e.kind==='agent.decided' ? {action:e.payload.decision?.next_action?.type,leadStatus:e.payload.decision?.lead_status} : {}),
       ...(failed.has(e.id) ? {failed:true} : {}),
       ...(e.kind==='customer.message' ? {priceQuestion:e.payload.content===PRICE_QUESTION} : {}),
@@ -123,7 +132,10 @@ function prepare(report) {
       handoffNotices:events.filter(e => e.kind === 'channel.message_sent' && e.payload.type === 'handoff_notice').length };
     const input = JSON.stringify({ platform:actor.platform, posts:posts.map(p => p.content), campaign:turns[0]?.model.input.campaign });
     const output = [JSON.stringify(summary), ...conversation.map(row => [row.at,row.source === 'sandbox-template' ? 'system' : row.role,row.delivery,row.text].filter(Boolean).join(' '))].join('\n');
-    return { leadId:id, platform:actor.platform, runId:report.runId, agentVersion:report.subject.version,
+    return { leadId:id, platform:actor.platform, runId:report.runId, agentVersion:exposure?.version || report.subject.version,
+      exposure:exposure || null, scenarioId:actor.id, relevant:actor.relevant,
+      failedGoals:(person.checks || []).filter(c=>!c.passed).map(c=>c.id),
+      l1Passed:reasons.size===0 && steps.every(s=>!s.failed),
       source:'imported-acquisition-simulation', input, output, steps, timeline, checks, reasons:[...reasons],
       scenario:digest([report.seed, report.populationSha256 || null, report.businessSha256 || null, id, input]),
       execution:thread ? digest(thread) : null,
@@ -205,6 +217,7 @@ export function importAcquisition(db, raw, ownerId, policy, redactor) {
       db.prepare("UPDATE acquisition_journeys SET evidence_json=? WHERE run_id=? AND lead_id=? AND json_type(evidence_json,'$.messages') IS NULL")
         .run(JSON.stringify(item),runId,item.leadId);
     }
+    recordBatch(db,ownerId,report);
     registerTrials(db,report,evidence);
     return { ...acquisitionReceipt(db,runId,ownerId), duplicate:true };
   }
@@ -225,6 +238,7 @@ export function importAcquisition(db, raw, ownerId, policy, redactor) {
     }
   }
   bindReviewSources(db,report,sha,redactor);
+  recordBatch(db,ownerId,report);
   registerTrials(db,report,evidence);
   return { ...acquisitionReceipt(db,runId,ownerId), duplicate:false };
 }

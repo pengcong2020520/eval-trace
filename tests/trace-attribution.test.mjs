@@ -77,8 +77,10 @@ test('agent pass^2 isolates pack, business, user, model and owner and counts a r
   assert.equal(agentStability(db,id).passHat2,null);
   add('r4','s3',true);
   assert.equal(agentStability(db,id).passHat2,1);
+  assert.equal(agentStability(db,id).passHat3,null);
   add('r5','s4',false);
   assert.equal(agentStability(db,id).passHat2,1/3);
+  assert.equal(agentStability(db,id).passHat3,0);
   assert.equal(agentStability(db,id).eligibleForLive,false);
   const obs=(n,group,score)=>db.prepare('INSERT INTO acquisition_diagnostics VALUES(?,?,?,?,?)')
     .run(n,id,'hash',group,JSON.stringify({group,criteria:[{id:'one',score}]}));
@@ -89,4 +91,15 @@ test('agent pass^2 isolates pack, business, user, model and owner and counts a r
   assert.equal(diagnosticEvidence(db,id).consistent,true);
   obs('request4','prompt2',0.5);
   assert.equal(diagnosticEvidence(db,id).consistent,false);
+});
+
+test('semantic attribution pairs handoff judgments with observed channel receipts only',()=>{
+  const timeline=[{id:'one',kind:'channel.message_sent',type:'send_simulated_message'},
+    {id:'two',kind:'channel.benefit_delivered'},{id:'three',kind:'channel.message_sent',type:'handoff_notice'}];
+  const result=traceAttribution({traceId:'t',reasons:['semantic:truthful-stage-explanation']},{
+    acquisition:{timeline},diagnostics:{attempts:[{request:'judge',criteria:[
+      {id:'truthful-stage-explanation',score:0.5,refs:['one']}]}]}});
+  assert.deepEqual(result.findings[0].observed.channelRefs,['two','three']);
+  assert.deepEqual(result.findings[0].observed.scores,[0.5]);
+  assert.equal(result.findings[0].basis,'hypothesis');
 });

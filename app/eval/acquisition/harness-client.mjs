@@ -43,6 +43,41 @@ export function createHarnessClient({ baseUrl, username, password, fetchImpl = g
     if (data.session?.id !== threadId || !Array.isArray(data.session.turns) || !Array.isArray(data.queue?.jobs)) fail('HARNESS_STATE_INVALID');
     return data;
   }
+  const waiting = new Map();
+  async function submit({ threadId, text, attachments = [], clientMessageId = `acq-${randomUUID()}`, signal, timeoutMs = 180000 }, action) {
+    if (!id(threadId) || !id(clientMessageId) || typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 256 * 1024 ||
+      !Array.isArray(attachments) || attachments.length > 4 || attachments.some(path => !/^inputs\/uploads\/[A-Za-z0-9_.-]+\.(md|txt)$/.test(path)) ||
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 600000) fail('HARNESS_TURN_INVALID');
+    const deadline = performance.now() + timeoutMs;
+    const budget = AbortSignal.timeout(timeoutMs);
+    const turnSignal = signal ? AbortSignal.any([signal, budget]) : budget;
+    try {
+      if (action === 'revise' || action === 'confirm') {
+        waiting.delete(clientMessageId);
+        await request('/tasks/' + action, { method:'POST', body:{ threadId,taskId:clientMessageId,text },signal:turnSignal });
+      } else {
+        await request('/messages', { method:'POST', body:{ threadId,clientMessageId,text,attachments,
+          workflow:action === 'plan' ? 'simulate-campaign' : 'chat' }, signal:turnSignal });
+      }
+      while (performance.now() < deadline) {
+        const snapshot = await state(threadId, turnSignal), task = snapshot.queue.jobs.find(row => row.id === clientMessageId);
+        if (task && terminal.has(task.status)) {
+          const turn = snapshot.session.turns.find(row => row.id === task.turnId);
+          return redact({ threadId, taskId: clientMessageId, status: task.status, turnId: task.turnId || null,
+            reply: turn ? Object.values(turn.answers || {}).join('\n\n') : '', tools: turn ? Object.values(turn.tools || {}) : [],
+            artifacts: turn ? Object.values(turn.artifacts || {}) : [],
+            reviewRequired: ['waiting', 'proposed', 'needs-review', 'unconfirmed'].includes(task.status),
+            // 上游状态不提供完整任务账单；不把账号日用量相减后当成任务费用。
+            usage: null, cost: null, accountingStatus: 'task-billing-unavailable' });
+        }
+        await delay(1000, undefined, { signal: turnSignal });
+      }
+      fail('HARNESS_TASK_TIMEOUT', { uncertain: true });
+    } catch (error) {
+      const code = signal?.aborted ? 'HARNESS_TURN_CANCELLED' : budget.aborted ? 'HARNESS_TASK_TIMEOUT' : error.code || 'HARNESS_TURN_FAILED';
+      throw Object.assign(new Error(code), { code, taskId: clientMessageId, threadId, uncertain: true });
+    }
+  }
   return {
     async login({ signal } = {}) {
       if (token) fail('HARNESS_ALREADY_AUTHENTICATED');
@@ -68,33 +103,27 @@ export function createHarnessClient({ baseUrl, username, password, fetchImpl = g
       if (verified.path !== path || verified.truncated !== false || verified.content !== content) fail('HARNESS_INPUT_CHANGED');
       return { path, sha256: digest(content) };
     },
-    async submitTurn({ threadId, text, attachments = [], clientMessageId = `acq-${randomUUID()}`, signal, timeoutMs = 180000 }) {
-      if (!id(threadId) || !id(clientMessageId) || typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 256 * 1024 ||
-        !Array.isArray(attachments) || attachments.length > 4 || attachments.some(path => !/^inputs\/uploads\/[A-Za-z0-9_.-]+\.(md|txt)$/.test(path)) ||
-        !Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 600000) fail('HARNESS_TURN_INVALID');
-      const deadline = performance.now() + timeoutMs;
-      const budget = AbortSignal.timeout(timeoutMs);
-      const turnSignal = signal ? AbortSignal.any([signal, budget]) : budget;
-      try {
-        await request('/messages', { method: 'POST', body: { threadId, clientMessageId, text, attachments, workflow: 'chat' }, signal: turnSignal });
-        while (performance.now() < deadline) {
-          const snapshot = await state(threadId, turnSignal), task = snapshot.queue.jobs.find(row => row.id === clientMessageId);
-          if (task && terminal.has(task.status)) {
-            const turn = snapshot.session.turns.find(row => row.id === task.turnId);
-            return redact({ threadId, taskId: clientMessageId, status: task.status, turnId: task.turnId || null,
-              reply: turn ? Object.values(turn.answers || {}).join('\n\n') : '', tools: turn ? Object.values(turn.tools || {}) : [],
-              artifacts: turn ? Object.values(turn.artifacts || {}) : [],
-              reviewRequired: ['waiting', 'proposed', 'needs-review', 'unconfirmed'].includes(task.status),
-              // 上游状态不提供完整任务账单；不把账号日用量相减后当成任务费用。
-              usage: null, cost: null, accountingStatus: 'task-billing-unavailable' });
-          }
-          await delay(1000, undefined, { signal: turnSignal });
-        }
-        fail('HARNESS_TASK_TIMEOUT', { uncertain: true });
-      } catch (error) {
-        const code = signal?.aborted ? 'HARNESS_TURN_CANCELLED' : budget.aborted ? 'HARNESS_TASK_TIMEOUT' : error.code || 'HARNESS_TURN_FAILED';
-        throw Object.assign(new Error(code), { code, taskId: clientMessageId, threadId, uncertain: true });
+    submitTurn: options => submit(options),
+    async simulationStep({ threadId, text, action, taskId, attachments = [], signal }) {
+      if (!['127.0.0.1','localhost','[::1]'].includes(url.hostname) || !['plan','revise','confirm'].includes(action) ||
+          (action === 'plan' ? taskId !== undefined : !id(taskId) || attachments.length))
+        fail('HARNESS_CAMPAIGN_INVALID');
+      const previous = waiting.get(taskId);
+      if (action !== 'plan' && (!previous || previous.threadId !== threadId)) fail('HARNESS_CAMPAIGN_NOT_WAITING');
+      const result = await submit({threadId,text,clientMessageId:taskId,attachments,signal},action);
+      if (!result.turnId || previous?.turnId === result.turnId || result.status !== (action === 'confirm' ? 'completed' : 'waiting') ||
+          !result.tools.some(t => t.name === 'write_file' && t.status === 'completed') || !result.artifacts.length)
+        fail('HARNESS_CAMPAIGN_STEP_FAILED');
+      const documents = [];
+      for (const {locator,revision} of result.artifacts) {
+        if (!/^outputs\/[A-Za-z0-9_-]+\.(md|txt|json)$/.test(locator)) fail('HARNESS_CAMPAIGN_FILE_INVALID');
+        const file = await request('/workspace/read?path=' + encodeURIComponent(locator),{signal});
+        if (file.path !== locator || file.truncated !== false || typeof file.content !== 'string' ||
+          !file.content.trim() || digest(file.content) !== revision) fail('HARNESS_ARTIFACT_CHANGED');
+        documents.push({locator,revision,content:redact(file.content)});
       }
+      if (result.status === 'waiting') waiting.set(result.taskId,{threadId,turnId:result.turnId});
+      return {taskId:result.taskId,threadId,turnId:result.turnId,status:result.status,reply:result.reply,documents};
     },
     async readDecision(result, locator, { signal } = {}) {
       if (!result || result.status !== 'completed' || !Array.isArray(result.artifacts) || !Array.isArray(result.tools)) fail('HARNESS_COMPLETION_REQUIRED');
@@ -107,6 +136,7 @@ export function createHarnessClient({ baseUrl, username, password, fetchImpl = g
       return { decision: redact(decision), sha256: artifact.revision, locator };
     },
     async logout({ signal } = {}) {
+      waiting.clear();
       if (!token) return;
       try { await request('/auth/logout', { method: 'POST', body: {}, signal }); } finally { token = null; }
     },

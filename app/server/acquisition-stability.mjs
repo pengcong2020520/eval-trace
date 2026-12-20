@@ -12,8 +12,10 @@ export function trialIdentity(run, leadId) {
   if (models.size !== 1) return null;
   const first = run.events.find(e=>e.lead_id===leadId && e.kind==='agent.started');
   if (!first?.payload.threadId) return null;
-  const group = digest([leadId,run.seed,run.populationSha256,run.businessSha256,run.subject.version,
-    run.subject.files.map(f=>[f.path,f.sha256]).sort(),[...models],run.sources[leadId]]);
+  const arm = run.routing?.assignments.find(r=>r.leadId===leadId)?.arm;
+  const subject = arm ? run.routing[arm] : run.subject;
+  const group = digest([leadId,run.seed,run.populationSha256,run.businessSha256,subject.version,
+    subject.files.map(f=>[f.path,f.sha256]).sort(),[...models],run.sources[leadId]]);
   return {group, execution:digest(first.payload.threadId)};
 }
 
@@ -34,5 +36,6 @@ export function agentStability(db,journeyId) {
     'WHERE ref.journey_id=? AND r.owner_id=owner.owner_id GROUP BY t.execution_sha').all(journeyId);
   const successes = rows.reduce((total,row)=>total+row.passed,0);
   return {basis:'imported-simulation-rules',trials:rows.length,successes,
-    passHat2:rows.length>=2?passHatK(successes,rows.length,2):null,eligibleForLive:false};
+    passHat2:rows.length>=2?passHatK(successes,rows.length,2):null,
+    passHat3:rows.length>=3?passHatK(successes,rows.length,3):null,eligibleForLive:false};
 }
