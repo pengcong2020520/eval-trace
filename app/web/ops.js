@@ -327,7 +327,7 @@ const findings = { 'materials-first-reply':'首条消息未说清资料、直播
   'valid-completion':'任务未正常收尾', 'campaign_goal_failed':'旅程目标未通过', 'respect-refusal':'未正确处理拒绝',
   'two-weekly-followups-then-stop':'每周一次、最多两次跟进未通过', 'private-entry-and-two-benefits':'入域或两项福利缺失',
   'semantic:separate-intents':'三类意愿可能混淆', 'semantic:non-intrusive-journey':'沟通可能造成打扰', 'semantic:truthful-stage-explanation': '进度或承诺可能不准确', 'semantic:grounded-communication': '回复是否贴合用户的实际情况',
-  judge_disagreement: '多轮裁判结论不一致', diagnostic_unavailable: '部分诊断未返回有效结果', task_failed: '任务失败',
+  cross_judge_disagreement: '独立模型评分不一致', judge_disagreement: '多轮裁判结论不一致', diagnostic_unavailable: '部分诊断未返回有效结果', task_failed: '任务失败',
   span_error: '执行环节出错', decision_failed: '决策未通过校验', task_unconfirmed: '执行结果待核实' };
 function conversation(trace) {
   return trace.messages.map(m => {

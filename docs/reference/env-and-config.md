@@ -23,6 +23,7 @@ Run `npm ci && npm start` with **zero environment variables**. The server listen
 | `APP_DATA_DIR` | `.data` | Local SQLite and owner workspaces; one serving process per directory |
 | `APP_HOST` | `127.0.0.1` | HTTP bind address |
 | `APP_PORT` | `4317` | HTTP port |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | Optional local second judge for simulated consultations. Use a loopback HTTP origin with an explicit port and a locally installed model. |
 | `APP_TCM_LIBRARY` | unset | Absolute path to a private SQLite library. Enables the [local consultation studio](acquisition-campaign.md) on loopback only. |
 | `APP_AGENT_DIR` | `app/agents/` | Standalone declarative pack or versioned catalogue root |
 | `APP_TOKEN_LIMIT` | `1000000` | Daily UTC dispatch token limit |

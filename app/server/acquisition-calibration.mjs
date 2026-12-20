@@ -21,7 +21,7 @@ export function validRatings(ratings, guide = ratingGuide()) {
 
 // Independent labels must describe the same candidate and rubric. A retry or
 // a second judge request cannot supply the missing human or inflate coverage.
-export function compareRatings(rows, guide = ratingGuide()) {
+export function compareRatings(rows, guide = ratingGuide(), model = null) {
   const criteria = guide.dimensions.map(({id,title})=>({id,title,waiting:0,disputed:0,unstable:0,unavailable:0,matched:0,compared:0}));
   const seen = new Set();
   for (const {first,second,attempts} of rows) {
@@ -36,15 +36,19 @@ export function compareRatings(rows, guide = ratingGuide()) {
       if (second.ratingRubric!==guide.ratingRubric || second.evidenceSha256!==blind.evidenceSha256 ||
           !second.reviewerId || second.reviewerId===first.annotatorId || second.verdict!==first.verdict ||
           second.ratings[c.id]!==expected) {c.disputed++; continue;}
-      const valid = attempts.filter(a=>a.rubricSha256===guide.ratingRubric && a.criteria);
+      const valid = attempts.filter(a=>a.rubricSha256===guide.ratingRubric && a.criteria && (!model || a.model===model));
       if (!valid.length) {c.unavailable++; continue;}
       const scores = new Set(valid.map(a=>a.criteria.find(d=>d.id===c.id)?.score));
-      if (new Set(valid.map(a=>a.group)).size!==1 || scores.size!==1) {c.unstable++; continue;}
+      const models=new Set(valid.map(a=>a.model));
+      if(models.size>1 && scores.size>1){c.crossDisputed=(c.crossDisputed||0)+1;continue;}
+      if (new Set(valid.map(a=>a.group)).size!==models.size || scores.size!==1) {c.unstable++; continue;}
       c.compared++;
       if (scores.has(expected)) c.matched++;
     }
   }
-  return {admission:'simulation_only',eligibleForLive:false,criteria};
+  const models=model?[]:[...new Set(rows.flatMap(r=>r.attempts.filter(a=>a.rubricSha256===guide.ratingRubric).map(a=>a.model).filter(Boolean)))];
+  return {admission:'simulation_only',eligibleForLive:false,criteria,...(models.length>1 ? {
+    byModel:models.map(name=>({model:name,criteria:compareRatings(rows,guide,name).criteria}))}: {})};
 }
 
 // Scope comparisons to the selected imported campaign. Never send labels,

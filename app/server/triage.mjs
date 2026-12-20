@@ -58,6 +58,7 @@ export const KNOWN_L1_ERROR_CODES = new Set([
 const SIGNAL_WEIGHTS = {
   'handoff-acknowledged': 3,
   'stopped-status-consistent': 3,
+  cross_judge_disagreement: 2,
   judge_disagreement: 2,
   diagnostic_unavailable: 1,
   explicit_negative_feedback: 3.0,
