@@ -1,3 +1,4 @@
+import { guided, consultation, engine, instructions as serviceInstructions, localChoice, selectReply } from '../tcm/agent.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -60,6 +61,7 @@ function instructions(role) {
 }
 
 export function expandDecision(input, raw) {
+  if (guided(input)) return selectReply(input,raw);
   const {action, relevant, intents, message, benefit} = raw || {};
   const context = dialogueInput(input);
   if (!actions.has(action) || !context.allowed.includes(action)) fail('ACQUISITION_DIRECT_ACTION_INVALID');
@@ -85,17 +87,19 @@ export function expandDecision(input, raw) {
     next_action:{type:action,message:silent.has(action)?'':message.trim(),benefit_id:benefit,due_at:due}};
 }
 
-export async function startDirectTarget({apiKey, model, label, packageRoot, out, version}) {
+export async function startDirectTarget({apiKey, model, label, packageRoot, out, version, service=false}) {
   if (model!==FREE_MODEL) fail('ACQUISITION_FREE_MODEL_REQUIRED');
   if (!openingPolicy(version)) fail('ACQUISITION_DIRECT_VERSION_REQUIRED');
-  const prompt = instructions(readFileSync(path.join(packageRoot,'role.md'),'utf8'));
+  const prompt = service ? serviceInstructions : instructions(readFileSync(path.join(packageRoot,'role.md'),'utf8'));
   const parentKey = randomBytes(32).toString('hex'), timings = [];
   const proxy = createGoProxy({apiKey,parentKey,model,maxConcurrent:1,onTiming:span=>timings.push(span)});
   mkdirSync(path.join(out,'decisions'),{recursive:true,mode:0o700});
   await proxy.listen();
   async function complete(threadId,input,correction) {
-    const context = dialogueInput(input);
-    const schema = {type:'object',additionalProperties:false,required:['relevant','action','benefit','intents','message'],
+    if (service!==guided(input)) fail('ACQUISITION_SERVICE_MISMATCH');
+    const context = service ? consultation(input).context : dialogueInput(input);
+    const schema = service ? {type:'object',additionalProperties:false,required:['choice'],
+      properties:{choice:{type:'integer',enum:context.choices.map((_,i)=>i)}}} : {type:'object',additionalProperties:false,required:['relevant','action','benefit','intents','message'],
       properties:{relevant:{type:'boolean'},action:{type:'string',enum:context.allowed},benefit:context.remaining.length ? {type:['string','null'],enum:[...context.remaining,null]} : {type:'null'},
         intents:{type:'array',minItems:3,maxItems:3,items:{type:'string',enum:levels}},message:{type:'string'}}};
     const response = await fetch(proxy.baseUrl+'/v1/responses',{method:'POST',
@@ -113,7 +117,7 @@ export async function startDirectTarget({apiKey, model, label, packageRoot, out,
     try { raw = JSON.parse(text); } catch { fail('ACQUISITION_DIRECT_JSON_INVALID'); }
     return {raw,receipt};
   }
-  return {metadata:{label,instanceId:randomUUID(),runtime:'opencode-responses',nativeEngine:'structured-dialogue-v1',
+  return {metadata:{label,instanceId:randomUUID(),runtime:'opencode-responses',nativeEngine:service ? engine : 'structured-dialogue-v1',
     upstreamModel:model,agentVersion:version},client:{createSession:async()=>({id:randomUUID()})},
     timings,complete,out,modelRequestCount:()=>proxy.stats().requests,close:()=>proxy.close()};
 }
@@ -122,6 +126,10 @@ export async function startDirectTarget({apiKey, model, label, packageRoot, out,
 // A failed provider, invalid JSON or broken contract is terminal.
 export function draftIssue(input,decision) {
   const {type,message,benefit_id:benefit} = decision.next_action;
+  if (guided(input)) {
+    const route = consultation(input);
+    return route.action===type && route.choices.includes(message) ? null : 'UNSUPPORTED_CONSULTATION_REPLY';
+  }
   if (silent.has(type)) return null;
   if (unsupportedDetails(message)) return 'UNSUPPORTED_COURSE_DETAILS';
   if (input.contact_context.contact_kind==='initial') {
@@ -142,7 +150,8 @@ export async function directDecision(target,session,scenario) {
     elapsedMs:Math.round(performance.now()-started),timing:{calls:target.timings.slice(mark).map(span=>({
       ...span,offsetMs:Math.max(0,Math.round(span.offsetMs-started))}))},human_annotation:null,...result});
   try {
-    let {raw,receipt} = await target.complete(threadId,input);
+    const local = localChoice(input);
+    let {raw,receipt} = local ? {raw:{choice:0},receipt:null} : await target.complete(threadId,input);
     let decision = expandDecision(input,raw);
     const issue = draftIssue(input,decision);
     if (issue) {
@@ -160,10 +169,10 @@ export async function directDecision(target,session,scenario) {
     const evaluation = evaluateAcquisitionDecision(scenario,decision,{intentMode:'separate'});
     const locator = 'decisions/'+taskId+'.json', sha256 = digest(decision);
     writeFileSync(path.join(target.out,locator),JSON.stringify(decision),{flag:'wx',mode:0o600});
-    return finish({execution:{threadId,taskId,turnId:receipt.apiId,status:'completed',tools:[],receipt,
+    return finish({execution:{threadId,taskId,turnId:local ? null : receipt.apiId,status:'completed',tools:[],receipt,
       reviewRequired:decision.review_required,artifacts:[{locator,revision:sha256}],reply:JSON.stringify(raw)},
       artifact:{locator,sha256,decision},evaluation,semantic_review:'pending-human-review',
-      provenance:'real-opencode-response-with-local-decision-assembly'});
+      provenance:local ? 'local-consultation-rule' : 'real-opencode-response-with-local-decision-assembly'});
   } catch (error) {
     const code = /^(GO_|ACQUISITION_)[A-Z0-9_]+$/.test(error.code||'') ? error.code : 'ACQUISITION_DIRECT_FAILED';
     return finish({execution:null,error:{code,taskId,threadId},evaluation:{passed:false,checks:[{id:'actual-decision-artifact',status:'failed',reason:code}]},

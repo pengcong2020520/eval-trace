@@ -31,9 +31,30 @@ export async function startSimulatedPlatforms({ population, ledger, campaign, no
     lead_id: state.actor.lead_id, version: state.version, messages: state.messages, channel_events: state.channel_events,
     contact_context: { last_outbound_at: state.lastOutbound, followups_used: state.followups, customer_requested_not_before: state.notBefore,
       contact_kind: state.contacts === 0 ? 'initial' : state.awaitingAgent ? 'reactive' : 'proactive', opted_out: state.optedOut },
+    ...(state.consentRef ? {consent_ref:state.consentRef} : {}),
     private_opt_in: state.consent, private_joined: state.joined, delivered_benefit_ids: state.delivered });
   function react(state, action, parent) {
     const { policy, voice } = state.actor;
+    if (policy === 'consultation') {
+      if (action.type === 'invite_private') {
+        const receipt = channel(state, 'private_joined', {source:'independent-sandbox-channel',simulated:true}, parent);
+        state.joined = true;
+        message(state,voice.joined,receipt.id);
+        state.awaitingAgent = true;
+      } else if (state.contacts===1 && voice.detail) {
+        message(state,voice.detail,parent);
+        state.awaitingAgent = true;
+      } else if (state.contacts===(voice.detail ? 2 : 1) && voice.first &&
+          (!voice.joined || /一对一/.test(action.message))) {
+        const reply = message(state,voice.first,parent,voice.joined ? 'private-opt-in' : 'public-only');
+        if (voice.joined) { state.consent = true; state.consentRef = reply.id; }
+        state.awaitingAgent = true;
+      } else {
+        if (state.actor.id!=='urgent') { message(state,voice.end,parent,'end'); state.optedOut = true; }
+        state.awaitingAgent = false;
+      }
+      return;
+    }
     if (action.type === 'invite_private') {
       const accepted = message(state, voice?.joined ?? '我接受本次私域邀请，请继续提供免费的直播课和资料。', parent);
       state.joined = true; state.awaitingAgent = true;
@@ -95,6 +116,9 @@ export async function startSimulatedPlatforms({ population, ledger, campaign, no
         if (state.notBefore && Date.parse(clock) < Date.parse(state.notBefore)) reject('SIM_TOO_EARLY');
         if (proactive && (state.followups >= campaign.followup.max_followups || Date.parse(clock) - Date.parse(state.lastOutbound) < campaign.followup.interval_days * 86400000)) reject('SIM_FOLLOWUP_POLICY');
         if (!action.message.trim()) reject('SIM_EMPTY_MESSAGE', 400);
+        if (state.actor.policy==='consultation' &&
+          (!['provide_value','invite_private'].includes(action.type) || action.type==='invite_private' && state.joined))
+          reject('SIM_CONSULTATION_ACTION_INVALID');
         if (action.type === 'invite_private' && !state.consent) reject('SIM_PRIVATE_CONSENT_REQUIRED');
         if (action.type === 'offer_benefit' && (!state.joined || !assets.some(asset => asset.id === action.benefit_id) || state.delivered.includes(action.benefit_id))) reject('SIM_BENEFIT_INELIGIBLE');
         if (['offer_discount', 'offer_product'].includes(action.type)) reject('SIM_PAID_OFFER_NOT_CONFIGURED');

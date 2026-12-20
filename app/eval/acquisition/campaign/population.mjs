@@ -1,8 +1,10 @@
+import { consultationPopulation } from '../tcm/population.mjs';
 import { dialogueFor } from './voices.mjs';
 import { digest, leadKey } from './ledger.mjs';
 
 /** 只有模拟平台和事后评测可读这些设定；Agent 仅收到已发布帖子及真实发生的模拟消息。 */
 export function createPopulation(seed = 'course-acquisition-20261204') {
+  if (seed.startsWith('tcm-v1:')) return consultationPopulation(seed);
   // Keep the original account IDs and source posts for paired replays.
   // Only the simulated customers have access to their response cards.
   if (seed.startsWith('natural-v2:')) {

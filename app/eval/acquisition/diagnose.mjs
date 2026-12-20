@@ -1,6 +1,6 @@
 import { reviewInstructions } from './campaign/review-v2.mjs';
 import { publishDiagnostics, p0Destination } from './campaign/p0.mjs';
-import { selectModel } from './models.mjs';
+import { FREE_MODEL, selectModel } from './models.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -46,9 +46,18 @@ export async function main(args = process.argv.slice(2)) {
   const inputFile = path.resolve(args[0]), report = JSON.parse(readFileSync(inputFile, 'utf8'));
   if (report.status !== 'completed' && !(follow && report.status === 'running')) throw new Error('DIAGNOSTIC_COMPLETED_RUN_REQUIRED');
   const withReceipts = report.cases?.some(c=>c.artifact?.decision?.reviewVersion===2);
-  if (withReceipts && args.indexOf('--rubric') === -1) rubricFile = new URL('./campaign/rubric-v2.json',import.meta.url);
+  const service = report.cases?.some(c=>c.input?.campaign?.service==='tcm-consultation');
+  if (service && (!withReceipts || report.cases.some(c=>c.input?.campaign?.service!=='tcm-consultation' ||
+      c.artifact?.decision?.reviewVersion!==2))) throw new Error('DIAGNOSTIC_RUBRIC_MISMATCH');
+  if (withReceipts && args.indexOf('--rubric') === -1)
+    rubricFile = new URL(service ? './tcm/rubric.json' : './campaign/rubric-v2.json',import.meta.url);
   const rubric = JSON.parse(readFileSync(rubricFile));
-  if (Boolean(withReceipts) !== (rubric.id === 'multi-user-course-acquisition-journey-v2')) throw new Error('DIAGNOSTIC_RUBRIC_MISMATCH');
+  if (service ? rubric.id!=='tcm-consultation-journey-v1' :
+    rubric.id==='tcm-consultation-journey-v1' || Boolean(withReceipts) !== (rubric.id === 'multi-user-course-acquisition-journey-v2')) throw new Error('DIAGNOSTIC_RUBRIC_MISMATCH');
+  if (service) {
+    if (modelName && modelName!==FREE_MODEL) throw new Error('ACQUISITION_FREE_MODEL_REQUIRED');
+    modelName=FREE_MODEL;
+  }
   const instructions = withReceipts ? reviewInstructions : legacyInstructions;
   const auth = JSON.parse(readFileSync(path.join(homedir(), '.local/share/opencode/auth.json'), 'utf8')), apiKey = auth['opencode-go']?.key;
   const parentKey = randomBytes(32).toString('hex'), model = await selectModel(modelName,apiKey);

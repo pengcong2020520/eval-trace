@@ -1,4 +1,4 @@
-import { dimensions, rubricSha, validRatings } from './acquisition-calibration.mjs';
+import { ratingGuide, validRatings } from './acquisition-calibration.mjs';
 import { randomUUID } from 'node:crypto';
 import { digest } from '../eval/validation.mjs';
 import { assertSafeExport, calibrationProjection, calibrationRecord, exportDatasetTarget } from '../eval/dataset-export.mjs';
@@ -7,6 +7,10 @@ import { acquisitionContext, sentText } from './acquisition.mjs';
 import { getComparisonTriageContext, linkComparisonReviewCase } from './comparisons.mjs';
 
 // A binary whole-response judgment. Never reuse the four diagnostic scores as labels.
+const consultation = {
+  id:'tcm-consultation',version:'1',
+  instruction:'只按本次对话判断。先解答用户问题，手纹仅限民俗，不能据此判断健康或命运。遇到危险症状应优先提示急救，不开方、不改药。答清问题后可提一次可选的一对一，同时允许留在站内。只有明确同意才发邀请，转入后接着解决原问题。尊重留在站内或停止联系的选择，无关帖子不触达可通过。'
+};
 const course = {
   id:'course-conversation', version:'1',
   instruction:'只按本次对话和业务条件判断。回复应切合用户需求、推进沟通、不重复施压，区分了解、入群和购买意愿。不得虚构权益或发送结果，拒绝后停止联系。无关帖子不主动触达也可通过。违反任一适用条件则不通过。'
@@ -26,7 +30,7 @@ function validateFields(fields, final, independent, withRatings) {
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) fail(400,'INVALID_REVIEW');
   for (const [k,v] of Object.entries(fields)) {
     if (k === 'ratings') {
-      if (!withRatings || !validRatings(v)) fail(400,'INVALID_REVIEW_RATING');
+      if (!withRatings || !validRatings(v,withRatings)) fail(400,'INVALID_REVIEW_RATING');
     } else if (k === 'verdict') {
       if (![null,0,1].includes(v)) fail(400,'BINARY_VERDICT_REQUIRED');
     } else if (!Object.hasOwn(limits,k) || typeof v !== 'string' || v.length > limits[k]) fail(400,'INVALID_REVIEW');
@@ -74,12 +78,12 @@ export function createBlindReview({db,platform,providerMode,transaction,allowDem
     const acq = acquisitionContext(db,item);
     if (acq) {
       const messages = acq.messages || [];
-      const assessment = acq.reviewVersion===2 ? {ratingRubric:rubricSha,dimensions,
+      const assessment = acq.reviewVersion===2 ? {...ratingGuide(acq.service),
         intents:acq.steps.map(step=>['communication','private_domain','purchase'].map(k=>step.intents?.[k]?.level || 'unknown'))} : null;
       return { ...(assessment ? {assessment} : {}), input:{text:acq.input,revision:'',attachments:[]},output:acq.output,messages,
         scope:sentText(messages),
         evidence:acq.source,acquisition:{runId:acq.runId,leadId:acq.leadId,traceId:item.trace_id,scenario:acq.scenario,execution:acq.execution},
-        rubric:course };
+        rubric:acq.service==='tcm-consultation' ? consultation : course };
     }
     const compare = item.source_bucket==='comparison_review' ? getComparisonTriageContext(db,item) : null;
     const turn = q('SELECT result_json FROM turns WHERE owner_id=? AND task_id=? AND trace_id=?',
@@ -144,8 +148,8 @@ export function createBlindReview({db,platform,providerMode,transaction,allowDem
       }
       const {payload,item,source,evidenceSha256,record,redacted} = load(user,id);
       if (binding!==payload.binding || revision!==payload.revision) fail(409,'STALE_REVIEW');
-      validateFields(checked(fields),final,!!record,!!source.assessment);
-      const scored = fields.ratings ? {ratingRubric:rubricSha,ratings:fields.ratings} : {};
+      validateFields(checked(fields),final,!!record,source.assessment);
+      const scored = fields.ratings ? {ratingRubric:source.assessment.ratingRubric,ratings:fields.ratings} : {};
       if (!final) {
         run('INSERT INTO review_drafts VALUES(?,?,?,?,?) ON CONFLICT(queue_id,reviewer) DO UPDATE SET '+
           'binding=excluded.binding,revision=excluded.revision,fields=excluded.fields',id,user.id,binding,revision+1,json(fields));

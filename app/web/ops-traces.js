@@ -1,6 +1,7 @@
 'use strict';
 // Reuse the operations console's authenticated client and detail drawer.
 function callBreakdown(execution) {
+  if (execution.runtime==='local-rule') return sub('本地规则执行，没有调用模型');
   const calls = execution.providerCalls;
   if (!calls?.length) return sub('未记录上游分段耗时');
   const upstream = calls.reduce((sum,c)=>sum+c.totalMs,0);
@@ -47,7 +48,7 @@ function traces() {
     const version = select('全部版本',versions.map(v=>[v,v]));
     const group = select('全部状态',[['failed','执行失败'],['flagged','L1 未通过'],['measured','已记录请求耗时']]);
     const order = select('最慢优先',[['latest','最新优先']]);
-    const action = {offer_benefit:'发放福利',invite_private:'邀请入群',schedule_followup:'预约跟进',stop_contact:'停止联系',
+    const action = {offer_benefit:'发放福利',invite_private:'邀请进入私域',schedule_followup:'预约跟进',stop_contact:'停止联系',
       provide_value:'回应需求',handoff:'转人工',send_simulated_message:'发送消息',ask_clarification:'澄清需求'};
     search.oninput = resetPage;
     function resetPage() { page = 0; draw(); }
