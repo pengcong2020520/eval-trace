@@ -118,7 +118,7 @@ function workspacePath(value = '', allowRoot = false) {
 }
 
 /** A durable, loopback-first demonstrator. It provides no Linux uid sandbox. */
-export function createApplication({ dataDir, provider, accounts = null, allowDemoAccounts = true, services = null, transport = null, annotationQueueId = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null, triage = {} }) {
+export function createApplication({ studio=null, dataDir, provider, accounts = null, allowDemoAccounts = true, services = null, transport = null, annotationQueueId = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null, triage = {} }) {
   if (!dataDir || typeof provider?.generate !== 'function') throw new TypeError('dataDir and provider.generate are required');
   const policy = triagePolicy(triage);
   dataDir = path.resolve(dataDir);
@@ -556,10 +556,10 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const file=await previews.read(url.pathname.slice('/preview/'.length));
       res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store','content-security-policy':"default-src 'none'; sandbox; frame-ancestors 'self'"});return res.end(file.content);
     }
-    if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true } });
+    if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true, ...(studio ? {knowledge:true} : {}) } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
-    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/review','/review.js','/review.css','/consult','/consult.js','/consult.css','/consult-policy.js','/ops','/ops.js','/ops-traces.js','/ops.css'].includes(url.pathname)) {
-      const filename = url.pathname === '/consult' ? 'consult.html' : url.pathname === '/' ? 'index.html' : url.pathname === '/review' ? 'review.html' : url.pathname === '/ops' ? 'ops.html' : url.pathname.slice(1);
+    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/review','/review.js','/review.css',...(studio ? ['/knowledge','/knowledge.js','/knowledge.css'] : []),'/consult','/consult.js','/consult.css','/consult-policy.js','/ops','/ops.js','/ops-traces.js','/ops.css'].includes(url.pathname)) {
+      const filename = url.pathname === '/knowledge' ? 'knowledge.html' : url.pathname === '/consult' ? 'consult.html' : url.pathname === '/' ? 'index.html' : url.pathname === '/review' ? 'review.html' : url.pathname === '/ops' ? 'ops.html' : url.pathname.slice(1);
       try {
         const content = await readFile(filename==='consult-policy.js' ?
           new URL('../eval/acquisition/tcm/service.mjs',import.meta.url) : path.join(WEB_DIR,filename));
@@ -593,6 +593,12 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     const user = authenticate(req);
     const authDigest = hash(req.headers.authorization.slice(7));
+    if (studio && url.pathname.startsWith('/admin/tcm/')) {
+      requireAdmin(user);
+      if (req.headers.host!==new URL(appBaseUrl).host || (req.headers.origin && req.headers.origin!==appBaseUrl) ||
+          req.headers['sec-fetch-site']==='cross-site') fail(403,'TCM_LOCAL_ONLY');
+      return send(res,200,await studio.handle(authDigest,route,req.method==='POST' ? await body(req) : {}));
+    }
     if (url.pathname.startsWith('/reviews/')) {
       if (!['admin','reviewer'].includes(user.role)) fail(403,'REVIEWER_REQUIRED');
       if (route==='GET /reviews/queue') return send(res,200,blind.queue(user));
@@ -661,7 +667,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       return send(res, 200, { deleted: true });
     }
     if (route === 'GET /auth/me') return send(res, 200, { user: publicUser(user) });
-    if (route === 'POST /auth/logout') {const digest=hash(req.headers.authorization.slice(7));run('DELETE FROM tokens WHERE digest=?',digest);for(const listeners of streams.values())for(const stream of listeners)if(stream.authDigest===digest)stream.destroy(); return send(res, 200, { revoked: true }); }
+    if (route === 'POST /auth/logout') {studio?.forget(authDigest);const digest=hash(req.headers.authorization.slice(7));run('DELETE FROM tokens WHERE digest=?',digest);for(const listeners of streams.values())for(const stream of listeners)if(stream.authDigest===digest)stream.destroy(); return send(res, 200, { revoked: true }); }
     if (route === 'GET /workbench') return send(res,200,platform.workbench(user.id,publicUser(user),active.size));
     if (route === 'GET /traces') return send(res,200,{traces:platform.traces(ownedSession(user,url.searchParams.get('threadId'))),source:providerMode==='replay'?'protocol-fixture':providerMode==='external'?'observed-external-agent':'observed-native-execution'});
     if (route === 'GET /usage') {
@@ -830,7 +836,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     if (url.pathname.startsWith('/admin/ops/')) {
       requireAdmin(user);
       if (route === 'GET /admin/ops/overview') {
-        return send(res, 200, { ...releases.overview(), ...operationsData(db, user, url.searchParams.get('run')), mode: providerMode });
+        return send(res, 200, { ...releases.overview(), ...operationsData(db, user, url.searchParams.get('run')), ...(studio ? {knowledge:true} : {}), mode: providerMode });
       }
       if (route === 'GET /admin/ops/comparisons') return send(res, 200, platform.redactor.object(comparisonIndex(db,user)));
       if (route === 'GET /admin/ops/traces') return send(res, 200, platform.redactor.object(traceIndex(db,user)));
@@ -1217,6 +1223,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       fail(403,'PARENT_TOOL_UNAVAILABLE');},
     async proposeTask(context,input){if(closing || context.signal?.aborted)fail(409,'TASK_CANCELLED');const user=q('SELECT * FROM users WHERE id=?',context.ownerId);if(!user)fail(403,'PROPOSAL_PERMISSION_DENIED');const source=ownedTask(user,{threadId:context.threadId,taskId:context.taskId});return proposeFor(user,source,input,{fromModel:true,signal:context.signal});},
     async listen(port = 0, host = '127.0.0.1') {
+      if (studio && !['127.0.0.1','localhost','::1'].includes(host)) throw new Error('TCM_LOCAL_ONLY');
       if (closing || server.listening) throw new Error('Application is closed or already listening');
       await platform.ready();
       await reconcileRealVideoMedia(db, dataDir);
@@ -1246,7 +1253,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         // A failed journal update must still stop all service timers and drains.
         try {
           previews.clear();
-          const cleanup = await Promise.allSettled([() => rollout.close(), () => evaluationJobs?.close?.(), () => platform.close()].map(close => Promise.resolve().then(close)));
+          const cleanup = await Promise.allSettled([() => studio?.close(), () => rollout.close(), () => evaluationJobs?.close?.(), () => platform.close()].map(close => Promise.resolve().then(close)));
           failure ||= cleanup.find(result => result.status === 'rejected')?.reason;
           try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch (error) { failure ||= error; }
         } finally {

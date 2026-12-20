@@ -75,7 +75,7 @@ Run `node --test tests/native.integration.test.mjs tests/observability.test.mjs 
 | `app/scripts/eval-pareto.mjs` | `--input`, `--mode`, `--calibration`, `--candidate-id`, `--baseline-id`, `--report` | Accuracy/cost frontier |
 | `app/scripts/eval-security.mjs` | `--mode`, `--timeout-ms`, `--report` | Boundary or live redteam |
 | `app/scripts/eval-l3.mjs` | `--dataset`, `--report` | Native pass^3 gate |
-| `npm run eval:acquisition:tcm --` | `--seed`, `--output`, `--p0-url` | [Simulated consultation](acquisition-campaign.md) with local safety rules, free model selection and optional P0 import |
+| `npm run eval:acquisition:tcm --` | `--seed`, `--knowledge`, `--output`, `--p0-url` | [Simulated consultation](acquisition-campaign.md) with local safety rules, free model selection and optional P0 import |
 | `npm run eval:acquisition:campaign --` | `--runtime`, `--harness-root`, `--agent-package`, `--seed`, `--output`, `--model`, `--p0-url` | HTTP platform collection, durable multi-user queue, a native or direct model run and sandbox receipts |
 | `npm run eval:acquisition:review --` | Run JSON path | Eight complete customer journeys derived from actual artifacts |
 | `app/eval/acquisition/diagnose.mjs` | Run JSON path, `--rubric`, `--follow`, `--resume`, `--model`, `--p0-url` | Diagnostic-only semantic review; existing results and interrupted attempts remain traceable |

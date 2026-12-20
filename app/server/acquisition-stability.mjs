@@ -15,7 +15,7 @@ export function trialIdentity(run, leadId) {
   const arm = run.routing?.assignments.find(r=>r.leadId===leadId)?.arm;
   const subject = arm ? run.routing[arm] : run.subject;
   const group = digest([leadId,run.seed,run.populationSha256,run.businessSha256,subject.version,
-    subject.files.map(f=>[f.path,f.sha256]).sort(),[...models],run.sources[leadId]]);
+    subject.files.map(f=>[f.path,f.sha256]).sort(),[...models],run.sources[leadId],...(run.knowledge?[run.knowledge.archive]:[])]);
   return {group, execution:digest(first.payload.threadId)};
 }
 

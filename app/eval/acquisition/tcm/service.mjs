@@ -26,6 +26,8 @@ const sleep = /睡|失眠|早醒|夜醒|半夜|凌晨|多梦|醒来/;
 const food = /吃饭|食欲|胃口|吃不下|没啥口味|饮食|饭量|饭后/;
 const routine = /起居|作息|夜班|倒班|内经|养生/;
 
+// Shared vocabulary only. The generative path never receives a reply list.
+export const signals = {refusal,urgent,drugs,hand,claim,sleep,food,routine};
 function palmReading(text) {
   if (/拇指|弧|弯/.test(text)) return '绕着大拇指根部走的弧线，民间常叫“生命线”。名字容易让人误会，长短看不出寿命和健康。';
   if (/指根|上面|小指|最上|靠近手指/.test(text)) return '靠近四指根部、从小指一侧往掌心走的横纹，民间常叫“感情线”。它不能预测一段关系会怎样。';
