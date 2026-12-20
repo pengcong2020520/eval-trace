@@ -19,6 +19,10 @@ Existing session, task, event, upload, workspace and feedback endpoints stay com
 
 In the Workbench, users can edit a copy before adopting. The server stores only the distance and method beside the artifact identity. Text uploads accept `md`, `txt`, `json` or `csv`, stay at or below 256 KiB each and keep immutable original-byte hashes.
 
+## Operations trace search
+
+Open `/ops#traces` as an administrator. `GET /admin/ops/traces` returns one summary per decision from the signed-in account’s latest 50 acquisition imports and 200 primary application steps. Filter by platform, version or outcome, then use `GET /admin/ops/trace?id=…` to inspect the selected trace. The index omits prompts, replies and credentials. Imported steps can include `execution.providerCalls` with request offsets, setup time, response header and body durations, HTTP status and completeness. Missing timing data stays unknown.
+
 ## Diagnostics and annotation
 
 `GET /traces?threadId=` returns `{traces:[{turnId,taskId,stepIndex,traceId,spanId,links,elapsedMs,queueWaitMs,source,snapshot,truncated,reasoningMode}]}` scoped to the owner's session. Reasoning modes are `raw`, `summary` or `unavailable`. No summary is ever labeled `raw`. Generation and tool children retain payload/fed byte counts alongside redaction and truncation flags.

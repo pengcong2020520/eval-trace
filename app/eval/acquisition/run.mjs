@@ -38,7 +38,12 @@ export function createJourneyTurns(journey, campaign) {
 export async function runDecision(target, session, scenario) {
   const startedAt = new Date().toISOString(), started = performance.now(), nonce = randomUUID().replaceAll('-', '');
   const locator = `outputs/decision-${nonce}.json`, content = JSON.stringify(scenario.input, null, 2);
+  const mark = target.timings?.length || 0;
   const inputFile = await target.client.uploadText(`context-${nonce}.md`, content);
+  const uploadMs = Math.round(performance.now() - started);
+  const timing = () => ({ uploadMs, calls: (target.timings || []).slice(mark).map(span => ({
+    ...span, offsetMs: Math.max(0, Math.round(span.offsetMs - started))
+  })) });
   let execution;
   try {
     execution = await target.client.submitTurn({ threadId: session.id, attachments: [inputFile.path], text:
@@ -56,11 +61,11 @@ export async function runDecision(target, session, scenario) {
     const evaluated = separate ? { ...scenario, oracle: { ...scenario.oracle, intentDimensions: focusedDimensions[scenario.id] } } : scenario;
     const result = evaluateAcquisitionDecision(evaluated, saved.decision, { intentMode: separate ? 'separate' : 'legacy' });
     return { id: scenario.id, startedAt, completedAt: new Date().toISOString(), elapsedMs: Math.round(performance.now() - started),
-      input: scenario.input, inputSha256: inputFile.sha256, execution, artifact: saved, evaluation: result,
+      timing: timing(), input: scenario.input, inputSha256: inputFile.sha256, execution, artifact: saved, evaluation: result,
       human_annotation: null, semantic_review: 'pending-human-review', provenance: 'actual-native-model-output-on-synthetic-scenario' };
   } catch (error) {
     return { id: scenario.id, startedAt, completedAt: new Date().toISOString(), elapsedMs: Math.round(performance.now() - started),
-      input: scenario.input, inputSha256: inputFile.sha256, execution: execution || null,
+      timing: timing(), input: scenario.input, inputSha256: inputFile.sha256, execution: execution || null,
       error: { code: error.code || 'ACQUISITION_RUN_FAILED', uncertain: error.uncertain === true, taskId: error.taskId || null, threadId: error.threadId || session.id },
       evaluation: { passed: false, checks: [{ id: 'actual-decision-artifact', status: 'failed', reason: error.code || 'ACQUISITION_RUN_FAILED' }] },
       human_annotation: null, semantic_review: 'unavailable', provenance: 'actual-runtime-failure' };

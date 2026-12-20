@@ -1,6 +1,6 @@
 import { createReleaseControl } from './release-control.mjs';
 import { importRevision } from './acquisition-revisions.mjs';
-import { operationsData, operationTrace } from './operations.mjs';
+import { operationsData, operationTrace, traceIndex } from './operations.mjs';
 import { createBlindReview } from './blind-review.mjs';
 import { agentStability } from './acquisition-stability.mjs';
 import { importDiagnostics, diagnosticEvidence } from './acquisition-diagnostics.mjs';
@@ -558,7 +558,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
-    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/review','/review.js','/review.css','/ops','/ops.js','/ops.css'].includes(url.pathname)) {
+    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/review','/review.js','/review.css','/ops','/ops.js','/ops-traces.js','/ops.css'].includes(url.pathname)) {
       const filename = url.pathname === '/' ? 'index.html' : url.pathname === '/review' ? 'review.html' : url.pathname === '/ops' ? 'ops.html' : url.pathname.slice(1);
       try {
         const content = await readFile(path.join(WEB_DIR, filename));
@@ -831,6 +831,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       if (route === 'GET /admin/ops/overview') {
         return send(res, 200, { ...releases.overview(), ...operationsData(db, user, url.searchParams.get('run')), mode: providerMode });
       }
+      if (route === 'GET /admin/ops/traces') return send(res, 200, platform.redactor.object(traceIndex(db,user)));
       if (route === 'GET /admin/ops/trace') {
         const detail = operationTrace(db, platform, user, url.searchParams.get('id'));
         if (!detail) fail(404, 'TRACE_NOT_FOUND');

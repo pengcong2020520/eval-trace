@@ -105,7 +105,7 @@ async function readCatalog(response, maxBytes, signal) {
 }
 
 /** Transparent, bounded Go egress. The official native SDK remains the Agent. */
-export function createGoProxy({ apiKey, parentKey, model = 'deepseek-v4.1-flash', upstreamBaseUrl = 'https://opencode.ai/inference/go/openai/v1', fetchImpl = globalThis.fetch, maxRequestBytes = 1048576, maxResponseBytes = 8388608, maxConcurrent = 8, timeoutMs = 60000, bodyTimeoutMs = 5000, defaultOutputTokens = 8192, maxOutputTokens = 16384, allowLoopbackForTests = false } = {}) {
+export function createGoProxy({ apiKey, parentKey, model = 'deepseek-v4.1-flash', upstreamBaseUrl = 'https://opencode.ai/inference/go/openai/v1', fetchImpl = globalThis.fetch, onTiming, maxRequestBytes = 1048576, maxResponseBytes = 8388608, maxConcurrent = 8, timeoutMs = 60000, bodyTimeoutMs = 5000, defaultOutputTokens = 8192, maxOutputTokens = 16384, allowLoopbackForTests = false } = {}) {
   strongKey(apiKey); strongKey(parentKey);
   if (apiKey === parentKey) fail('GO_KEYS_MUST_DIFFER');
   if (typeof model !== 'string' || !/^[a-zA-Z0-9_.:/-]{1,128}$/.test(model) || model === apiKey || model === parentKey) fail('GO_MODEL_INVALID');
@@ -128,7 +128,9 @@ export function createGoProxy({ apiKey, parentKey, model = 'deepseek-v4.1-flash'
     const timeout = setTimeout(() => controller.abort(), timeoutMs); timeout.unref();
     const disconnect = () => { if (!response.writableEnded) controller.abort(); };
     response.once('close', disconnect);
-    let outbound;
+    // A worker handles one decision at a time. Never record URLs, headers or content.
+    let outbound, sent, received;
+    const began = performance.now();
     try {
       if (catalog) {
         if (request.headers['transfer-encoding'] || Number(request.headers['content-length']) > 0) fail('GO_GET_BODY_DENIED');
@@ -161,7 +163,9 @@ export function createGoProxy({ apiKey, parentKey, model = 'deepseek-v4.1-flash'
       if (!responses && input.max_tokens === undefined && input.max_completion_tokens === undefined) input.max_tokens = defaultOutputTokens;
       const serialized = JSON.stringify(input);
       if (Buffer.byteLength(serialized) > maxRequestBytes) fail('GO_BODY_TOO_LARGE', 413);
+      sent = performance.now();
       outbound = await fetchImpl(upstream + route.slice(3), { method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: input.stream ? 'text/event-stream' : 'application/json', 'accept-encoding': 'identity', ...tracing }, body: serialized, signal: controller.signal, redirect: 'manual' });
+      received = performance.now();
       if (!outbound.ok) {
         await outbound.body?.cancel().catch(() => {});
         const status = outbound.status >= 400 && outbound.status <= 599 ? outbound.status : 502;
@@ -189,6 +193,13 @@ export function createGoProxy({ apiKey, parentKey, model = 'deepseek-v4.1-flash'
       const code = known ? error.code : interrupted ? 'GO_UPSTREAM_TIMEOUT' : 'GO_UPSTREAM_FAILED';
       if (response.headersSent) response.destroy(); else json(response, known ? error.status || 502 : code === 'GO_UPSTREAM_TIMEOUT' ? 504 : 502, code);
     } finally {
+      if (sent !== undefined && onTiming) {
+        const end = performance.now();
+        onTiming({ offsetMs: began, setupMs: Math.round(sent - began),
+          headersMs: received === undefined ? null : Math.round(received - sent),
+          bodyMs: received === undefined ? null : Math.round(end - received),
+          totalMs: Math.round(end - began), status: outbound?.status ?? null, complete: response.writableEnded });
+      }
       clearTimeout(timeout); response.off('close', disconnect); controllers.delete(controller);
       if (outbound?.body && !outbound.body.locked) await outbound.body.cancel().catch(() => {});
     }

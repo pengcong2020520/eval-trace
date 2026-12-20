@@ -1,4 +1,6 @@
-import { courseChecks } from '../eval/acquisition/campaign/quality.mjs';
+import { DIRECT_SOURCE, expandDecision, draftIssue } from '../eval/acquisition/campaign/direct.mjs';
+import { FREE_MODEL } from '../eval/acquisition/models.mjs';
+import { courseChecks, openingPolicy } from '../eval/acquisition/campaign/quality.mjs';
 import { validateRouting } from '../eval/acquisition/campaign/routing.mjs';
 import { recordBatch, ensureBatchSchema } from './acquisition-batches.mjs';
 import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
@@ -49,9 +51,29 @@ function verifyEvents(report, ids) {
   return known;
 }
 
+// Only retain numeric spans. The proxy never supplies prompts, header values,
+// model reasoning or credentials to the operations console.
+function providerCalls(m) {
+  if (m.timing===undefined) return null;
+  const calls = m.timing?.calls;
+  const valid = value=>Number.isSafeInteger(value) && value>=0;
+  requireValid(Array.isArray(calls) && calls.length<=128 && valid(m.elapsedMs));
+  return calls.map(({offsetMs,setupMs,headersMs,bodyMs,totalMs,status,complete})=>{
+    requireValid([offsetMs,setupMs,totalMs].every(valid) && [headersMs,bodyMs].every(v=>v===null || valid(v)) &&
+      offsetMs+totalMs <= m.elapsedMs+2 && (status===null || Number.isInteger(status) && status>=100 && status<=599) &&
+      typeof complete==='boolean' && (headersMs===null || bodyMs===null || Math.abs(setupMs+headersMs+bodyMs-totalMs)<=2));
+    return {offsetMs,setupMs,headersMs,bodyMs,totalMs,status,complete};
+  });
+}
+
 function prepare(report) {
+  const direct = report.source===DIRECT_SOURCE;
+  const receipts = new Set();
+  if (direct) requireValid(!report.routing && openingPolicy(report.subject.version) && report.targets.length===4 &&
+    report.targets.every(t=>t.runtime==='opencode-responses' && t.upstreamModel===FREE_MODEL && t.agentVersion===report.subject.version) &&
+    report.modelRequests===report.turns.reduce((sum,t)=>sum+t.model.timing.calls.length,0));
   requireValid(report.status === 'completed' && /^campaign-[\w-]{1,110}$/.test(report.runId) &&
-    report.source === 'real-native-codex-with-independent-simulated-platform-users' &&
+    (direct || report.source === 'real-native-codex-with-independent-simulated-platform-users') &&
     typeof report.seed === 'string' && report.seed.length <= 256 && typeof report.subject.version === 'string' &&
     Array.isArray(report.evaluation.people) && report.evaluation.chainVerified === true && report.collectionReplay.idempotent === true &&
     Array.isArray(report.turns) && Array.isArray(report.jobs) && Array.isArray(report.events));
@@ -80,7 +102,8 @@ function prepare(report) {
     if (!person.passed || !person.checks?.length || person.checks.some(c => c.passed !== true)) reasons.add('campaign_goal_failed');
     const checks = terminalChecks(events,id);
     const natural = report.seed.startsWith('natural-v2:');
-    if (natural) checks.push(...courseChecks(posts,events));
+    const version = exposure?.version || report.subject.version;
+    if (natural || openingPolicy(version)) checks.push(...courseChecks(posts,events,version));
     for (const check of checks) if (!check.passed) reasons.add(check.id);
     let thread;
     const steps = turns.map(t => {
@@ -95,6 +118,16 @@ function prepare(report) {
           event.payload.artifactSha256 === m.artifact.sha256 && /^[0-9a-f]{64}$/.test(m.artifact.sha256) &&
           m.execution.artifacts.some(a => a.locator === m.artifact.locator && a.revision === m.artifact.sha256));
         requireValid(event.payload.nativeTaskId === m.execution.taskId);
+        if (direct) {
+          const receipt = m.execution.receipt;
+          requireValid(receipt.status==='passed' && receipt.model===FREE_MODEL && receipt.cashCostUsd===0 &&
+            m.execution.turnId && m.execution.turnId===receipt.apiId && !receipts.has(receipt.apiId) &&
+            m.timing.calls.length===1+m.rejected.length && m.rejected.length<=1 &&
+            m.timing.calls.every(c=>c.complete && c.status===200) && !m.execution.tools.length &&
+            digest(m.artifact.decision)===m.artifact.sha256 && !draftIssue(m.input,m.artifact.decision) &&
+            digest(expandDecision(m.input,JSON.parse(m.execution.reply)))===m.artifact.sha256);
+          receipts.add(receipt.apiId);
+        }
         if (thread && thread !== m.execution.threadId) reasons.add('session_mismatch');
         thread = m.execution.threadId;
       }
@@ -108,6 +141,7 @@ function prepare(report) {
         turnId:m.execution?.turnId ?? null, inputSha256:start.payload.inputSha256,
         completedAt:Number.isFinite(Date.parse(m.completedAt)) ? m.completedAt : null, reviewRequired:m.execution?.reviewRequired === true,
         elapsedMs:Number.isFinite(m.elapsedMs) && m.elapsedMs>=0 ? m.elapsedMs : null,
+        providerCalls:providerCalls(m),runtime:direct?'opencode-responses':'native',
         tools:(m.execution?.tools || []).map(tool=>({name:tool.name,status:tool.status})),
       };
       return { eventId:t.decidedEvent, at:t.at, execution, action:m.artifact?.decision?.next_action?.type,

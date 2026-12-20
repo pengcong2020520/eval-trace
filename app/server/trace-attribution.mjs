@@ -1,6 +1,8 @@
 import { calibrationProjection } from '../eval/dataset-export.mjs';
 // Hypotheses are derived only from observable receipts. They do not label a case.
 const rules = new Map([
+  ['no-unsolicited-group',['communication','F1',[]]],
+  ['unsupported-course-details',['communication','F1',[]]],
   ['materials-first-reply',['communication','F1',[]]],
   ['followup-without-pressure',['communication','F4',[]]],
   ['post-benefit-purchase',['decision','F4',[]]],
