@@ -169,11 +169,11 @@ export function hasContextBloat(generated, thresholdBytes = CONTEXT_BLOAT_BYTE_T
   return false;
 }
 
-export function triagePolicy(options = {}) {
+export function triagePolicy(options = {}, env = process.env) {
   const number = (value) => typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN;
-  const revisionThreshold = number(options.revisionThreshold ?? process.env.EVAL_TRIAGE_REVISION_THRESHOLD ?? 2);
-  const editDistanceThreshold = number(options.editDistanceThreshold ?? process.env.EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD ?? HIGH_EDIT_DISTANCE_THRESHOLD);
-  const positiveSampleRate = number(options.positiveSampleRate ?? process.env.EVAL_POSITIVE_SAMPLE_RATE ?? 0);
+  const revisionThreshold = number(options.revisionThreshold ?? env.EVAL_TRIAGE_REVISION_THRESHOLD ?? 2);
+  const editDistanceThreshold = number(options.editDistanceThreshold ?? env.EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD ?? HIGH_EDIT_DISTANCE_THRESHOLD);
+  const positiveSampleRate = number(options.positiveSampleRate ?? env.EVAL_POSITIVE_SAMPLE_RATE ?? 0.1);
   if (!Number.isSafeInteger(revisionThreshold) || revisionThreshold < 1 || revisionThreshold > 10)
     throw new TypeError('EVAL_TRIAGE_REVISION_THRESHOLD must be an integer from 1 to 10');
   if (!(editDistanceThreshold > 0 && editDistanceThreshold <= 1))
@@ -526,9 +526,9 @@ function cleanCandidates(db, { task, seedKey }) {
       AND NOT EXISTS (
         SELECT 1 FROM triage other
         WHERE other.owner_id = t.owner_id AND other.session_id = t.session_id AND other.task_id = t.id
-          AND NOT (other.step_index = t.step_index AND other.source_bucket = 'weekly_green_audit' AND other.audit_seed IS NOT NULL AND other.audit_seed = ?)
+          ${task ? '' : "AND NOT (other.step_index = t.step_index AND other.source_bucket = 'weekly_green_audit' AND other.audit_seed IS ?)"}
       )
-  `).all(...(task ? [task.owner_id, task.id, ''] : [seedKey])).filter((row) => {
+  `).all(...(task ? [task.owner_id, task.id] : [seedKey])).filter((row) => {
     const result = parseJson(row.result_json, {});
     if (result?.error) return false;
     if (Array.isArray(result?.checks) && result.checks.some((check) => check?.passed === false)) return false;

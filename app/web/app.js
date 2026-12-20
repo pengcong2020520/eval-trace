@@ -652,7 +652,11 @@ function renderTriageSummary(summary) {
   const byBucket = q.byBucket || {};
   if ($('funnel-tier2-count')) $('funnel-tier2-count').textContent = String(byBucket.anomaly_funnel ?? 0);
   if ($('funnel-tier2-detail')) $('funnel-tier2-detail').textContent = t('triage.tier2Detail', { pending: q.pending ?? 0, annotated: q.annotated ?? 0 });
-  if ($('funnel-tier3-count')) $('funnel-tier3-count').textContent = String((byBucket.weekly_green_audit ?? 0) + (byBucket.stratified_positive_sample ?? 0));
+  const auto = byBucket.stratified_positive_sample ?? 0, manual = byBucket.weekly_green_audit ?? 0;
+  $('funnel-tier3-count').textContent = String(auto + manual);
+  $('sampling-policy').textContent = summary.policy ? t('triage.samplingPolicy', {
+    rate: Number((summary.policy.positiveSampleRate * 100).toFixed(4)), auto, manual,
+  }) : '';
 }
 
 function renderQueueAndDataset() {

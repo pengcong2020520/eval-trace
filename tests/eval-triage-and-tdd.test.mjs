@@ -31,7 +31,7 @@ function makeProvider(generateImpl) {
   };
 }
 
-async function setup(t, provider = makeProvider(), triage) {
+async function setup(t, provider = makeProvider(), triage = { positiveSampleRate: 0 }) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-triage-tdd-'));
   const app = createApplication({ dataDir, provider, triage });
   await app.listen();
@@ -671,6 +671,10 @@ test('verifyCaseRedGreen and POST /admin/cases/verify-tdd catch weak assertions,
 });
 
 test('Triage validates its policy and reproducibly samples inside each stratum', () => {
+  assert.deepEqual(triagePolicy({}, {}), { revisionThreshold: 2, editDistanceThreshold: 0.30, positiveSampleRate: 0.10 });
+  const env = { EVAL_TRIAGE_REVISION_THRESHOLD: '3', EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD: '0.55', EVAL_POSITIVE_SAMPLE_RATE: '0.2' };
+  assert.deepEqual(triagePolicy({}, env), { revisionThreshold: 3, editDistanceThreshold: 0.55, positiveSampleRate: 0.2 });
+  assert.equal(triagePolicy({ positiveSampleRate: 0 }, env).positiveSampleRate, 0);
   for (const setting of [{ revisionThreshold: 0 }, { revisionThreshold: 11 }, { revisionThreshold: 2.5 },
     { editDistanceThreshold: 0 }, { editDistanceThreshold: 1.1 }, { positiveSampleRate: -1 },
     { positiveSampleRate: 1.01 }, { positiveSampleRate: ' ' }, { positiveSampleRate: true }]) {

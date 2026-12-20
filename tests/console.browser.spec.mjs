@@ -488,6 +488,7 @@ test('Diagnostics displays context bloat badges, saturation funnel, and 1-click 
     await page.getByTestId('queue-sort').selectOption('priority');
     expect((await priorityReq).status()).toBe(200);
 
+    await expect(page.locator('#sampling-policy')).toContainText('10% per stratum');
     const sampleResp = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/triage/sample-green' && res.request().method() === 'POST');
     await page.getByTestId('sample-green-btn').click();
     expect((await sampleResp).status()).toBe(200);
