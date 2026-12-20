@@ -1,5 +1,8 @@
 import http from 'node:http';
 import { claimApplicationLock } from './application-lock.mjs';
+import {
+  ensureAcquisitionSchema, importAcquisition, acquisitionReceipt, acquisitionContext, sampleAcquisition
+} from './acquisition.mjs';
 import { createEvaluationJobs } from './evaluation-jobs.mjs';
 import { createControlPlane } from './control-plane.mjs';
 import { validateSliceMetadata } from '../eval/dataset.mjs';
@@ -152,6 +155,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       DROP TABLE triage_copy; DROP TABLE cases_copy; COMMIT; PRAGMA foreign_keys=ON;`);
   }
   ensureTriageSchema(db);
+  ensureAcquisitionSchema(db);
   ensureRolloutSchema(db);
   ensureComparisonSchema(db);
   ensureRealVideoSchema(db);
@@ -807,6 +811,20 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /admin/ab-metrics') { requireAdmin(user); return send(res, 200, rollout.abMetrics()); }
     if (route === 'POST /admin/ab-metrics/simulate') { requireAdmin(user); return send(res, 200, rollout.simulate(await body(req))); }
+    if (route === 'POST /admin/acquisition/runs') {
+      requireAdmin(user);
+      const raw = await body(req,true,MAX_IMPORT_BYTES);
+      const receipt = transaction(() => {
+        const result = importAcquisition(db,raw,user.id,policy,platform.redactor);
+        if (!result.duplicate) platform.audit(user.id,'acquisition_imported',{runId:result.runId,sha256:result.sha256});
+        return result;
+      });
+      return send(res,receipt.duplicate ? 200 : 201,receipt);
+    }
+    if (route.startsWith('GET /admin/acquisition/runs/')) {
+      requireAdmin(user);
+      return send(res,200,acquisitionReceipt(db,url.pathname.slice('/admin/acquisition/runs/'.length),user.id));
+    }
     if (route === 'GET /admin/queue') {
       requireAdmin(user);
       const items = all('SELECT * FROM triage ORDER BY created_ms,rowid').map(formatTriageItem);
@@ -847,13 +865,15 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const sourceTurn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
       const sourceTurnResult = parse(sourceTurn?.result_json, {});
       const comparisonContext = item.source_bucket === 'comparison_review' ? getComparisonTriageContext(db, item) : null;
-      const capturedInput = sourceTurnResult.input || (task ? { text: task.prompt, revision: task.revision, attachments: parse(task.attachments_json, []) } : { text: comparisonContext?.prompt || comparisonContext?.caseTitle || item.task_id, revision: '', attachments: [] });
+      const acquisition = acquisitionContext(db, item);
+      const capturedInput = acquisition ? {text:acquisition.input,revision:'',attachments:[]} : sourceTurnResult.input || (task ? { text: task.prompt, revision: task.revision, attachments: parse(task.attachments_json, []) } : { text: comparisonContext?.prompt || comparisonContext?.caseTitle || item.task_id, revision: '', attachments: [] });
       const createdAt = Date.now();
       const reviewedCase = { id: `${targetDataset}-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
         sourceBucket: item.source_bucket, ...(item.sampling_json ? { sampling: parse(item.sampling_json) } : {}),
-        candidateOutput: sourceTurnResult.reply || sourceTurnResult.rejectedOutput || comparisonContext?.candidateOutput || comparisonContext?.baselineOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date(createdAt).toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review, ...slices,
+        candidateOutput: acquisition?.output || sourceTurnResult.reply || sourceTurnResult.rejectedOutput || comparisonContext?.candidateOutput || comparisonContext?.baselineOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date(createdAt).toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review, ...slices,
         ...(reviewMode === 'convergent' ? { addedNewCategory, modifiedCategoryBoundary } : {}),
-        tddStatus: 'unverified', annotatorId:user.id, input: capturedInput, createdAt, evidence: providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':providerMode==='external'?'authenticated-annotation-on-external-agent':'authenticated-annotation-on-live-model' };
+        tddStatus: 'unverified', annotatorId:user.id, input: capturedInput, createdAt, evidence: acquisition?.source || (providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':providerMode==='external'?'authenticated-annotation-on-external-agent':'authenticated-annotation-on-live-model'),
+        ...(acquisition ? {acquisition:{runId:acquisition.runId,leadId:acquisition.leadId,traceId:item.trace_id}} : {}) };
       transaction(() => {
         run('INSERT INTO cases(id,queue_id,content_hash,case_json,tdd_status) VALUES(?,?,?,?,?)', reviewedCase.id, item.id, contentHash, json(reviewedCase), 'unverified');
         run("UPDATE triage SET status='annotated',updated_ms=? WHERE id=?", createdAt, item.id);
@@ -894,6 +914,11 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const task=q('SELECT * FROM tasks WHERE owner_id=? AND id=?',item.owner_id,item.task_id);
       const turn=q('SELECT * FROM turns WHERE trace_id=?',item.trace_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
       const turnResult = parse(turn?.result_json, {});
+      const acquisition = acquisitionContext(db,item);
+      if (acquisition) return send(res,200,{item:platform.redactor.object({
+        ...formatTriageItem(item), input:{text:acquisition.input,revision:'',attachments:[]},
+        output:acquisition.output,source:acquisition.source,snapshot:null,acquisition
+      })});
       const adoption = turnResult.artifacts?.length && q(
         'SELECT distance AS editDistance,method AS editDistanceMethod FROM artifact_adoptions WHERE owner_id=? AND task_id=? AND path=?',
         item.owner_id, item.task_id, turnResult.artifacts[0].path);
@@ -928,7 +953,8 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         || (typeof seed === 'string' && seed.trim().length > 0 && seed.length <= 128);
       if (!validSeed) fail(400, 'INVALID_REQUEST', 'seed must be a safe integer or nonempty string up to 128 characters.');
       const sampled = transaction(() => {
-        const result = sampleGreenBaseline(db, { count, seed });
+        const result = input.acquisitionRunId === undefined ? sampleGreenBaseline(db, { count, seed })
+          : sampleAcquisition(db,string(input.acquisitionRunId,'acquisitionRunId',128),user.id,{count,seed});
         platform.audit(user.id, 'green_baseline_sampled', { count, seed: String(seed), sampledCount: result.sampledCount, alreadyQueuedCount: result.alreadyQueuedCount });
         return result;
       });

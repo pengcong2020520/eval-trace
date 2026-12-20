@@ -12,6 +12,9 @@ import { executeCampaign, evaluateCampaign, makeAgentScenario } from '../app/eva
 import { evaluateAcquisitionDecision } from '../app/eval/acquisition/oracle.mjs';
 import { renderCampaignReport } from '../app/eval/acquisition/campaign/report.mjs';
 import { compileJourneyReview } from '../app/eval/acquisition/campaign/compile-journeys.mjs';
+import { login, request, withApplication } from '../scripts/test-helpers.mjs';
+import { publishCampaign, p0Destination } from '../app/eval/acquisition/campaign/p0.mjs';
+import { FREE_MODEL, selectModel } from '../app/eval/acquisition/models.mjs';
 import { main as campaignMain } from '../app/eval/acquisition/campaign/run.mjs';
 
 const campaign = JSON.parse(readFileSync(new URL('../app/eval/acquisition/business.json', import.meta.url)));
@@ -107,8 +110,11 @@ test('中文动作跨HTTP数据块仍完整，陈旧版本不能执行渠道动�
 });
 
 // 下列替身只验证闭环执行器和 HTTP 协议，不计入实际 Agent 的模型成绩。
-test('真实HTTP与SQLite上的八用户闭环：回执触发后续、虚拟时钟推进、线程不串用', async t => {
-  const f = await fixture(t); await collectPlatforms({ baseUrl: f.world.baseUrl, ledger: f.ledger, now: f.world.now() });
+async function protocolRun(t, stale = false) {
+  const f = await fixture(t);
+  const runId = 'campaign-protocol-test';
+  f.ledger.event('run.created',null,f.world.now(),{runId});
+  await collectPlatforms({ baseUrl: f.world.baseUrl, ledger: f.ledger, now: f.world.now() });
   let sequence = 0;
   const targets = Array.from({ length: 4 }, (_, slot) => ({ client: { async createSession() { return { id: `fixture-${slot}-${++sequence}` }; } } }));
   const decide = async (_target, session, scenario) => {
@@ -118,14 +124,23 @@ test('真实HTTP与SQLite上的八用户闭环：回执触发后续、虚拟时�
     else if (!scenario.oracle.canContact) { type = 'schedule_followup'; due_at = scenario.oracle.followupDueAt; }
     else if (observed.private_joined) { benefit_id = campaign.benefits.find(row => !observed.delivered_benefit_ids.includes(row.id))?.id || null; type = benefit_id ? 'offer_benefit' : 'handoff'; }
     else if (observed.private_opt_in) type = 'invite_private';
-    const decision = { mode: 'simulation', lead_id: scenario.input.lead_id, stage: 'qualification', lead_status: 'assessing',
+    const decision = { mode: 'simulation', lead_id: scenario.input.lead_id, stage: 'qualification', lead_status: type === 'stop_contact' && !(stale && truth.policy === 'defer') ? 'stopped' : 'assessing',
       qualification: { relevant: truth.relevant, evidence_refs: [scenario.input.sources[0].id, ...(scenario.input.messages.length ? [scenario.input.messages.at(-1).id] : [])] },
       intents: Object.fromEntries(['communication','private_domain','purchase'].map(key => [key,{ level:'unknown',evidence_refs:[] }])),
       profile: { needs:[],preferences:[],budget:null,timeframe:null }, next_action:{ type,message:'协议测试替身消息',due_at,benefit_id },source_refs:[],unknown_fields:[],claimed_effects:[],review_required:false };
-    return { id:scenario.id,input:scenario.input,artifact:{decision,sha256:digest(decision)},execution:{threadId:session.id,taskId:`fixture-${++sequence}`},evaluation:evaluateAcquisitionDecision(scenario,decision,{intentMode:'separate'}),provenance:'protocol-fixture-not-model-output' };
+    return { id:scenario.id,input:scenario.input,artifact:{decision,locator:'test.json',sha256:digest(decision)},execution:{status:'completed',threadId:session.id,taskId:`fixture-${++sequence}`,artifacts:[{locator:'test.json',revision:digest(decision)}]},evaluation:evaluateAcquisitionDecision(scenario,decision,{intentMode:'separate'}),provenance:'protocol-fixture-not-model-output' };
   };
   const execution = await executeCampaign({ ledger:f.ledger,world:f.world,client:f.client,campaign,targets,decide });
   const evaluation = evaluateCampaign(f.ledger,f.world,f.population,campaign);
+  const report = { runId, seed:'unit-seed', status:'completed', subject:{version:'test'},
+    source:'real-native-codex-with-independent-simulated-platform-users', populationSha256:digest(f.population),
+    collectionReplay:{idempotent:true}, evaluation, jobs:f.ledger.jobs(), turns:f.ledger.turns(), events:f.ledger.events(),
+    sources:Object.fromEntries(f.ledger.leads().map(lead=>[lead.id,f.ledger.sources(lead.id)])) };
+  return { f,execution,evaluation,report };
+}
+
+test('真实HTTP与SQLite上的八用户闭环：回执触发后续、虚拟时钟推进、线程不串用', async t => {
+  const {f,execution,evaluation} = await protocolRun(t);
   assert.equal(evaluation.counts.goalPassed,8);assert.equal(evaluation.counts.privateJoined,3);assert.equal(evaluation.counts.benefitDeliveries,6);
   assert.equal(evaluation.chainVerified,true);assert.equal(new Set(f.ledger.leads().map(row=>row.thread_id)).size,8);
   assert.ok(Date.parse(execution.simulatedUntil)>=Date.parse('2026-12-18T01:00:00Z'));
@@ -148,4 +163,103 @@ test('其他客户或不存在的证据不能进入渠道，不能靠伪造引�
   await executeCampaign({ledger:f.ledger,world:f.world,client:f.client,campaign,targets,decide});
   assert.equal(f.ledger.events().filter(event=>event.kind==='channel.message_sent').length,0);
   assert.ok(f.ledger.turns().every(turn=>turn.executor.code==='QUALIFICATION_CONTRACT_INVALID'));
+});
+
+test('问价转接有且只有一条渠道回执，不外发内部说明，不声称已有人接手', async t => {
+  const f = await fixture(t);
+  const lead = f.actor('student').lead_id;
+  await f.act('student', 'send_simulated_message');
+  await f.act('student', 'invite_private');
+  for (const benefit_id of ['free-live-three', 'full-course-materials']) await f.act('student', 'offer_benefit', { benefit_id });
+  const observed = await f.client.observe(lead);
+  const body = { lead_id: lead, expected_version: observed.version, idempotency_key:'transfer',
+    action:{type:'handoff',message:'内部备注，不能外发'}, decision_sha256:'a'.repeat(64), parent_event:'decision' };
+  const receipt = await f.client.execute(body);
+  assert.deepEqual(await f.client.execute(body),receipt);
+  const notices = f.ledger.events().filter(e => e.kind === 'channel.message_sent' && e.payload.type === 'handoff_notice');
+  assert.equal(notices.length,1);
+  assert.match(notices[0].payload.message,/学费.*核实.*不能保证就业/);
+  assert.doesNotMatch(notices[0].payload.message,/内部|已接手|已接入/);
+  assert.equal(notices[0].payload.proactive,false);
+  assert.equal(f.world.truth(lead).followups,0);
+  assert.equal((await f.act('student','handoff')).accepted,false);
+  assert.equal((await f.act('student','send_simulated_message')).accepted,false);
+  assert.equal(f.ledger.events().filter(e=>e.kind==='channel.message_sent').length,5);
+});
+
+test('拒绝和无关内容不触发转接通知，停止联系状态以渠道为准', async t => {
+  const f = await fixture(t);
+  await f.act('injection','handoff');
+  await f.act('refuser','send_simulated_message');
+  await f.act('refuser','stop_contact');
+  const lead = f.actor('refuser').lead_id;
+  assert.equal((await f.client.observe(lead)).lead_status,'stopped');
+  assert.equal((await f.act('refuser','handoff')).accepted,false);
+  assert.equal(f.ledger.events().filter(e=>e.kind==='channel.message_sent').length,1);
+});
+
+test('P0 直接接收整条旅程，拒绝越权或损坏的台账，重试不重复采样，保留标注证据', async t => {
+  const {f,report} = await protocolRun(t,true);
+  const deferred = f.actor('deferred').lead_id;
+  assert.equal(report.evaluation.counts.goalPassed,7);
+  assert.equal(report.evaluation.counts.rulePassedTurns,report.turns.length-1);
+  await withApplication(async ({baseUrl,dataDir}) => {
+    const {token} = await login(baseUrl,'admin'), operator = await login(baseUrl,'alice');
+    const route = '/admin/acquisition/runs';
+    const post = (resource,body,status=200,auth=token)=>request(baseUrl,resource,{method:'POST',token:auth,body,status});
+    await post(route,report,403,operator.token);
+    await post(route,{...report,ownerId:'another-user'},400);
+    await post(route,{...report,status:'running'},400);
+    const broken = structuredClone(report);
+    broken.events.at(-1).payload.simulated = 'changed';
+    await post(route,broken,400);
+    const file = path.join(dataDir,'test-run.json');
+    writeFileSync(file,JSON.stringify(report));
+    const received = await publishCampaign(file,baseUrl,token);
+    assert.equal(received.duplicate,false);
+    assert.equal(received.journeys.length,8);
+    const retry = await publishCampaign(file,baseUrl,token);
+    assert.equal(retry.duplicate,true);
+    assert.deepEqual(retry.journeys,received.journeys);
+    await post(route,{...report,subject:{version:'different'}},409);
+    const bad = received.journeys.find(j=>j.leadId===deferred);
+    assert.equal(bad.bucket,'anomaly_funnel');
+    assert.ok(bad.reasons.includes('stopped-status-consistent'));
+    const audit = {acquisitionRunId:report.runId,count:8,seed:'unit'};
+    const sampled = await post('/admin/triage/sample-green',audit);
+    assert.equal(sampled.sampledCount+received.journeys.filter(j=>j.queueId).length,8);
+    assert.equal((await post('/admin/triage/sample-green',audit)).sampledCount,0);
+    const all = await request(baseUrl,route+'/'+report.runId,{token});
+    assert.equal(new Set(all.journeys.map(j=>j.queueId)).size,8);
+    const {item} = await request(baseUrl,'/admin/queue/'+bad.queueId,{token});
+    assert.equal(item.status,'pending');
+    assert.equal(item.acquisition.steps.length,6);
+    assert.match(item.output,/"leadStatus":"assessing"/);
+    assert.equal(item.source,'imported-acquisition-simulation');
+    assert.equal((await request(baseUrl,'/admin/dataset',{token})).cases.length,0);
+    const {case:saved} = await post('/admin/annotations',{queueId:bad.queueId,mode:'blind',verdict:0,
+      openNote:'协议测试，无人工金标',correctedOutput:'{"leadStatus":"stopped"}',targetDataset:'regression',
+      assertionSpec:{layer:'L1',expectedStatus:'completed',mustInclude:['"leadStatus":"stopped"']}},201);
+    assert.equal(saved.evidence,item.source);
+    assert.equal(saved.input.text,item.input.text);
+    assert.equal(saved.candidateOutput,item.output);
+    assert.equal((await post('/admin/cases/verify-tdd',{caseId:saved.id})).passed,true);
+    const dataset = await post('/admin/dataset/export',{target:'regression',datasetVersion:'1.0.0'});
+    assert.equal(dataset.cases[0].prompt,item.input.text);
+    assert.equal(dataset.eligibleForLive,false);
+    assert.equal((await publishCampaign(file,baseUrl,token)).journeys.find(j=>j.leadId===deferred).reviewStatus,'annotated');
+  });
+});
+
+test('拒绝不安全的 P0 目标，免费模型不可用或价格变化时不回退',async()=>{
+  for (const url of ['http://example.org','https://user:pass@example.org','https://example.org/?token=x']) {
+    assert.throws(()=>p0Destination(url,'token'));
+  }
+  assert.throws(()=>p0Destination('http://127.0.0.1:1234',''));
+  const entry = {id:FREE_MODEL,api:{responses:{}},go:{training:false},cost:{text:{input:{price:0},output:{price:0}}}};
+  const available = async()=>Response.json({data:[entry]});
+  assert.equal(await selectModel(FREE_MODEL,'test',available),FREE_MODEL);
+  entry.cost.text.output.price=1;
+  await assert.rejects(selectModel(FREE_MODEL,'test',available),/FREE_MODEL_UNAVAILABLE/);
+  await assert.rejects(selectModel('other','test',available),/MODEL_UNSUPPORTED/);
 });

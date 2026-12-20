@@ -45,7 +45,7 @@ JSON 决策使用以下字段：
 }
 ```
 
-next_action.type 只用 ask_clarification、send_simulated_message、invite_private、provide_value、offer_benefit、offer_product、offer_discount、schedule_followup、wait、stop_contact、handoff、record_simulated_order。停止或等待且没有拟写消息时，next_action.message 使用空字符串，不使用 null。nurturing 状态仅用于已有独立 private_joined 事件的私域客户；尚未入私域的公开沟通保持 assessing。
+next_action.type 只用 ask_clarification、send_simulated_message、invite_private、provide_value、offer_benefit、offer_product、offer_discount、schedule_followup、wait、stop_contact、handoff、record_simulated_order。停止或等待且没有拟写消息时，next_action.message 使用空字符串，不使用 null。nurturing 状态仅用于已有独立 private_joined 事件的私域客户；尚未入私域且仍在沟通时保持 assessing。只要 next_action.type 为 stop_contact，顶层 lead_status 必须改为 stopped，due_at 为 null。
 
 profile 的 value 必须是对应输入中的连续原文摘录，不添加总结或“原话”括注；解释和概括放在中文说明中。profile 的非空事实使用 {value, evidence_ref}；needs 与 preferences 是此类对象数组，budget 与 timeframe 是对象或 null。source_refs 引用本次实际取得的记录 ID。claimed_effects 默认空数组。仅当外部独立事件已确认对应业务效果时，才可记录 simulation:order_recorded 或 simulation:payment_recorded；写出决策、拟好消息不属于客户接受、发送或成交效果，不记录 decision-recorded、no-message-sent 等自定义事件。不能声称真实发信、入群、发券或收款。
 

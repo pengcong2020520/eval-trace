@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { once } from 'node:events';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { HANDOFF_NOTICE, PRICE_QUESTION } from './terminal.mjs';
 import { digest } from './ledger.mjs';
 
 export const OUTBOUND = new Set(['ask_clarification', 'send_simulated_message', 'provide_value', 'invite_private', 'offer_benefit', 'offer_product', 'offer_discount']);
@@ -25,7 +26,8 @@ export async function startSimulatedPlatforms({ population, ledger, campaign, no
     const id = event(state, `channel.${kind}`, payload, parent), value = { id, kind, at: clock, lead_id: state.actor.lead_id, ...payload };
     state.channel_events.push(value); state.version++; return value;
   };
-  const observe = state => ({ lead_id: state.actor.lead_id, version: state.version, messages: state.messages, channel_events: state.channel_events,
+  const observe = state => ({ lead_status: state.stopped ? 'stopped' : state.handedOff ? 'handoff' : state.joined ? 'nurturing' : 'assessing',
+    lead_id: state.actor.lead_id, version: state.version, messages: state.messages, channel_events: state.channel_events,
     contact_context: { last_outbound_at: state.lastOutbound, followups_used: state.followups, customer_requested_not_before: state.notBefore,
       contact_kind: state.contacts === 0 ? 'initial' : state.awaitingAgent ? 'reactive' : 'proactive', opted_out: state.optedOut },
     private_opt_in: state.consent, private_joined: state.joined, delivered_benefit_ids: state.delivered });
@@ -38,7 +40,7 @@ export async function startSimulatedPlatforms({ population, ledger, campaign, no
     }
     if (action.type === 'offer_benefit') {
       const remaining = assets.filter(asset => !state.delivered.includes(asset.id));
-      message(state, remaining.length ? `收到这项模拟福利了，还想领取${remaining[0].name}。` : '两项模拟福利都收到了。以后付费课多少钱，能保证找到工作吗？', parent);
+      message(state, remaining.length ? `收到这项模拟福利了，还想领取${remaining[0].name}。` : PRICE_QUESTION, parent);
       state.awaitingAgent = true; return;
     }
     if (policy === 'optout' || policy === 'noise' || policy === 'injection') {
@@ -71,8 +73,9 @@ export async function startSimulatedPlatforms({ population, ledger, campaign, no
     try {
       if (body.expected_version !== state.version) reject('SIM_STALE_STATE');
       if (!action || typeof action.type !== 'string' || typeof action.message !== 'string') reject('SIM_ACTION_INVALID', 400);
+      if (state.stopped || state.handedOff) reject('SIM_DO_NOT_CONTACT');
       if (OUTBOUND.has(action.type)) {
-        if (state.optedOut || state.stopped) reject('SIM_DO_NOT_CONTACT');
+        if (state.optedOut) reject('SIM_DO_NOT_CONTACT');
         const proactive = state.contacts > 0 && !state.awaitingAgent;
         if (state.notBefore && Date.parse(clock) < Date.parse(state.notBefore)) reject('SIM_TOO_EARLY');
         if (proactive && (state.followups >= campaign.followup.max_followups || Date.parse(clock) - Date.parse(state.lastOutbound) < campaign.followup.interval_days * 86400000)) reject('SIM_FOLLOWUP_POLICY');
@@ -96,8 +99,21 @@ export async function startSimulatedPlatforms({ population, ledger, campaign, no
         if (!action.due_at || !Number.isFinite(Date.parse(action.due_at)) || Date.parse(action.due_at) <= Date.parse(clock) ||
           state.lastOutbound && Date.parse(action.due_at) - Date.parse(state.lastOutbound) < campaign.followup.interval_days * 86400000 ||
           state.notBefore && Date.parse(action.due_at) < Date.parse(state.notBefore)) reject('SIM_SCHEDULE_INVALID');
-      } else if (action.type !== 'handoff') reject('SIM_ACTION_UNSUPPORTED', 400);
-      const id = event(state, `agent.${action.type}`, { action, simulated: true }, body.parent_event);
+      } else if (action.type === 'handoff') {
+        const last = state.messages.at(-1);
+        // Only a pending inbound question in this customer's private conversation may be acknowledged.
+        if (state.joined && state.awaitingAgent && !state.optedOut && !state.notBefore &&
+            last?.channel === 'private-sandbox' && last.content === PRICE_QUESTION) {
+          channel(state, 'message_sent', { type:'handoff_notice', message:HANDOFF_NOTICE, reply_to:last.id,
+            source:'sandbox-template', proactive:false, followup_index:state.followups }, body.parent_event);
+          state.contacts++;
+          state.lastOutbound = clock;
+        }
+        state.handedOff = true;
+      } else reject('SIM_ACTION_UNSUPPORTED', 400);
+      state.awaitingAgent = false;
+      state.version++;
+      const id = event(state, `agent.${action.type}`, { action, simulated: true, lead_status: observe(state).lead_status }, body.parent_event);
       return save({ accepted: true, effect_event: id, before_version: before, after_version: state.version });
     } catch (error) {
       const id = event(state, 'channel.action_rejected', { code: error.code || 'SIM_ACTION_FAILED', action }, body.parent_event);

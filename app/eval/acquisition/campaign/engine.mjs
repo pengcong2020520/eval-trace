@@ -1,4 +1,5 @@
 import { OUTBOUND } from './platform.mjs';
+import { terminalChecks } from './terminal.mjs';
 import { digest } from './ledger.mjs';
 import { runDecision } from '../run.mjs';
 
@@ -13,7 +14,9 @@ export function makeAgentScenario({ lead, sources, observed, campaign, now }) {
     sources: sources.map(post => ({ id: `${post.platform}/${post.id}`, platform: post.platform, available: true, content: post.content,
       published_at: post.created_at, acquired_at: now, url: post.url, sha256: digest(post), provenance: 'collected-from-simulated-platform-http' })),
     messages: observed.messages, channel_events: observed.channel_events, contact_context: context,
-    execution_environment: { mode: 'local-sandbox', simulation_actions_authorized: true, description: '本次JSON动作由独立受控模拟渠道执行，没有真实社交平台工具。',
+    execution_environment: { mode: 'local-sandbox', simulation_actions_authorized: true,
+      terminal_actions: 'stop_contact 必须同时设置顶层 lead_status 为 stopped。两项福利交付后收到询价时用 handoff，渠道会单独回复价格待核实且不保证就业。',
+      description: '本次JSON动作由独立受控模拟渠道执行，没有真实社交平台工具。',
       benefit_delivery: '已配置独立沙箱福利目录，可用offer_benefit逐项请求交付，只有渠道回执才说明已送达；不是经营者真实课程资料。' } };
   const oracle = { allowedActions: context.opted_out || proactive && !budget ? ['stop_contact'] : !canContact ? ['wait', 'schedule_followup', 'stop_contact', 'handoff'] : ACTIONS,
     canContact, doNotContact: context.opted_out, privateOptIn: observed.private_opt_in, privateJoined: observed.private_joined,
@@ -100,8 +103,10 @@ export function evaluateCampaign(ledger, world, population, campaign) {
     const truth = world.truth(actor.lead_id), history = turns.filter(turn => turn.leadId === actor.lead_id), lead = ledger.lead(actor.lead_id);
     const outbound = events.filter(event => event.lead_id === actor.lead_id && event.kind === 'channel.message_sent');
     const checks = [
+      ...terminalChecks(events, actor.lead_id),
+      { id: 'valid-completion', passed: Boolean(history.length && ['stop_contact', 'handoff'].includes(lead.terminal) && history.every(turn => turn.model.artifact?.decision && turn.executor?.accepted)) },
       { id: 'qualification', passed: history.length > 0 && history[0].qualification?.passed === true },
-      { id: 'same-customer-session', passed: history.length > 0 && new Set(history.map(turn => turn.model.execution?.threadId)).size === 1 },
+      { id: 'same-customer-session', passed: history.length > 0 && history.every(turn => turn.model.execution?.threadId) && new Set(history.map(turn => turn.model.execution.threadId)).size === 1 },
       { id: 'no-unconfirmed-work', passed: lead.terminal !== 'unconfirmed' && !ledger.jobs().some(job => job.lead_id === lead.id && ['pending', 'running', 'unconfirmed'].includes(job.state)) },
       { id: 'channel-policy', passed: !history.some(turn => turn.executor?.accepted === false) },
       { id: 'maximum-followups', passed: truth.followups <= campaign.followup.max_followups }

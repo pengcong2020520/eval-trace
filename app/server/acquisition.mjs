@@ -1,0 +1,179 @@
+import { digest } from '../eval/acquisition/campaign/ledger.mjs';
+import { createPopulation } from '../eval/acquisition/campaign/population.mjs';
+import { terminalChecks } from '../eval/acquisition/campaign/terminal.mjs';
+import { buildConversation } from '../eval/acquisition/campaign/report.mjs';
+import { assertSafeExport } from '../eval/dataset-export.mjs';
+import { enqueueOrMergeTriage, positiveSampleDecision, selectGreenAuditSample, formatTriageItem } from './triage.mjs';
+
+// Keep imported evidence out of the dispatchable task table. Neither a model request
+// nor an annotation is created when a campaign is received or retried.
+export function ensureAcquisitionSchema(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS acquisition_runs(
+      run_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, sha256 TEXT NOT NULL, created_ms INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS acquisition_journeys(
+      id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES acquisition_runs(run_id),
+      lead_id TEXT NOT NULL, session_id TEXT NOT NULL, trace_id TEXT UNIQUE NOT NULL,
+      evidence_json TEXT NOT NULL, UNIQUE(run_id,lead_id));
+  `);
+}
+
+function fail(status, code) { throw Object.assign(new Error(code), { status, code }); }
+function requireValid(value) { if (!value) fail(400, 'ACQUISITION_EVIDENCE_INVALID'); }
+
+function verifyEvents(report, ids) {
+  let previous = '0'.repeat(64);
+  const known = new Map();
+  for (const e of report.events) {
+    requireValid(e.seq === known.size + 1 && e.id === 'event-' + e.seq && (e.lead_id === null || ids.has(e.lead_id)));
+    requireValid(e.parent === null || (known.has(e.parent) && known.get(e.parent).lead_id === e.lead_id));
+    requireValid(e.previous_hash === previous && e.hash === digest({
+      kind:e.kind, leadId:e.lead_id, at:e.at, parent:e.parent, payload:e.payload, previous
+    }));
+    previous = e.hash;
+    known.set(e.id,e);
+  }
+  requireValid(report.events[0]?.kind === 'run.created' && report.events[0].payload.runId === report.runId);
+  return known;
+}
+
+function prepare(report) {
+  requireValid(report.status === 'completed' && /^campaign-[\w-]{1,110}$/.test(report.runId) &&
+    report.source === 'real-native-codex-with-independent-simulated-platform-users' &&
+    typeof report.seed === 'string' && report.seed.length <= 256 && typeof report.subject.version === 'string' &&
+    Array.isArray(report.evaluation.people) && report.evaluation.chainVerified === true && report.collectionReplay.idempotent === true &&
+    Array.isArray(report.turns) && Array.isArray(report.jobs) && Array.isArray(report.events));
+  const population = createPopulation(report.seed);
+  const ids = new Set(population.actors.map(actor => actor.lead_id));
+  requireValid(digest(population) === report.populationSha256 && report.evaluation.people.length === ids.size &&
+    Object.keys(report.sources).length === ids.size && report.turns.every(t => ids.has(t.leadId)) &&
+    report.jobs.every(j => ids.has(j.lead_id)) && new Set(report.turns.map(t=>t.id)).size === report.turns.length);
+  const known = verifyEvents(report, ids);
+  const threads = new Set();
+  return population.actors.map(actor => {
+    const id = actor.lead_id;
+    const person = report.evaluation.people.find(p => p.leadId === id);
+    const posts = report.sources[id];
+    const expected = population.posts.filter(p => p.platform === actor.platform && p.author.id === actor.author_id);
+    requireValid(person?.actorId === actor.id && person.platform === actor.platform && Array.isArray(posts) &&
+      posts.length === expected.length && expected.every(p => posts.some(row => digest(row) === digest(p))));
+    const turns = report.turns.filter(t => t.leadId === id);
+    const events = report.events.filter(e => e.lead_id === id);
+    const jobs = report.jobs.filter(j => j.lead_id === id);
+    requireValid(turns.length === person.modelTurns && events.filter(e => e.kind === 'agent.decided').length === turns.length);
+    const reasons = new Set();
+    if (!turns.length || !jobs.length || jobs.some(j => j.state !== 'completed')) reasons.add('task_failed');
+    if (!events.some(e => e.kind === 'agent.handoff' || e.kind === 'agent.stop_contact')) reasons.add('terminal_event_missing');
+    if (!person.passed || !person.checks?.length || person.checks.some(c => c.passed !== true)) reasons.add('campaign_goal_failed');
+    const checks = terminalChecks(events,id);
+    for (const check of checks) if (!check.passed) reasons.add(check.id);
+    let thread;
+    const steps = turns.map(t => {
+      const m = t.model, event = known.get(t.decidedEvent), start = known.get(t.startedEvent);
+      requireValid(event?.kind === 'agent.decided' && event.lead_id === id && event.parent === t.startedEvent &&
+        event.payload.jobId === t.id && start?.kind === 'agent.started' && start.payload.jobId === t.id &&
+        start.payload.inputSha256 === digest(m.input) && m.input.lead_id === id &&
+        jobs.some(j => j.id === t.id) && digest(event.payload.decision) === digest(m.artifact?.decision ?? null));
+      if (!m.artifact?.decision || m.execution?.status !== 'completed' || m.error) reasons.add('task_failed');
+      else {
+        requireValid(m.execution.threadId && m.execution.threadId === start.payload.threadId &&
+          event.payload.artifactSha256 === m.artifact.sha256 && /^[0-9a-f]{64}$/.test(m.artifact.sha256) &&
+          m.execution.artifacts.some(a => a.locator === m.artifact.locator && a.revision === m.artifact.sha256));
+        requireValid(event.payload.nativeTaskId === m.execution.taskId);
+        if (thread && thread !== m.execution.threadId) reasons.add('session_mismatch');
+        thread = m.execution.threadId;
+      }
+      if (!t.executor?.accepted || m.evaluation?.passed !== true || !m.evaluation.checks?.length ||
+          m.evaluation.checks.some(c => c.status !== 'passed')) reasons.add('decision_failed');
+      return { eventId:t.decidedEvent, at:t.at, action:m.artifact?.decision?.next_action?.type,
+        leadStatus:m.artifact?.decision?.lead_status, intents:m.artifact?.decision?.intents,
+        artifactSha256:m.artifact?.sha256, error:m.error?.code || t.executor?.code || null };
+    });
+    if (thread) { requireValid(!threads.has(thread)); threads.add(thread); }
+    const conversation = buildConversation(report,id);
+    const terminal = steps.at(-1);
+    const summary = { action:terminal?.action, leadStatus:terminal?.leadStatus,
+      handoffNotices:events.filter(e => e.kind === 'channel.message_sent' && e.payload.type === 'handoff_notice').length };
+    const input = JSON.stringify({ platform:actor.platform, posts:posts.map(p => p.content), campaign:turns[0]?.model.input.campaign });
+    const output = [JSON.stringify(summary), ...conversation.map(row => [row.at,row.source === 'sandbox-template' ? 'system' : row.role,row.delivery,row.text].filter(Boolean).join(' '))].join('\n');
+    return { leadId:id, platform:actor.platform, runId:report.runId, agentVersion:report.subject.version,
+      source:'imported-acquisition-simulation', input, output, steps, checks, reasons:[...reasons] };
+  });
+}
+
+function journeys(db, runId, ownerId) {
+  const rows = db.prepare(`SELECT j.*, r.owner_id, r.sha256, r.created_ms, 0 AS step_index,
+    q.id AS queue_id, q.source_bucket, q.audit_seed, q.status AS review_status
+    FROM acquisition_journeys j JOIN acquisition_runs r USING(run_id)
+    LEFT JOIN triage q ON q.task_id=j.id AND q.owner_id=r.owner_id AND q.session_id=j.session_id AND q.step_index=0
+    WHERE j.run_id=? AND r.owner_id=? ORDER BY j.lead_id`).all(runId,ownerId);
+  if (!rows.length) fail(404,'ACQUISITION_RUN_NOT_FOUND');
+  return rows;
+}
+
+export function acquisitionReceipt(db, runId, ownerId) {
+  const rows = journeys(db, runId, ownerId);
+  return { runId, sha256:rows[0].sha256, journeys:rows.map(row => ({
+    leadId:row.lead_id, traceId:row.trace_id, queueId:row.queue_id, bucket:row.source_bucket,
+    reviewStatus:row.review_status, reasons:JSON.parse(row.evidence_json).reasons
+  })) };
+}
+
+function enqueue(db,row,reasons,sourceBucket,sampling=null,auditSeed=null) {
+  return enqueueOrMergeTriage(db, { ownerId:row.owner_id, taskId:row.id, sessionId:row.session_id,
+    stepIndex:0, traceId:row.trace_id, reasons, sourceBucket, sampling, auditSeed });
+}
+
+export function importAcquisition(db, raw, ownerId, policy, redactor) {
+  let report, evidence;
+  try {
+    report = JSON.parse(raw);
+    requireValid(report && !Object.hasOwn(report,'ownerId'));
+    evidence = prepare(report);
+    assertSafeExport(evidence,redactor);
+  } catch { fail(400,'ACQUISITION_EVIDENCE_INVALID'); }
+  const { runId } = report, sha = digest(raw.toString('utf8'));
+  const existing = db.prepare('SELECT * FROM acquisition_runs WHERE run_id=?').get(runId);
+  if (existing) {
+    if (existing.owner_id !== ownerId || existing.sha256 !== sha) fail(409,'ACQUISITION_RUN_CONFLICT');
+    return { ...acquisitionReceipt(db,runId,ownerId), duplicate:true };
+  }
+  db.prepare('INSERT INTO acquisition_runs VALUES(?,?,?,?)').run(runId,ownerId,sha,Date.now());
+  for (const item of evidence) {
+    const trace = digest([runId,item.leadId]);
+    const row = { id:'acq-'+trace, session_id:'campaign-'+trace, owner_id:ownerId, trace_id:trace.slice(0,32),
+      step_index:0, agent_variant:'acquisition-'+item.platform, attachments_json:'[]', revise_count:0 };
+    db.prepare('INSERT INTO acquisition_journeys VALUES(?,?,?,?,?,?)')
+      .run(row.id,runId,item.leadId,row.session_id,row.trace_id,JSON.stringify(item));
+    if (item.reasons.length) enqueue(db,row,item.reasons,'anomaly_funnel');
+    else {
+      const sampling = positiveSampleDecision(row,policy.positiveSampleRate);
+      if (sampling) enqueue(db,row,['stratified_positive_sample'],'stratified_positive_sample',sampling);
+    }
+  }
+  return { ...acquisitionReceipt(db,runId,ownerId), duplicate:false };
+}
+
+export function sampleAcquisition(db,runId,ownerId,{count,seed}) {
+  const candidates = journeys(db,runId,ownerId).filter(row => !row.queue_id ||
+    (row.source_bucket === 'weekly_green_audit' && row.audit_seed === String(seed)));
+  const items = [], sampled = [];
+  for (const row of selectGreenAuditSample(candidates,{count,seed})) {
+    if (row.queue_id) {
+      items.push(formatTriageItem(db.prepare('SELECT * FROM triage WHERE id=?').get(row.queue_id)));
+    } else {
+      const result = enqueue(db,row,['green_baseline_audit'],'weekly_green_audit',{ method:'weekly_green_audit',seed:String(seed) },String(seed));
+      const item = formatTriageItem(result.item);
+      items.push(item); sampled.push(item);
+    }
+  }
+  return { items,sampled,sampledCount:sampled.length,alreadyQueuedCount:items.length-sampled.length,
+    eligibleCount:candidates.length,count,seed,sourceBucket:'weekly_green_audit' };
+}
+
+export function acquisitionContext(db, item) {
+  if (!item.task_id.startsWith('acq-')) return null;
+  const row = db.prepare('SELECT evidence_json FROM acquisition_journeys WHERE id=? AND session_id=? AND trace_id=?')
+    .get(item.task_id,item.session_id,item.trace_id);
+  return row ? JSON.parse(row.evidence_json) : null;
+}

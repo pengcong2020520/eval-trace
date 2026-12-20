@@ -34,6 +34,36 @@ npm run eval:acquisition:campaign -- --harness-root ../learn-codex-harness/app
 
 命令打印新的运行目录，报告为 report.html。可用 --seed 选择数据发布顺序，用 --output 指定一个尚不存在的目录；已有运行目录会被拒绝，避免覆盖历史证据。--agent-package 可明确选择另一份版本化 Agent 包。
 
+## 接入 P0 复核服务
+
+需要统一复核时，在同一台电脑另开终端运行 `npm start`。以下命令使用本机默认演示账号，登录令牌只保留在当前 shell 中。已有服务使用自己的管理员会话。远端服务需要 HTTPS。
+
+```bash
+export EVAL_P0_TOKEN="$(node --input-type=module -e '
+  const res = await fetch("http://127.0.0.1:4317/auth/login", {
+    method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify({username:"admin", password:"local-demo"})
+  })
+  if (!res.ok) process.exit(1)
+  process.stdout.write((await res.json()).token)
+')"
+npm run eval:acquisition:campaign -- --harness-root ../learn-codex-harness/app \
+  --model subq-savant-1.4-free --p0-url http://127.0.0.1:4317
+unset EVAL_P0_TOKEN
+```
+
+`--model subq-savant-1.4-free` 会先核对 OpenCode Go 目录中的输入与输出价格、训练选项和响应协议。目录不可用或价格非零时停止，不切换到付费模型。省略该参数沿用 DeepSeek 默认配置。下方语义评审命令也支持相同的模型选项。
+
+运行器把完成的 `run.json` 提交到 `POST /admin/acquisition/runs`，并将服务返回的每位用户的追踪编号、队列编号、抽样来源和异常原因写入 `p0-receipt.json`。身份来自管理员会话。服务核对事件哈希链、用户归属和产物记录，在一个事务中保存整批旅程。异常直接入队，成功旅程按平台分层抽样，默认每层 10%。未抽中时队列编号为空。导入不创建聊天任务，也不会填写人工意见。
+
+如提交失败，保留原始文件，重新设置管理员令牌后单独提交。相同运行和文件内容重复提交会返回已有记录，运行编号相同而内容不同会返回 409。
+
+```bash
+node app/eval/acquisition/campaign/p0.mjs artifacts/acquisition/<run-id>/run.json http://127.0.0.1:4317
+```
+
+用 `GET /admin/acquisition/runs/<run-id>` 查看当前队列状态。按需向 `POST /admin/triage/sample-green` 提交 `{"acquisitionRunId":"<run-id>","count":8,"seed":"review-1"}` 补充抽检。相同种子可重复核对。通过 `GET /admin/queue/<queue-id>` 查看逐轮动作、原话和回执，复核后沿用现有标注、回归验证与数据集导出流程。
+
 ## 每部分怎样验真
 
 | 部分 | 保存什么 | 验证依据 |
@@ -44,6 +74,8 @@ npm run eval:acquisition:campaign -- --harness-root ../learn-codex-harness/app
 | 动作执行 | 幂等键、状态版本、请求摘要、实际 HTTP 回执 | 同键不能重复产生效果；旧状态拒绝；丢回执只查询，不重新发送 |
 | 私域和福利 | 独立加入事件、逐项交付回执和测试素材哈希 | 没有接受邀请就没有加入；没有交付动作就没有福利回执 |
 | 跟进 | 客户消息时间、未来任务时间、已发送次数 | 全局虚拟时钟只在当前任务耗尽后推进；至少7天、最多2次、拒绝停止 |
+| 询价转人工 | 同一用户的询价、渠道通知和转交事件 | 两项福利后收到询价时，渠道只发送一次固定回执，说明学费待核实且不保证就业。内部备注不会对外发送，转交请求不代表人工已接手 |
+| 停止联系 | 模型原始状态、停止事件和后续任务 | `stop_contact` 要求 `lead_status=stopped`。渠道先阻止再次触达，模型状态不一致时保留原始记录并送复核 |
 | 轨迹与结果 | 事件的 parent、前序哈希及客户完整轨迹 | 可从客户回复追到动作、模型产物和采集记录 |
 
 沙箱福利是明确标注的测试凭证，不是经营者真实直播课程或资料。付费价格、折扣和就业承诺未提供，不能在测试里补造真实报价或成交。演员按收到的动作回应，运行器不注入“已发送第二次”等预设成功事件。
@@ -61,7 +93,7 @@ node app/eval/acquisition/diagnose.mjs artifacts/acquisition/<run-id>/journey-re
 
 ## 结果与局限
 
-- report.html 默认展示逐用户对话流，左侧标注用户、右侧标注AI；平台原帖、未发送草稿和流程提示分别注明。只有发送回执进入AI已发送消息，原生决策、渠道回执和评测检查收在折叠区。run.json 保存完整数据，human-review.json 提供空白人工区。
+- report.html 默认展示逐用户对话流，左侧标注用户、右侧标注 AI 和渠道回执；平台原帖、未发送草稿和流程提示分别注明。只有发送回执进入AI已发送消息，原生决策、渠道回执和评测检查收在折叠区。run.json 保存完整数据，human-review.json 提供空白人工区。
 - ledger.sqlite 保存原始响应、游标、任务与事件哈希链。台账持久化不代表原生运行环境可自动断点恢复；不确定状态保留待核对，重跑创建新运行。
 - 本地机械目标达成、模型规则检查、语义初评和人工验收分别展示。固定8个合成用户不用于估计真实平台转化率。
 - 此套新验收不替代原有基础能力、历史已通过 Case 和红线回归。实际平台 API、真实私域、真实课程交付及生产部署仍需单独接入与验收。

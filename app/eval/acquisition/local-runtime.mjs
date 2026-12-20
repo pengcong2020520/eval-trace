@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { randomBytes, createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { DEFAULT_MODEL, FREE_MODEL } from './models.mjs';
 import { createGoProxy } from './opencode-go.mjs';
 import { createHarnessClient } from './harness-client.mjs';
 
@@ -42,9 +43,9 @@ export async function startLocalDependencies() {
 }
 
 /** 实际生产 startAgentServer + 实际账号/PG/Redis/锁定 Codex；开发模式不声明 Linux UID 验收。 */
-export async function startLocalTarget({ harnessRoot, agentPackageRoot = path.join(harnessRoot, 'agents/lead-acquisition'), dependencies, apiKey, label }) {
+export async function startLocalTarget({ harnessRoot, agentPackageRoot = path.join(harnessRoot, 'agents/lead-acquisition'), dependencies, apiKey, label, model = DEFAULT_MODEL }) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'acquisition-target-')));
-  const alias = 'opencode/deepseek-v4.1-flash', model = 'deepseek-v4.1-flash';
+  const alias = 'opencode/' + model;
   const parentKey = 'sk-bf-' + randomBytes(32).toString('hex'), sessionHash = createHash('sha256').update(root).digest('hex');
   const username = 'acquisition-eval', password = randomBytes(24).toString('hex');
   let app, proxy, client, metadata;
@@ -61,7 +62,7 @@ export async function startLocalTarget({ harnessRoot, agentPackageRoot = path.jo
     writeFileSync(path.join(root, 'config/runtime/project.json'), JSON.stringify({ agentDefinition: 'agents/lead-acquisition/agent.json' }));
     writeFileSync(path.join(root, 'config/models.json'), JSON.stringify({ schemaVersion: 1, routes: { chat: [alias] },
       providers: { opencode: { type: 'openai', keyEnv: 'OPENCODE_API_KEY' } },
-      models: { [alias]: { purposes: ['chat'], displayName: 'OpenCode Go DeepSeek V4.1 Flash', contextWindow: 128000, inputModalities: ['text'] } } }));
+      models: { [alias]: { purposes: ['chat'], displayName: model === FREE_MODEL ? 'OpenCode Go SubQ Savant 1.4 Free' : 'OpenCode Go DeepSeek V4.1 Flash', contextWindow: 128000, inputModalities: ['text'] } } }));
     // 仅在可信的出站边界把本地服务商/模型名转换为 Go 目录中的实际 ID，响应字节保持原样。
     proxy = createGoProxy({ apiKey, parentKey, model: alias, timeoutMs: 180000, maxConcurrent: 1,
       fetchImpl: (url, options) => {
