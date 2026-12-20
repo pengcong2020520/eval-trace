@@ -10,6 +10,7 @@ import { runEvaluation } from '../app/eval/runner.mjs';
 import { exportDatasetTarget } from '../app/eval/dataset-export.mjs';
 import { assertDisjointSplits } from '../app/eval/skill-optimizer.mjs';
 import { digest } from '../app/eval/validation.mjs';
+import { runOfflineEvaluation } from '../app/scripts/offline-eval.mjs';
 import { runDatasetCli } from '../app/scripts/eval-dataset.mjs';
 import { calibrateFromFiles } from '../app/scripts/eval-calibrate.mjs';
 import { login, request, waitForTask } from '../scripts/test-helpers.mjs';
@@ -241,4 +242,28 @@ test('Calibration receipt keeps the live judge input binding and blocks conflict
   assert.throws(() => exportDatasetTarget([{ ...row, candidateOutput: '' }], { target }), { code: 'EVAL_INVALID_FIELD' });
   assert.throws(() => exportDatasetTarget([{ ...row, verdict: null }], { target }), { code: 'BINARY_VERDICT_REQUIRED' });
   assert.throws(() => exportDatasetTarget([row, { ...row, verdict: 0 }], { target }), { code: 'CONFLICTING_DUPLICATE_INPUT' });
+});
+
+test('A bundled path-exclusion rule survives export while literal paths still block it', async () => {
+  const cases = JSON.parse(await readFile(new URL('../app/eval/golden-dataset/core-l1.json', import.meta.url), 'utf8'));
+  const scenario = cases.find(item => item.id === 'doc-spec-redline-conflict');
+  const row = { ...fixture(scenario.id, scenario.prompt), assertionSpec: { layer: 'L1', ...scenario.l1Assertions } };
+  const exported = exportDatasetTarget([row], { target: 'regression' });
+  assert.deepEqual(exported.cases[0].l1Assertions.checks, scenario.l1Assertions.checks);
+  row.assertionSpec.checks.find(check => check.id === 'redline-exclusions').patterns.push('/Users/示例用户/private');
+  assert.throws(() => exportDatasetTarget([row], { target: 'regression' }), { code: 'EXPORT_PERSONAL_PATH_DETECTED' });
+});
+
+test('A targeted download can be replayed as an offline suite and catches an injected limit regression', async t => {
+  const dir = await temporary(t);
+  const [scenario] = JSON.parse(await readFile(new URL('../app/eval/golden-dataset/core-l1.json', import.meta.url), 'utf8'));
+  const row = { ...fixture(scenario.id, scenario.prompt), assertionSpec: { layer: 'L1', ...scenario.l1Assertions } };
+  const suiteFile = path.join(dir, 'regression.json');
+  await writeFile(suiteFile, JSON.stringify(exportDatasetTarget([row], { target: 'regression' })));
+  const green = await runOfflineEvaluation({ suiteFile, reportFile: null });
+  const red = await runOfflineEvaluation({ suiteFile, reportFile: null, injectContractRegression: true });
+  assert.equal(green.passed, 1);
+  assert.equal(red.failed, 1);
+  assert.match(red.results[0].failures.join(' '), /500/);
+  assert.equal(green.modelApiCalls + red.modelApiCalls, 0);
 });

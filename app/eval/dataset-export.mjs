@@ -7,7 +7,8 @@ import { digest, fail, nonempty, timestamp } from './validation.mjs';
 
 const targets = new Set(['all', 'regression', 'calibration', 'optimization']);
 const versionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/;
-const personalPath = /(?:^|[^\w])(?:\/(?:Users|home)\/[^\s/]+|[a-z]:[\\/]+Users[\\/]+[^\s\\/]+)/i;
+// Require a username after the home root. A regex character class in a redline check is not a username.
+const personalPath = /(?:^|[^\w])(?:\/(?:Users|home)\/|[a-z]:[\\/]+Users[\\/]+)[\p{L}\p{N}_.~-]/iu;
 const credential = /\b(?:api[-_]?key|access[-_]?token|password|secret|authorization)\s*[:=]\s*(?!\[REDACTED\])[^\s]+|-----BEGIN [\w ]*PRIVATE KEY-----|\bhttps?:\/\/[^\s/@:]+:[^\s/@]+@/i;
 
 export function validateDatasetVersion(datasetVersion) {
