@@ -164,8 +164,9 @@ const mealCorrection='上次未通过就诊记录校验。系统已有原话，�
 
 export function draftCorrection(input,issue){
   const topic=input.retrieval?.profile?.topic;
-  return topic==='boundary'?visitCorrection:topic==='food' && ['UNGROUNDED_RECORD','REPEATED_MEAL_QUESTION'].includes(issue)?
-    mealCorrection:grounded(input) ? '上一稿未发出。请根据证据重新组织。'+({
+  if(topic==='boundary') return visitCorrection;
+  if(topic==='food' && ['UNGROUNDED_RECORD','REPEATED_MEAL_QUESTION','UNREPORTED_INTAKE'].includes(issue))return mealCorrection;
+  return grounded(input) ? '上一稿未发出。请根据证据重新组织。'+({
     UNSUPPORTED_QUOTE:quoteCorrection,
     UNSUPPORTED_SEQUENCE:quoteCorrection,
     MISSING_VISIT_GUIDANCE:'要说明手纹不能判断健康，并给出一条问寒热的记录建议，引用 hand-limit 与 temperature 或 records。',

@@ -2,11 +2,12 @@ import { emergency, signals, staysPublic } from './service.mjs';
 import { evidenceValid } from './library.mjs';
 import { digest } from '../campaign/ledger.mjs';
 
-export const RAG_VERSION='1.4.1';
-export const wikiVersions=['1.2.0','1.3.0','1.4.0',RAG_VERSION];
+export const RAG_VERSION='1.4.2';
+export const wikiVersions=['1.2.0','1.3.0','1.4.0','1.4.1',RAG_VERSION];
 export const retrievalVersions=['1.1.1','1.1.2',...wikiVersions];
 export const usesWiki=input=>wikiVersions.includes(input.execution_environment?.reply_policy);
-const attributedRecords=input=>input.execution_environment?.reply_policy===RAG_VERSION;
+const verifyIntake=input=>input.execution_environment?.reply_policy===RAG_VERSION;
+const attributedRecords=input=>verifyIntake(input)||input.execution_environment?.reply_policy==='1.4.1';
 export const scoped=input=>attributedRecords(input)||input.execution_environment?.reply_policy==='1.4.0';
 export const traced=input=>scoped(input)||input.execution_environment?.reply_policy==='1.3.0';
 export const usesServiceNotes=(input,p)=>['palm','remedy'].includes(p.topic)||(scoped(input)&&p.topic==='boundary');
@@ -240,6 +241,9 @@ export function generation(input) {
     context.要求='就诊记录已逐字显示在消息上方。你只写给用户的补充建议，不要再替用户描述情况。不要反问、举例或重复记录。';
     context.本轮='结合已记录的信息，只挑尚未说过的一个细节，说明就诊时为什么值得记下来。只写简短的陈述句，不写数字、日期、用餐时间和饭量。不要代拟引号中的话。';
   }
+  if(verifyIntake(input) && p.topic==='food' && !foodRecord(p)){
+    context.本轮+='只用原话描述已有情况。食欲和实际吃了多少要分开，不替对方补写吃过几口、没吃或早饱。没说数量时只说明可记录实际吃了多少，别替对方举例造句。';
+  }
   const schema={type:'object',additionalProperties:false,required:['message','citations'],properties:{
     message:{type:'string'},citations:{type:'array',items:{type:'string',enum:evidence.map(e=>e.id)}}}};
   return {context,schema,profile:p};
@@ -335,6 +339,19 @@ function checkMealQuantities(input,p,advice){
   return advice.replace(/(?:饭量|食量|吃的量)(?:比(?:之前|以前|平时|原来))?(?:小|少|减少|减小)了?一半(?=[，。、“”」；\s]|$)/g,'饭量变化');
 }
 
+// Only an observed quantity from this session can license a concrete
+// statement about intake. "记录实际吃了多少" contains no such statement.
+function addsIntake(p,advice){
+  const statements=p.needs.filter(f=>f.topic==='food' && !p.recall?.earlier.includes(f.evidence_ref));
+  const claims=advice.matchAll(/(?:实际|只|才|就)?吃(?:下|过)?了(?:不到|大约|大概)?([几一二两三四五六七八九十半\d]+(?:口|碗|个馒头|份|盘))/gu);
+  for(const match of claims){
+    const [phrase,amount]=match;
+    if(amount.startsWith('几') && /^(?:呢|呀|吗)?[?？]/.test(advice.slice(match.index+phrase.length)))continue;
+    if(!statements.some(f=>f.value.includes(amount)))return true;
+  }
+  return false;
+}
+
 export function generatedIssue(input,decision) {
   const p=memory(input);
   if (p.local) return null;
@@ -342,6 +359,7 @@ export function generatedIssue(input,decision) {
   const s=p.option ? message.slice(0,-'\n这里也能继续聊，想单独问的话可以选一对一。'.length) : message;
   const reply=answerIssue(p.topic,s);
   if (reply) return reply;
+  if(verifyIntake(input) && p.topic==='food' && addsIntake(p,s.slice(foodRecord(p).length))) return 'UNREPORTED_INTAKE';
   if(usesWiki(input)) {
     if(traced(input) && p.topic==='education'){
       const clean=t=>t.normalize('NFKC').replace(/[\p{P}\s]/gu,'');

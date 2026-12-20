@@ -5,7 +5,7 @@ import { usesServiceNotes } from './dialogue.mjs';
 const stages=['profile','plan','lookup','context','write','validate','policy'];
 const rules=new Set(['OUT_OF_SCOPE','UNSAFE_ADVICE','MEDICATION_REVIEW','HAND_BOUNDARY','INSUFFICIENT_EVIDENCE',
   'UNSUPPORTED_CONSTITUTION','MISSING_VISIT_GUIDANCE','UNSOURCED_FOLKLORE','UNGROUNDED_RECORD',
-  'REPEATED_MEAL_QUESTION','UNSUPPORTED_QUOTE','UNSUPPORTED_SEQUENCE']);
+  'REPEATED_MEAL_QUESTION','UNREPORTED_INTAKE','UNSUPPORTED_QUOTE','UNSUPPORTED_SEQUENCE']);
 export function recorder(start=performance.now()) {
   const spans=[];
   const now=()=>Math.round(performance.now()-start);

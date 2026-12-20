@@ -226,3 +226,21 @@ test('a meal quantity must refer to the same observation, subject and session',t
   enrich(input,lib);
   assert.equal(draft(reported),'UNGROUNDED_RECORD');
 });
+
+test('a later report of a few bites cannot justify writing it into the first reply',t=>{
+  const {lib}=build(t);
+  const input=sample('午饭没胃口，怎么跟大夫说？',lib);
+  const draft=message=>draftIssue(input,expandDecision(input,{message,citations:['records']}));
+  const claim='可以跟大夫说午饭没胃口，实际只吃了几口。';
+  assert.equal(draft(claim),'UNREPORTED_INTAKE');
+  assert.equal(draft('可以记一下实际吃了多少，去看大夫时一起说。'),null);
+  assert.equal(draft('午饭大概吃了几口？'),null);
+  input.remembered=[{id:'yesterday',content:'只吃了几口',topic:'food'}];
+  enrich(input,lib);
+  assert.equal(draft(claim),'UNREPORTED_INTAKE');
+  delete input.remembered;
+  input.sources[0].content='午饭没胃口，实际只吃了几口。';
+  enrich(input,lib);
+  assert.equal(draft(claim),null);
+  assert.equal(draft('午饭实际吃了三口。'),'UNREPORTED_INTAKE');
+});
