@@ -203,3 +203,26 @@ test('a clock correction preserves separate prior observations and retracts the 
   enrich(input,lib,'1.3.0');
   assert.deepEqual(generation(input).context.历史自述,[]);
 });
+
+test('a meal quantity must refer to the same observation, subject and session',t=>{
+  const {lib}=build(t);
+  const input=sample('饭量小了一半，中医一般会问啥',lib);
+  input.messages=[{id:'m1',content:'吃两口就饱了'}];
+  input.channel_events=[{kind:'message_sent',message:'最近胃口怎么样？'}];
+  enrich(input,lib);
+  const draft=message=>draftIssue(input,expandDecision(input,{message,citations:['records']}));
+  const reported='饭量比以前少了一半，就诊时补记这种变化持续了多久。';
+  assert.equal(draft(reported),null);
+  for(const s of ['体重比以前少了一半。','饭量少了一半，持续三天。','每餐吃一半。','举例来说，饭量少了一半。'])
+    assert.equal(draft(s),'UNGROUNDED_RECORD');
+  enrich(input,lib,'1.4.0');
+  assert.equal(draft(reported),'UNGROUNDED_RECORD');
+  const first=input.sources[0];
+  input.remembered=[{...first,topic:'food'}];
+  input.sources=[{id:'second',content:'这次饭量也少了'}];
+  enrich(input,lib);
+  assert.equal(draft(reported),'UNGROUNDED_RECORD');
+  delete input.remembered;
+  enrich(input,lib);
+  assert.equal(draft(reported),'UNGROUNDED_RECORD');
+});

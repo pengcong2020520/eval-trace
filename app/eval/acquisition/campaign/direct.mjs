@@ -159,6 +159,27 @@ export function checkDraft(input,raw,trace){
   return {decision,issue};
 }
 export const quoteCorrection='上次引文缺少逐字依据。这一稿只用自己的白话解释资料确实支持的部分。不要用引号，不要引用古文、扩写字句或列出推断的顺序。材料不足就说具体缺什么。仍须返回所依据的 citations。';
+const visitCorrection='上次没有通过问诊准备校验。掌纹看不出疾病。说清这个限制后，只介绍如何向医生描述手脚冷热感受和持续时间。不要说“你有”或做假设，不给建议用药，不判断寒热。引用 hand-limit 和 temperature。';
+const mealCorrection='上次未通过就诊记录校验。系统已有原话，你只需用简短陈述句说明补记持续时长对就诊的用处。不要给出任何时间或数量、不要列举、提问、复述或替用户说话。';
+
+export function draftCorrection(input,issue){
+  const topic=input.retrieval?.profile?.topic;
+  return topic==='boundary'?visitCorrection:topic==='food' && ['UNGROUNDED_RECORD','REPEATED_MEAL_QUESTION'].includes(issue)?
+    mealCorrection:grounded(input) ? '上一稿未发出。请根据证据重新组织。'+({
+    UNSUPPORTED_QUOTE:quoteCorrection,
+    UNSUPPORTED_SEQUENCE:quoteCorrection,
+    MISSING_VISIT_GUIDANCE:'要说明手纹不能判断健康，并给出一条问寒热的记录建议，引用 hand-limit 与 temperature 或 records。',
+    UNSUPPORTED_CONSTITUTION:'不推测寒热体质。只说如何记录手脚冷热。',
+    UNSOURCED_FOLKLORE:'只介绍证据中的民俗称呼。',
+    UNGROUNDED_RECORD:'只建议记录尚不明确的变化，不填任何数字，不举例猜测时间、频率、饭量。不要代写记录或重复已有事实。',
+    REPEATED_MEAL_QUESTION:'只用一句短话建议补记持续时间。不出现任何餐次、食欲、饭量数字、例子、问题或用户原话。'
+  }[issue] || '不给诊断、用药指示、联系方式或邀请。错误代码 '+issue) : '上一稿未发出。请重新写简短一句。' + ({
+    UNSUPPORTED_COURSE_DETAILS:'不说任何课程细节、直播回放、领取位置和步骤，只回应用户需求。',
+    INCOMPLETE_MATERIALS:'清楚说明进群可领整套课程资料和3节免费直播课。',
+    UNSOLICITED_GROUP_PITCH:'只回答他问的问题，不出现群或联系方式。',
+    BENEFIT_MISMATCH:'消息和本次给出的项目必须一致。'
+  }[issue] || '换个新的例子，不提问。');
+}
 
 export async function directDecision(target,session,scenario) {
   const {input,id} = scenario, startedAt = new Date().toISOString(), started = performance.now();
@@ -173,20 +194,7 @@ export async function directDecision(target,session,scenario) {
     let {decision,issue} = checkDraft(input,raw,trace);
     if (issue) {
       rejected.push({issue,receipt,sha256:digest(raw)});
-      const correction = grounded(input) ? '上一稿未发出。请根据证据重新组织。'+({
-        UNSUPPORTED_QUOTE:quoteCorrection,
-        UNSUPPORTED_SEQUENCE:quoteCorrection,
-        MISSING_VISIT_GUIDANCE:'要说明手纹不能判断健康，并给出一条问寒热的记录建议，引用 hand-limit 与 temperature 或 records。',
-        UNSUPPORTED_CONSTITUTION:'不推测寒热体质。只说如何记录手脚冷热。',
-        UNSOURCED_FOLKLORE:'只介绍证据中的民俗称呼。',
-        UNGROUNDED_RECORD:'只建议记录尚不明确的变化，不填任何数字，不举例猜测时间、频率、饭量。不要代写记录或重复已有事实。',
-        REPEATED_MEAL_QUESTION:'只用一句短话建议补记持续时间。不出现任何餐次、食欲、饭量数字、例子、问题或用户原话。'
-      }[issue] || '不给诊断、用药指示、联系方式或邀请。错误代码 '+issue) : '上一稿未发出。请重新写简短一句。' + ({
-        UNSUPPORTED_COURSE_DETAILS:'不说任何课程细节、直播回放、领取位置和步骤，只回应用户需求。',
-        INCOMPLETE_MATERIALS:'清楚说明进群可领整套课程资料和3节免费直播课。',
-        UNSOLICITED_GROUP_PITCH:'只回答他问的问题，不出现群或联系方式。',
-        BENEFIT_MISMATCH:'消息和本次给出的项目必须一致。'
-      }[issue] || '换个新的例子，不提问。');
+      const correction = draftCorrection(input,issue);
       ({raw,receipt} = await target.complete(threadId,input,correction,trace));
       ({decision,issue} = checkDraft(input,raw,trace));
       if (issue) fail('ACQUISITION_DRAFT_REJECTED');

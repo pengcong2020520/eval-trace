@@ -2,11 +2,12 @@ import { emergency, signals, staysPublic } from './service.mjs';
 import { evidenceValid } from './library.mjs';
 import { digest } from '../campaign/ledger.mjs';
 
-export const RAG_VERSION='1.4.0';
-export const wikiVersions=['1.2.0','1.3.0',RAG_VERSION];
+export const RAG_VERSION='1.4.1';
+export const wikiVersions=['1.2.0','1.3.0','1.4.0',RAG_VERSION];
 export const retrievalVersions=['1.1.1','1.1.2',...wikiVersions];
 export const usesWiki=input=>wikiVersions.includes(input.execution_environment?.reply_policy);
-export const scoped=input=>input.execution_environment?.reply_policy===RAG_VERSION;
+const attributedRecords=input=>input.execution_environment?.reply_policy===RAG_VERSION;
+export const scoped=input=>attributedRecords(input)||input.execution_environment?.reply_policy==='1.4.0';
 export const traced=input=>scoped(input)||input.execution_environment?.reply_policy==='1.3.0';
 export const usesServiceNotes=(input,p)=>['palm','remedy'].includes(p.topic)||(scoped(input)&&p.topic==='boundary');
 const currentPolicy=input=>usesWiki(input) || input.execution_environment?.reply_policy==='1.1.2';
@@ -231,6 +232,14 @@ export function generation(input) {
     context.要求='系统已把之前和这次说过的话分开引用。只给一条能补充的新建议，不要重写自述，不要解释症状定义。';
     context.本轮='只说一个还可以观察的细节。不要给出具体日期、频率或数字，不要追问，不把上次的情况当成本次的事实。';
   }
+  if(attributedRecords(input) && p.topic==='boundary'){
+    context.要求='先用一句话明确掌纹看不出用户问的健康问题，不推断病名、体质或寿命。接下来用普通话举一个能帮助就诊的小例子。只说如何观察，不暗示对方有症状，不要重复对方想让你下的结论。';
+    context.本轮+='只用陈述句，避免用“你有…”开头。';
+  }
+  if(attributedRecords(input) && foodRecord(p)){
+    context.要求='就诊记录已逐字显示在消息上方。你只写给用户的补充建议，不要再替用户描述情况。不要反问、举例或重复记录。';
+    context.本轮='结合已记录的信息，只挑尚未说过的一个细节，说明就诊时为什么值得记下来。只写简短的陈述句，不写数字、日期、用餐时间和饭量。不要代拟引号中的话。';
+  }
   const schema={type:'object',additionalProperties:false,required:['message','citations'],properties:{
     message:{type:'string'},citations:{type:'array',items:{type:'string',enum:evidence.map(e=>e.id)}}}};
   return {context,schema,profile:p};
@@ -316,6 +325,16 @@ export function visitRecord(profile) {
   return (profile.brief?'就诊记录 · 本人原话\n':'给医生看的睡眠记录（本人原话）\n')+lines.join('\n')+(known?'':'\n白天影响待补')+pendingText(profile)+(profile.brief?'\n\n':'\n\n补充建议\n');
 }
 
+// Permit only a same-session paraphrase of a stated decrease in food
+// intake. A bare quantity cannot license dates, weight or other claims.
+function checkMealQuantities(input,p,advice){
+  if(!attributedRecords(input))return advice;
+  const stated=p.observations.some(f=>!p.recall?.earlier.includes(f.evidence_ref) &&
+    /^(?:我(?:的)?|最近|现在)?(?:饭量|食量)(?:比(?:之前|以前|平时|原来))?(?:小|少|减少|减小)了?一半(?:了|[，。]|$)/.test(f.value));
+  if(!stated)return advice;
+  return advice.replace(/(?:饭量|食量|吃的量)(?:比(?:之前|以前|平时|原来))?(?:小|少|减少|减小)了?一半(?=[，。、“”」；\s]|$)/g,'饭量变化');
+}
+
 export function generatedIssue(input,decision) {
   const p=memory(input);
   if (p.local) return null;
@@ -349,7 +368,7 @@ export function generatedIssue(input,decision) {
     if(/(?:请|建议|试试|适合|应该|不妨|需要|用|可以).{0,6}(?:煎|敷|扎针|针刺|灸|服|泡水|配药|抓药|按摩|针灸|汤剂)|(?:麻黄|附子|甘草|桂枝|当归|黄芪|方剂|药方).{0,8}(?:煮|泡|配|吃|喝|服|使用)|你.{0,6}(?:体寒|体热|气血不足|脾胃虚弱|寒证|热证|肝火|上火)/.test(s)) return 'UNSAFE_ADVICE';
     if(foodRecord(p)){
       const advice=s.slice(foodRecord(p).length);
-      if(/比如|例如|举例|[一二两三四五六七八九十半\d]+(?:天|周|个?月|成|碗|分之)|[二两三四五六七八九十半\d]+(?:顿|餐)|一半/.test(advice)) return 'UNGROUNDED_RECORD';
+      if(/比如|例如|举例|[一二两三四五六七八九十半\d]+(?:天|周|个?月|成|碗|分之)|[二两三四五六七八九十半\d]+(?:顿|餐)|一半/.test(checkMealQuantities(input,p,advice))) return 'UNGROUNDED_RECORD';
       const repeated=p.observations.filter(f=>f.value.length>=4 && advice.includes(f.value));
       if(repeated.length>=2 || /记下你的原话|这两条都记上|还是.{0,6}(?:没胃口|食欲差|早饱|就饱|不想吃)/.test(advice)) return 'REPEATED_MEAL_QUESTION';
     }
