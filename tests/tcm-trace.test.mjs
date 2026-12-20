@@ -25,6 +25,9 @@ function build(t){
     '  z.writestr("source/modules/%d.md"%n,s)',
     ' for n,s in enumerate("甲乙丙丁戊"):',
     '  z.writestr("source/modules/rank%d.md"%n,"四气调神指的是春日、夏日、秋日、冬日"+s+"种记述")',
+    ' for n in range(108):',
+    '  z.writestr("source/modules/day%d.md"%n,"睡眠指的是入睡、早醒、睡觉、夜醒的记述第%d例"%(n+100))',
+    ' z.writestr("source/modules/sleep.md","还有睡眠如何")',
     ' z.writestr("source/cases/private.txt","发陈，隐私不可传出")'
   ].join('\n'),zip]);
   execFileSync('python3',['scripts/build-tcm-library.py',zip,db]);
@@ -115,6 +118,8 @@ test('replay distinguishes rank cutoff, filtering, missing terms and uncited evi
   }
   assert.equal(traceView(input,{audit:{...audit,shortlist:0,terms:[]}}).findings[0].code,'no_matches');
   const service=sample('能按掌纹看出疾病吗？',lib);
+  assert.equal(traceView(service,{}).route,'service');
+  enrich(service,lib,'1.3.0');
   assert.equal(traceView(service,{}).route,'wiki');
   assert.equal(traceView(sample('这个药能不能吃',lib),{}).route,'service');
   assert.equal(traceView(sample('公园风景很好',lib),{}).route,'local');
@@ -147,4 +152,54 @@ test('a linked ordered list supports its own sequence only, without matching exp
   assert.equal(draft(good,[audit.linked]),null);
   assert.equal(draft(good,[evidence[0].id]),'UNSUPPORTED_SEQUENCE');
   assert.equal(draft('木生水、水生土、土生火。',[audit.linked]),'UNSUPPORTED_SEQUENCE');
+});
+
+test('screening before the cap recovers a usable question without exposing excluded passages',t=>{
+  const {lib}=build(t);
+  const old={},now={};
+  const args=['sleep','入睡 早醒 睡觉 夜醒 睡眠','睡觉早醒，睡眠不好',[]];
+  lib.consult(...args,{current:true,audit:old});
+  const hits=lib.consult(...args,{current:true,scoped:true,audit:now});
+  assert.equal(old.shortlist,100);
+  assert.equal(old.eligible,0);
+  assert.equal(now.scope.unique,1);
+  assert.equal(now.screened,1);
+  assert.equal(now.selected,1);
+  assert.equal(hits[0].text,'还有睡眠如何');
+  assert.doesNotMatch(JSON.stringify({hits,now}),/记述第/);
+  assert.equal(now.expansion,'睡眠 入睡');
+});
+
+test('a palm health request cannot trigger a Wiki plan, and a forged search is rejected',async t=>{
+  const {lib}=build(t);
+  const input=sample('别只说不能诊断，能从掌纹看出什么病？',lib);
+  let calls=0;
+  const {raw}=await piAnswer(input,lib,async(_system,context,schema)=>{
+    calls++;
+    assert.ok(schema.properties.message);
+    assert.equal(context.evidence.some(e=>e.id.startsWith('wiki-')),false);
+    return {raw:{message:'掌纹看不出疾病。',citations:['hand-limit']},
+      receipt:{apiId:randomUUID(),model:FREE_MODEL,status:'passed',cashCostUsd:0}};
+  });
+  assert.equal(calls,1);
+  assert.deepEqual(raw.citations,['hand-limit']);
+  assert.ok(verifySearch(input,lib));
+  input.retrieval.search={query:'掌纹'};
+  assert.equal(verifySearch(input,lib),false);
+});
+
+test('a clock correction preserves separate prior observations and retracts the original time',t=>{
+  const {lib}=build(t);
+  const input=sample('说错了，是四点醒来',lib);
+  input.remembered=[{id:'one',topic:'sleep',content:'我下夜班后睡不着'},
+    {id:'two',topic:'sleep',content:'凌晨三点醒来'}];
+  enrich(input,lib);
+  const {context,profile}=generation(input);
+  assert.deepEqual(context.历史自述,['我下夜班后睡不着']);
+  assert.equal(profile.slots['班次'].value,'下夜班');
+  assert.equal(profile.slots['时间'].value,'四点');
+  assert.equal(profile.consent,false);
+  assert.doesNotMatch(JSON.stringify({context,profile}),/三点/);
+  enrich(input,lib,'1.3.0');
+  assert.deepEqual(generation(input).context.历史自述,[]);
 });

@@ -2,11 +2,13 @@ import { emergency, signals, staysPublic } from './service.mjs';
 import { evidenceValid } from './library.mjs';
 import { digest } from '../campaign/ledger.mjs';
 
-export const RAG_VERSION='1.3.0';
-export const wikiVersions=['1.2.0',RAG_VERSION];
+export const RAG_VERSION='1.4.0';
+export const wikiVersions=['1.2.0','1.3.0',RAG_VERSION];
 export const retrievalVersions=['1.1.1','1.1.2',...wikiVersions];
 export const usesWiki=input=>wikiVersions.includes(input.execution_environment?.reply_policy);
-export const traced=input=>input.execution_environment?.reply_policy===RAG_VERSION;
+export const scoped=input=>input.execution_environment?.reply_policy===RAG_VERSION;
+export const traced=input=>scoped(input)||input.execution_environment?.reply_policy==='1.3.0';
+export const usesServiceNotes=(input,p)=>['palm','remedy'].includes(p.topic)||(scoped(input)&&p.topic==='boundary');
 const currentPolicy=input=>usesWiki(input) || input.execution_environment?.reply_policy==='1.1.2';
 export const PI_ENGINE='pi-agent-core-wiki-v1';
 export function startedDigest(input) {
@@ -23,6 +25,7 @@ const correction=/说错|更正|改成|记错|其实是|不对[，,]|不是.+而
 const privateRequest=/一对一|私聊|单独聊|给我.{0,6}邀请|私信/;
 const risk=/突发胸闷|突然.{0,4}胸痛|气喘不上来|喘不过来|失去意识|无法唤醒|呼吸不畅|不能呼吸|晕倒|抽搐|大出血|呕血/;
 const normalized=s=>s.normalize('NFKC').replace(/[\s‌​‍]/gu,'');
+const timeOfDay=/(?:凌晨|夜里|半夜|早上|上午|晚上)?[零一二两三四五六七八九十\d]+点(?:多|半|左右)?|[01]?\d:[0-5]\d/;
 const topicOf=t=>{
   if (drugs.test(t) || /吃一半|这个药|药能|用量|吃几片|煎药|药能不能|药可以|药物|配方|处方/.test(t)) return 'remedy';
   if (hand.test(t) && claim.test(t)) return 'boundary';
@@ -68,11 +71,19 @@ export function memory(input) {
     if (topic==='palm' && claim.test(t)) topic='boundary';
     if (!topic) continue;
     if (change) {
-      // Remove only the corrected observation, preserving unrelated preferences.
+      // On a clock correction keep independent observations (such as a shift).
+      // A compound statement containing the old time is removed as a whole.
+      const clockOnly=scoped(input) && topic==='sleep' && timeOfDay.test(value) &&
+        !/夜班|白班|倒班|轮班|小时|分钟|白天/.test(value) && needs.some(f=>f.topic===topic && timeOfDay.test(f.value));
+      const removed=new Set();
       for (let i=needs.length-1;i>=0;i--) {
-        if (needs[i].topic===topic) needs.splice(i,1);
+        const f=needs[i];
+        if(f.topic===topic && (!clockOnly || timeOfDay.test(f.value))){
+          removed.add(f.evidence_ref);
+          needs.splice(i,1);
+        }
       }
-      for (const [k,v] of slots) if (v.topic===topic) slots.delete(k);
+      for (const [k,v] of slots) if (v.topic===topic && (!clockOnly || removed.has(v.evidence_ref))) slots.delete(k);
     }
     const observed=value.split(/[，,。；;]/).filter(v=>v.trim() && !staysPublic(v) && !privateRequest.test(v));
     let exact=value;
@@ -87,7 +98,7 @@ export function memory(input) {
       if (match) slots.set(key,{...fact(row,match),topic});
     };
     save('班次',/下夜班|白班夜班|倒班|轮班|夜班|白班/);
-    save('时间',/(?:凌晨|夜里|半夜|早上|上午|晚上)?[零一二两三四五六七八九十\d]+点(?:多|半|左右)?|[01]?\d:[0-5]\d/);
+    save('时间',timeOfDay);
     save('时长',/[一二两三四五六七八九十半\d]+个?多?(?:小时|钟头|分钟|天|周|个月)|好久|很久/);
     save('睡眠',/入睡(?:特别|很)?慢|睡着不难|睡不着|难以入睡|睡不踏实|早醒|断断续续|(?<!清)醒(?:来|了)?/);
     save('频次',/[一二两三四五六七八九十\d]+(?:次|回|晚)/);
@@ -145,7 +156,7 @@ export function enrich(input,library,version=RAG_VERSION) {
   const profile=memory(input);
   const latest=(input.messages.at(-1)??input.sources.at(-1)).content;
   const facts=profile.needs.map(f=>f.value);
-  const evidence=profile.local ? [] : library.consult(profile.topic,'问诊',latest,facts,{current:traced(input)});
+  const evidence=profile.local ? [] : library.consult(profile.topic,'问诊',latest,facts,{current:traced(input),scoped:scoped(input)});
   if (!profile.local && !evidenceValid(evidence,library.summary.archive)) throw new Error('ACQUISITION_KNOWLEDGE_MISSING');
   input.retrieval={archive:library.summary.archive,profile,evidence};
 }
@@ -210,6 +221,11 @@ export function generation(input) {
     context.表达+='顺着对方的用词接话，已知的事别再让对方选一次。提问至多一个，优先把答案说清楚。不要机械添加相同的开头、结尾或免责声明。';
     if(p.topic==='education') context.本轮+='只解释引文实际能说明的部分。原文没有列出完整名称、顺序或示例时，说明缺哪部分，不凭记忆补齐。不要把同一个词出现在原文里当成原文已经回答了问题。';
     if(p.topic==='remedy') context.本轮+='只说明需要医生或药师核对哪些依据，避免复述网络方子的吃法。';
+  }
+  if(scoped(input)){
+    if(p.topic==='palm' && p.stage!=='首次答疑') context.本轮+='只解释对方这次描述的那一条纹路，别把其他几条重新报一遍。';
+    if(p.topic==='sleep' && !sleepSummary(p)) context.本轮+='已经说过睡不着、易醒或时长时，直接接住这个细节，不让对方再选一次。';
+    if(p.topic==='food' && foodRecord(p)) context.本轮+='直接说这条就诊记录还缺哪个细节，明确就诊时可以怎样描述。';
   }
   if (p.recall && (foodRecord(p) || (sleepSummary(p) && visitRecord(p)))) {
     context.要求='系统已把之前和这次说过的话分开引用。只给一条能补充的新建议，不要重写自述，不要解释症状定义。';
