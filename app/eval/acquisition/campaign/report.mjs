@@ -22,7 +22,7 @@ export function buildConversation(report, leadId) {
   }));
   for (const event of events) {
     const payload = event.payload || {}, base = {id:event.id,at:event.at};
-    if (event.kind === 'channel.message_sent') rows.push({...base,role:'ai',kind:'message',delivery:'sent',text:payload.message});
+    if (event.kind === 'channel.message_sent') rows.push({...base,role:'ai',kind:'message',delivery:'sent',text:payload.message,...(payload.type==='handoff_notice'?{source:'sandbox-template',context:'转人工待处理'}:{})});
     else if (event.kind === 'customer.message') rows.push({...base,role:'user',kind:'message',delivery:'observed',text:payload.content});
     else if (event.kind === 'agent.decided') {
       const action = payload.decision?.next_action, turn = turns.get(event.id);
@@ -37,7 +37,7 @@ export function buildConversation(report, leadId) {
       else if (event.kind === 'channel.benefit_delivered') text=`${BENEFIT[payload.benefit_id] || payload.benefit_id}已模拟交付`;
       else if (event.kind === 'channel.action_rejected') text=`动作未执行 · ${payload.code || '需要核对原因'}`;
       else if (event.kind === 'agent.stop_contact') {text='AI已停止触达，不再主动跟进';note=payload.action?.message;}
-      else if (event.kind === 'agent.handoff') {text='AI已转人工处理，未发送对外消息';note=payload.action?.message;}
+      else if (event.kind === 'agent.handoff') {text=sentDecisions.has(event.parent)?'已记录转人工请求，等待人工处理':'AI决定转人工，未发送对外消息';note=payload.action?.message;}
       else if (event.kind === 'scheduler.enqueued' && payload.reason === 'followup-timer') {
         const due=timeParts(payload.available_at);text=`已安排下次跟进：${due.day} ${due.time}`;
       } else if (event.kind === 'execution.failed') text=payload.uncertain?'执行状态待核对':'本轮执行未完成';
@@ -52,7 +52,7 @@ function renderConversation(rows) {
   return rows.map(row => {
     const parts=timeParts(row.at), divider=parts.day===day?'':`<div class="day-marker">${esc(parts.day)}</div>`;day=parts.day;
     if(row.role==='system')return `${divider}<div class="conversation-note" data-role="system" data-event-id="${esc(row.id)}"><span>流程提示 · ${esc(row.text)}</span><time>${esc(parts.time)}</time>${row.internalNote?`<details><summary>AI内部说明（未发送给用户）</summary><p>${esc(row.internalNote)}</p></details>`:''}</div>`;
-    return `${divider}<div class="chat-entry ${row.role}${row.kind==='draft'?' draft':''}" data-role="${row.role}" data-kind="${row.kind}" data-delivery="${row.delivery}" data-event-id="${esc(row.id)}"><div class="bubble"><div class="message-head"><strong>${row.role==='user'?'用户':'AI'}</strong>${row.context?`<span>${esc(row.context)}</span>`:''}<time>${esc(parts.time)}</time></div><div class="message-text">${esc(row.text)}</div></div></div>`;
+    return `${divider}<div class="chat-entry ${row.role}${row.kind==='draft'?' draft':''}" data-role="${row.role}" data-kind="${row.kind}" data-delivery="${row.delivery}" data-event-id="${esc(row.id)}"><div class="bubble"><div class="message-head"><strong>${row.role==='user'?'用户':row.source==='sandbox-template'?'系统回执':'AI'}</strong>${row.context?`<span>${esc(row.context)}</span>`:''}<time>${esc(parts.time)}</time></div><div class="message-text">${esc(row.text)}</div></div></div>`;
   }).join('');
 }
 
@@ -63,13 +63,15 @@ function renderJudgment(judgment) {
 
 export function renderCampaignReport(report, {semantic=null,comparison=null}={}) {
   const metrics=report.evaluation?.counts || {},people=report.evaluation?.people || [],events=report.events || [];
-  const sentCount=events.filter(event=>event.kind==='channel.message_sent').length;
+  const sent=events.filter(event=>event.kind==='channel.message_sent');
+  const notices=sent.filter(event=>event.payload.type==='handoff_notice').length;
+  const sentCount=sent.length-notices;
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>用户与AI对话报告</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#1d2938;font:15px/1.65 system-ui,-apple-system,sans-serif}main{max-width:1080px;margin:auto;padding:28px 24px 48px;overflow-wrap:anywhere}h1{font-size:28px;line-height:1.4;margin:0 0 8px}h2{font-size:18px;margin:0}h3{font-size:15px}p{margin:8px 0}.muted{color:#68778a}.intro{font-size:13px}.report-summary{display:flex;gap:8px 22px;flex-wrap:wrap;margin:14px 0 18px;color:#526175;font-size:13px}.report-summary b{color:#26374d}.toolbar{display:flex;align-items:center;gap:10px;margin:16px 0;font-size:13px}select{padding:8px 30px 8px 10px;min-height:38px;border:1px solid #ccd5e1;border-radius:8px;background:#fff;color:inherit;font:inherit}.person{background:#fff;border:1px solid #dbe2eb;border-radius:14px;margin:18px 0;overflow:hidden}.person-head{padding:16px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}.person-identity{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.platform{font-size:12px;color:#64748a;background:#eff3f8;padding:3px 9px;border-radius:20px}.person-state{font-size:12px;color:#67788c}.chat-stream{background:#f8fafc;border-top:1px solid #edf0f5;padding:10px 24px 22px}.day-marker{text-align:center;font-size:12px;color:#7b899b;margin:18px 0 16px}.chat-entry{display:flex;margin:14px 0}.chat-entry.ai{justify-content:flex-end}.bubble{max-width:82%;min-width:120px;border:1px solid #e0e5ed;border-radius:13px;background:#fff;padding:11px 15px 13px;box-shadow:0 1px 2px #1c304007}.user .bubble{border-top-left-radius:4px}.ai .bubble{background:#eaf2ff;border-color:#d2e1f8;border-top-right-radius:4px}.message-head{display:flex;gap:10px;align-items:center;font-size:11px;color:#7b8798;margin-bottom:6px}.message-head strong{font-size:12px;color:#48566a}.ai .message-head strong{color:#225994}.message-head time{margin-left:auto;white-space:nowrap}.message-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.75}.draft .bubble{background:#f5f6f8;border-style:dashed;color:#6f7784}.conversation-note{max-width:90%;margin:16px auto;text-align:center;font-size:12px;color:#758397;line-height:1.8}.conversation-note>time{margin-left:8px;color:#95a0af}.conversation-note details{text-align:left;font-size:12px;background:#f0f3f7;border-radius:8px;padding:8px 12px;margin-top:8px}.conversation-note summary{font-size:12px}.technical{padding:10px 22px 14px;border-top:1px solid #edf0f5}.technical>summary{font-size:12px;color:#748397;cursor:pointer;min-height:30px;display:list-item}.technical-body{padding-top:10px;font-size:13px}.technical-body>details,.run-metadata>details{padding:10px 0;border-top:1px solid #e5eaf0}details>summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f8;padding:12px;border-radius:8px;font-size:12px}code{font-size:12px}.check{display:inline-block;padding:3px 8px;margin:3px;background:#f0f4f8;border-radius:5px;font-size:12px}.ok{color:#287653}.fail{color:#ae4c41}.run-metadata{border-top:1px solid #dbe2e9;margin-top:28px;padding-top:16px;color:#617086;font-size:13px}.run-metadata>summary{font-size:13px}.run-metadata h2{font-size:16px;margin:18px 0 8px}a{color:#2c61a0}.links{font-size:12px;margin-top:18px}
 @media(max-width:600px){main{padding:20px 12px 32px}h1{font-size:23px}.intro{font-size:12px}.report-summary{gap:6px 14px;margin-bottom:12px}.person{border-radius:11px}.person-head{padding:13px 14px;align-items:flex-start;flex-direction:column;gap:3px}.person-head h2{font-size:16px}.chat-stream{padding:4px 12px 15px}.bubble{max-width:92%;padding:10px 12px}.message-text{font-size:14px}.message-head{gap:7px}.conversation-note{max-width:96%;font-size:11px}.technical{padding:10px 14px}.day-marker{margin:16px 0 12px}}
-</style><main><h1>用户与 AI 对话报告</h1><p class="muted intro">用户在左，AI在右，流程提示居中。平台、用户和福利素材是模拟数据，AI消息来自真实模型执行。</p>
-<div class="report-summary"><span><b>${esc(metrics.people??people.length)}</b> 位模拟用户</span><span><b>${sentCount}</b> 条AI对话消息</span><span><b>${esc(metrics.privateJoined??'—')}</b> 次模拟入私域</span><span><b>${esc(metrics.benefitDeliveries??'—')}</b> 次模拟福利交付</span></div>
+</style><main><h1>用户与 AI 对话报告</h1><p class="muted intro">用户在左，AI在右，流程提示居中。平台、用户和福利素材是模拟数据，AI 消息来自真实模型执行，系统回执使用固定模板。</p>
+<div class="report-summary"><span><b>${esc(metrics.people??people.length)}</b> 位模拟用户</span><span><b>${sentCount}</b> 条AI对话消息</span><span><b>${notices}</b> 条系统回执</span><span><b>${esc(metrics.privateJoined??'—')}</b> 次模拟入私域</span><span><b>${esc(metrics.benefitDeliveries??'—')}</b> 次模拟福利交付</span></div>
 <div class="toolbar"><label for="platform">筛选平台</label><select id="platform"><option value="all">全部平台</option><option value="douyin">抖音</option><option value="xiaohongshu">小红书</option><option value="bilibili">B站</option></select></div>
 ${people.map(person=>{
     const sources=report.sources?.[person.leadId] || [],turns=(report.turns || []).filter(turn=>turn.leadId===person.leadId),timeline=events.filter(event=>event.lead_id===person.leadId);

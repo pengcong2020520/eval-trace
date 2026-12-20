@@ -1,3 +1,4 @@
+import { selectModel } from './models.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -24,9 +25,10 @@ export function validateDiagnostic(value, output, rubric) {
 
 export async function main(args = process.argv.slice(2)) {
   if (!args[0]) throw new Error('DIAGNOSTIC_RUN_FILE_REQUIRED');
-  let rubricFile = new URL('./diagnostic-rubric.json', import.meta.url);
+  let modelName, rubricFile = new URL('./diagnostic-rubric.json', import.meta.url);
   for (let i = 1; i < args.length; i++) {
-    if (args[i] === '--rubric' && args[i+1]) rubricFile = path.resolve(args[++i]);
+    if (args[i] === '--model' && args[i+1]) modelName = args[++i];
+    else if (args[i] === '--rubric' && args[i+1]) rubricFile = path.resolve(args[++i]);
     else if (!['--follow', '--resume'].includes(args[i])) throw new Error('DIAGNOSTIC_ARGUMENT_INVALID');
   }
   const follow = args.includes('--follow'), resume = args.includes('--resume');
@@ -34,7 +36,7 @@ export async function main(args = process.argv.slice(2)) {
   if (report.status !== 'completed' && !(follow && report.status === 'running')) throw new Error('DIAGNOSTIC_COMPLETED_RUN_REQUIRED');
   const rubric = JSON.parse(readFileSync(rubricFile));
   const auth = JSON.parse(readFileSync(path.join(homedir(), '.local/share/opencode/auth.json'), 'utf8')), apiKey = auth['opencode-go']?.key;
-  const parentKey = randomBytes(32).toString('hex'), model = 'deepseek-v4.1-flash';
+  const parentKey = randomBytes(32).toString('hex'), model = await selectModel(modelName,apiKey);
   const redact = createRedactor({ secrets: [apiKey, parentKey] });
   const proxy = createGoProxy({ apiKey, parentKey, model, timeoutMs: 120000, maxConcurrent: 3 });
   const outputFile = path.join(path.dirname(inputFile), 'semantic-diagnostic.json');

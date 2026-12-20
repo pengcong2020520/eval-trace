@@ -89,3 +89,8 @@ When an external adapter declares `usage.source: "replay-fixture"`, comparison r
 `node scripts/prepare-observability.mjs` verifies the optional external queue. `node --env-file=.env scripts/langfuse-v4-smoke.mjs --resume` resumes a synthetic Langfuse acceptance run from its sanitized checkpoint. `--resume` belongs to this script. Its remote endpoint must be configured independently.
 
 The opt-in live security example is `node --env-file=.env app/scripts/eval-security.mjs --mode live --timeout-ms 480000`. It exercises generated attack cases, not reviewed business gold.
+
+
+## Acquisition campaigns
+
+See [multi-user acquisition](acquisition-campaign.md) for a runnable example and retry instructions. The campaign accepts `--p0-url` to submit completed journeys to the review service. Without this flag it writes only local evidence. Both the campaign and the diagnostic reviewer accept `--model subq-savant-1.4-free` to require the zero-price route or `--model deepseek-v4.1-flash` for the default model.
