@@ -97,7 +97,9 @@ test('就诊记录逐字保留自述，夜班不能推断倒班，用药有核�
   assert.match(food.next_action.message,/“早餐不想吃”/);
   assert.match(food.next_action.message,/待确认：实际吃了多少/);
   assert.doesNotMatch(food.next_action.message,/评论里/);
+  assert.equal(draftIssue(meal,respond('可以对比这一餐和平时实际吃的量。')),null);
   assert.equal(draftIssue(meal,respond('早餐没吃。')),'UNGROUNDED_RECORD');
+  assert.equal(draftIssue(meal,respond('比如三天了，每餐大概是平时的一半。')),'UNGROUNDED_RECORD');
   assert.equal(draftIssue(input,draft('倒班后反复出现。')),'UNGROUNDED_RECORD');
   assert.equal(answerIssue('remedy','具体药物和个人情况不同，不能直接给剂量，请带药盒和处方找医生或药师核对。'),null);
   assert.ok(answerIssue('remedy','每天三克，问药师。'));

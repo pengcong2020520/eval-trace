@@ -6,6 +6,7 @@ import { createLiveEvaluationRunner } from './live-evaluation.mjs';
 import { liveEvaluationConfig } from './live-evaluation-config.mjs';
 import { nativeToolSpecs, createParentToolHandler } from './native-tools.mjs';
 import { createLangfuseV4Transport } from '../flywheel/langfuse-v4.mjs';
+import { profileStore } from './tcm-profiles.mjs';
 import { createStudio } from './tcm-studio.mjs';
 import { openLibrary } from '../eval/acquisition/tcm/library.mjs';
 import { createApplication } from './application.mjs';
@@ -70,7 +71,7 @@ try {
     annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID,
   }) : null;
   const liveRunner = mode === 'native' ? createLiveEvaluationRunner({ config: liveEvaluationConfig({ catalogue: provider.catalogue }) }) : null;
-  app = createApplication({ studio:localLibrary ? createStudio(openLibrary(path.resolve(localLibrary))) : null, dataDir, applicationLock, provider, accounts, allowDemoAccounts, transport,
+  app = createApplication({ studio:localLibrary ? createStudio(openLibrary(path.resolve(localLibrary)),undefined,profileStore(path.join(dataDir,'tcm-profiles.sqlite'))) : null, dataDir, applicationLock, provider, accounts, allowDemoAccounts, transport,
     annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID || null, liveRunner,
     tokenLimit: Number(process.env.APP_TOKEN_LIMIT || 1000000) });
   const port = Number(process.env.APP_PORT || 4317);

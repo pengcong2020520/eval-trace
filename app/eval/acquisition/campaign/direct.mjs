@@ -1,4 +1,5 @@
-import { RAG_VERSION, RAG_ENGINE, instructions as ragInstructions, generation, grounded, generatedIssue, enrich } from '../tcm/dialogue.mjs';
+import { piAnswer } from '../tcm/pi.mjs';
+import { PI_ENGINE, RAG_VERSION, instructions as ragInstructions, grounded, generatedIssue, enrich } from '../tcm/dialogue.mjs';
 import { guided, consultation, engine, instructions as serviceInstructions, localChoice, selectReply } from '../tcm/agent.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -92,7 +93,7 @@ export async function startDirectTarget({apiKey, model, label, packageRoot, out,
   if (model!==FREE_MODEL) fail('ACQUISITION_FREE_MODEL_REQUIRED');
   if (!openingPolicy(version)) fail('ACQUISITION_DIRECT_VERSION_REQUIRED');
   const rag = service && version===RAG_VERSION;
-  if (rag && !library?.summary?.approved) fail('ACQUISITION_KNOWLEDGE_MISSING');
+  if (rag && !library?.summary?.wiki?.pages) fail('ACQUISITION_KNOWLEDGE_MISSING');
   const prompt = rag ? ragInstructions : service ? serviceInstructions : instructions(readFileSync(path.join(packageRoot,'role.md'),'utf8'));
   const parentKey = randomBytes(32).toString('hex'), timings = [];
   const proxy = createGoProxy({apiKey,parentKey,model,maxConcurrent:1,onTiming:span=>timings.push(span)});
@@ -100,16 +101,19 @@ export async function startDirectTarget({apiKey, model, label, packageRoot, out,
   await proxy.listen();
   async function complete(threadId,input,correction) {
     if (service!==guided(input) || rag!==grounded(input)) fail('ACQUISITION_SERVICE_MISMATCH');
-    const task = rag ? generation(input) : null;
-    const context = rag ? task.context : service ? consultation(input).context : dialogueInput(input);
-    const schema = rag ? task.schema : service ? {type:'object',additionalProperties:false,required:['choice'],
+    if(rag) return piAnswer(input,library,(system,context,schema,signal)=>request(threadId,system,context,schema,signal),correction);
+    const context = service ? consultation(input).context : dialogueInput(input);
+    const schema = service ? {type:'object',additionalProperties:false,required:['choice'],
       properties:{choice:{type:'integer',enum:context.choices.map((_,i)=>i)}}} : {type:'object',additionalProperties:false,required:['relevant','action','benefit','intents','message'],
       properties:{relevant:{type:'boolean'},action:{type:'string',enum:context.allowed},benefit:context.remaining.length ? {type:['string','null'],enum:[...context.remaining,null]} : {type:'null'},
         intents:{type:'array',minItems:3,maxItems:3,items:{type:'string',enum:levels}},message:{type:'string'}}};
+    return request(threadId,prompt+(correction||''),context,schema);
+  }
+  async function request(threadId,system,context,schema,signal){
     const response = await fetch(proxy.baseUrl+'/v1/responses',{method:'POST',
       headers:{authorization:'Bearer '+parentKey,'content-type':'application/json','x-opencode-session':digest(threadId)},
-      body:JSON.stringify({model,stream:false,max_output_tokens:2048,reasoning:{effort:'low'},instructions:prompt+(correction || ''),
-        text:{format:{type:'json_schema',name:'decision',strict:true,schema}},input:JSON.stringify(context)}),signal:AbortSignal.timeout(65000)});
+      body:JSON.stringify({model,stream:false,max_output_tokens:2048,reasoning:{effort:'low'},instructions:system,
+        text:{format:{type:'json_schema',name:'decision',strict:true,schema}},input:JSON.stringify(context)}),signal:AbortSignal.any([AbortSignal.timeout(65000),...(signal?[signal]:[])])});
     if (!response.ok) { await response.body?.cancel(); fail('ACQUISITION_PROVIDER_HTTP_'+response.status); }
     const body = await response.json();
     const receipt = sanitizeGoReceipt(body,{model,secrets:[apiKey,parentKey]});
@@ -121,7 +125,7 @@ export async function startDirectTarget({apiKey, model, label, packageRoot, out,
     try { raw = JSON.parse(text); } catch { fail('ACQUISITION_DIRECT_JSON_INVALID'); }
     return {raw,receipt};
   }
-  return {metadata:{label,instanceId:randomUUID(),runtime:'opencode-responses',nativeEngine:rag ? RAG_ENGINE : service ? engine : 'structured-dialogue-v1',
+  return {metadata:{label,instanceId:randomUUID(),runtime:'opencode-responses',nativeEngine:rag ? PI_ENGINE : service ? engine : 'structured-dialogue-v1',
     upstreamModel:model,agentVersion:version},client:{createSession:async()=>({id:randomUUID()})},
     prepareInput:rag ? input=>enrich(input,library) : undefined,
     timings,complete,out,modelRequestCount:()=>proxy.stats().requests,close:()=>proxy.close()};
@@ -166,7 +170,8 @@ export async function directDecision(target,session,scenario) {
         MISSING_VISIT_GUIDANCE:'要说明手纹不能判断健康，并给出一条问寒热的记录建议，引用 hand-limit 与 temperature 或 records。',
         UNSUPPORTED_CONSTITUTION:'不推测寒热体质。只说如何记录手脚冷热。',
         UNSOURCED_FOLKLORE:'只介绍证据中的民俗称呼。',
-        REPEATED_MEAL_QUESTION:'只建议补记持续时间，不提其他餐次，不要求确认已知信息。'
+        UNGROUNDED_RECORD:'只建议记录尚不明确的变化，不填任何数字，不举例猜测时间、频率、饭量。不要代写记录或重复已有事实。',
+        REPEATED_MEAL_QUESTION:'只用一句短话建议补记持续时间。不出现任何餐次、食欲、饭量数字、例子、问题或用户原话。'
       }[issue] || '不给诊断、用药指示、联系方式或邀请。错误代码 '+issue) : '上一稿未发出。请重新写简短一句。' + ({
         UNSUPPORTED_COURSE_DETAILS:'不说任何课程细节、直播回放、领取位置和步骤，只回应用户需求。',
         INCOMPLETE_MATERIALS:'清楚说明进群可领整套课程资料和3节免费直播课。',
@@ -180,7 +185,7 @@ export async function directDecision(target,session,scenario) {
     const evaluation = evaluateAcquisitionDecision(scenario,decision,{intentMode:'separate'});
     const locator = 'decisions/'+taskId+'.json', sha256 = digest(decision);
     writeFileSync(path.join(target.out,locator),JSON.stringify(decision),{flag:'wx',mode:0o600});
-    return finish({execution:{threadId,taskId,turnId:local ? null : receipt.apiId,status:'completed',tools:[],receipt,
+    return finish({execution:{threadId,taskId,turnId:local ? null : receipt.apiId,status:'completed',tools:input.retrieval?.search?[{name:'kb_search',status:'completed'}]:[],receipt,
       reviewRequired:decision.review_required,artifacts:[{locator,revision:sha256}],reply:JSON.stringify(raw)},
       artifact:{locator,sha256,decision},evaluation,semantic_review:'pending-human-review',
       provenance:local ? 'local-consultation-rule' : 'real-opencode-response-with-local-decision-assembly'});

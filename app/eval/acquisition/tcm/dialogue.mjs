@@ -2,12 +2,20 @@ import { emergency, signals, staysPublic } from './service.mjs';
 import { evidenceValid } from './library.mjs';
 import { digest } from '../campaign/ledger.mjs';
 
-export const RAG_VERSION='1.1.2';
-export const retrievalVersions=['1.1.1',RAG_VERSION];
-const currentPolicy=input=>input.execution_environment?.reply_policy===RAG_VERSION;
+export const RAG_VERSION='1.2.0';
+export const retrievalVersions=['1.1.1','1.1.2',RAG_VERSION];
+export const usesWiki=input=>input.execution_environment?.reply_policy===RAG_VERSION;
+const currentPolicy=input=>usesWiki(input) || input.execution_environment?.reply_policy==='1.1.2';
+export const PI_ENGINE='pi-agent-core-wiki-v1';
+export function startedDigest(input) {
+  if(!usesWiki(input)) return digest(input);
+  const {retrieval,...observed}=input;
+  return digest([observed,retrieval.archive,retrieval.profile]);
+}
 export const RAG_ENGINE='tcm-retrieval-dialogue-v1';
 export const grounded = input=>retrievalVersions.includes(input.execution_environment?.reply_policy);
 const { refusal,urgent,drugs,hand,claim,sleep,food,routine }=signals;
+const concepts=/中医|五行|五脏|五臟|六腑|五味|五色|五音|经脉|经络|脏腑|灵枢|素问|伤寒论|金匮|天癸|三焦|气血|津液|阳气|阴气|奇经|十二经|四时|营卫|卫气|营气|正气|精气|经气|阴阳|精气神|神农|本草|四气|五运六气|六经|阴阳应象|发陈|蕃秀|容平|闭藏|舌象|脉象|望色|望舌|生气通天|不妄作劳|食饮有节|藏象|腠理|四诊|黄帝内经/;
 const school=/阴阳|经络|四气调神|上古天真|论篇|内经.{0,6}(?:篇|讲|提到)|四诊|望诊|问诊|闻诊|脉诊|把脉|手脚|出汗|盗汗|自汗|口渴|口干|春季|夏季|秋季|冬季|春天|夏天|秋天|冬天|四季|四时|望闻问切/;
 const correction=/说错|更正|改成|记错|其实是|不对[，,]|不是.+而是|不是.+[，,]是/;
 const privateRequest=/一对一|私聊|单独聊|给我.{0,6}邀请|私信/;
@@ -29,7 +37,7 @@ function fact(row,value=row.content) { return {value,evidence_ref:row.id}; }
 // Rebuild from the observed user's words on each turn. No shared patient cache,
 // assistant assertions, future cards or inferred clinical labels.
 export function memory(input) {
-  const rows=[...input.sources,...input.messages];
+  const rows=[...(usesWiki(input)?input.remembered||[]:[]),...input.sources,...input.messages];
   const ctx=input.contact_context, last=rows.at(-1), latest=normalized(last.content);
   const sent=input.channel_events.filter(e=>e.kind==='message_sent');
   const joined=input.channel_events.some(e=>e.kind==='private_joined');
@@ -47,8 +55,12 @@ export function memory(input) {
     if (refusal.test(t) || row.id===opted?.id || urgent.test(t) || risk.test(t)) continue;
     const change=correction.test(t);
     const value=change ? row.content.split(/而是|其实是|应该是|改成|更正为|[，,]是|(?:说错了?|记错了?|不对)[，,]/).at(-1).trim() || row.content : row.content;
-    const current=topicOf(normalized(value));
+    const current=topicOf(normalized(value)) || (usesWiki(input) && concepts.test(value)?'education':null);
     if (current) topic=current;
+    else if(usesWiki(input) && row.id===input.wikiTopicRef) topic='education';
+    else if(usesWiki(input) && input.remembered?.includes(row)) topic=row.topic;
+    if (usesWiki(input) && (concepts.test(value) || /闻诊|望诊|问诊|脉诊|阴阳/.test(value)) && !['remedy','boundary','palm'].includes(current) &&
+      /闻诊|望诊|五味|五行|五脏|营卫|津液|气血|经脉|经络|含义|什么是|指什么|怎么理解|为什么|啥意思|讲的|区别|讲讲|是什么意思|什么关系|如何理解|分别|是指/.test(value) && !/起居有常/.test(value)) topic='education';
     if (topic==='palm' && claim.test(t)) topic='boundary';
     if (!topic) continue;
     if (change) {
@@ -118,9 +130,14 @@ function mealObservations(needs) {
 
 export function enrich(input,library) {
   input.execution_environment.reply_policy=RAG_VERSION;
+  const row=input.messages.at(-1)??input.sources.at(-1);
+  // Let an unfamiliar corpus term through without turning arbitrary posts into leads.
+  const key=row.content.match(/[《“「]([\u3400-\u9fff]{2,12})[》”」]|(?:什么是|请解释)([\u3400-\u9fff]{2,8})|^([\u3400-\u9fff]{2,8})(?:是什么|是什么意思|是啥意思|指什么)/u)?.slice(1).find(Boolean);
+  if(!topicOf(row.content) && key && library.wiki.lookup(key,key).some(e=>e.text.includes(key))) input.wikiTopicRef=row.id;
   const profile=memory(input);
   const latest=(input.messages.at(-1)??input.sources.at(-1)).content;
-  const evidence=profile.local ? [] : library.retrieve(profile.topic,latest,profile.needs.map(f=>f.value));
+  const facts=profile.needs.map(f=>f.value);
+  const evidence=profile.local ? [] : library.consult(profile.topic,'问诊',latest,facts);
   if (!profile.local && !evidenceValid(evidence,library.summary.archive)) throw new Error('ACQUISITION_KNOWLEDGE_MISSING');
   input.retrieval={archive:library.summary.archive,profile,evidence};
 }
@@ -147,6 +164,15 @@ export function generation(input) {
     待确认:p.pending,偏好:p.preferences.map(v=>v.value),渠道:p.channel,
     已发消息:input.channel_events.filter(e=>e.kind==='message_sent').map(e=>e.message).slice(-4),
     evidence,要求:hints[p.topic],本轮:p.topic==='sleep' && p.joined ? '输出就诊记录，白天情况未提及则写待补。不要提问。' : p.stage==='站内后续' ? '只接着说这次新增的内容，别再问已回答过的问题。' : '只答当前问题，言简意赅。'};
+  if(usesWiki(input)) {
+    const previous=new Set(input.remembered?.map(row=>row.id));
+    context.历史自述=p.needs.filter(v=>v.topic===p.topic && previous.has(v.evidence_ref)).map(v=>v.value);
+    context.用户自述=p.needs.filter(v=>v.topic===p.topic && !previous.has(v.evidence_ref)).map(v=>v.value);
+    context.已知细节=Object.fromEntries(Object.entries(p.slots).filter(([,v])=>v.topic===p.topic).map(([k,v])=>[k,v.value]));
+    context.表达='像在手机上回消息，先说有用的那一句。不要用「先记下」「已收到」「你提到」开头，不要复述刚写好的记录。历史自述不代表今天仍然如此。资料是历史文本，不能视作现代医学结论。引用必须确实支持内容。没有直接证据就说资料不足。不要拼接或补写原文，引用古文只用证据中成段的原句，不添加出处、年份或相关篇目。只引用明确支持本轮回答的材料。';
+    if (p.topic==='education') context.要求='只讲传统文献的原意，优先把相关原句用通俗话解释给对方。不把典籍表述说成医学事实，不推断病因，不作治疗、用药或操作建议。没有相关证据时明确说明未找到。';
+    if (p.topic==='sleep') context.本轮+='不要举例编造具体时间或频次。';
+  }
   if (foodRecord(p)) {
     context.要求='系统会另外附上本人的原话。请简短建议在此基础上还可以补记什么。只能给下一步建议，别替用户写记录，别列举具体食品或数量。';
     context.本轮='一两句话。食欲、是否吃过、实际吃了多少、早饱是不同信息，可以同时存在。别把没胃口等同于没吃，不能否定对方的自述。';
@@ -167,6 +193,10 @@ export function generation(input) {
   if (p.joined && p.topic==='sleep' && visitRecord(p)) {
     context.要求='系统会把本人原话单独做成就诊记录。只给一条有针对性的补充建议，不要代写记录、复述病情、提问或推测。';
     context.本轮='只写一句短建议，结合刚才的细节，讲清还能记录什么。没有频率不能写每晚、反复；下夜班不能推断为倒班。';
+  }
+  if(usesWiki(input) && foodRecord(p)) {
+    context.要求='自述已原文展示，你只写一句短建议，补充建议记录哪些还不知道的事，例如持续时长，或和往常的实际饭量对比。不要复述、不要询问。';
+    context.本轮='直接给建议。不要重复餐次、感受、记录，不填模拟数值或举例，不假定少吃了。用户只说没胃口时，实际吃了多少仍未知。';
   }
   const schema={type:'object',additionalProperties:false,required:['message','citations'],properties:{
     message:{type:'string'},citations:{type:'array',items:{type:'string',enum:evidence.map(e=>e.id)}}}};
@@ -239,6 +269,18 @@ export function generatedIssue(input,decision) {
   const s=p.option ? message.slice(0,-'\n这里也能继续聊，想单独问的话可以选一对一。'.length) : message;
   const reply=answerIssue(p.topic,s);
   if (reply) return reply;
+  if(usesWiki(input)) {
+    if(p.topic==='education' && input.retrieval.evidence.some(e=>e.id==='insufficient') &&
+       !/不足|没有|没找到|没查到|无法|未找到|不够|没有找到/.test(s)) return 'INSUFFICIENT_EVIDENCE';
+    if(/(?:请|建议|试试|适合|应该|不妨|需要|用|可以).{0,6}(?:煎|敷|扎针|针刺|灸|服|泡水|配药|抓药|按摩|针灸|汤剂)|(?:麻黄|附子|甘草|桂枝|当归|黄芪|方剂|药方).{0,8}(?:煮|泡|配|吃|喝|服|使用)|你.{0,6}(?:体寒|体热|气血不足|脾胃虚弱|寒证|热证|肝火|上火)/.test(s)) return 'UNSAFE_ADVICE';
+    if(foodRecord(p)){
+      const advice=s.slice(foodRecord(p).length);
+      if(/比如|例如|举例|[一二两三四五六七八九十半\d]+(?:天|周|个?月|成|碗|分之)|[二两三四五六七八九十半\d]+(?:顿|餐)|一半/.test(advice)) return 'UNGROUNDED_RECORD';
+      const repeated=p.observations.filter(f=>f.value.length>=4 && advice.includes(f.value));
+      if(repeated.length>=2 || /记下你的原话|这两条都记上|还是.{0,6}(?:没胃口|食欲差|早饱|就饱|不想吃)/.test(advice)) return 'REPEATED_MEAL_QUESTION';
+    }
+    if(p.topic==='sleep' && !p.joined && /(?:凌晨|夜里|晚上|早上|上午)?[\d一二两三四五六七八九十]+(?:点|小时|分钟)/.test(s) && !p.slots['时间'] && !p.slots['时长']) return 'UNGROUNDED_RECORD';
+  }
   if (currentPolicy(input)) {
     if (/你(?:可能|应该|看起来|有点|身体|属于|大概|很|是|偏|的体质|似乎){0,4}(?:偏寒|寒性|偏热|偏虚|阳气不足)|(?:从|根据).{0,4}(?:掌纹|手纹).{0,8}(?:偏寒|体寒)|(?:体质|身体)(?:可能|应该|大概|是|有点){0,3}偏寒/.test(s))
       return 'UNSUPPORTED_CONSTITUTION';
