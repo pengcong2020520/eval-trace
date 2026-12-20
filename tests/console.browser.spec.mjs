@@ -623,3 +623,53 @@ test('Evaluation rollout card configures canary, halts in <1ms rollback, and run
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test('standalone blind review can resume a private draft and requires explicit confirmation',async({page})=>{
+  const dataDir=await mkdtemp(path.join(tmpdir(),'blind-page-'));
+  const provider=await createReplayProvider();
+  const app=createApplication({dataDir,provider});
+  try {
+    await app.listen(0);
+    const helpers=await import('../scripts/test-helpers.mjs');
+    const a=await helpers.login(app.baseUrl);
+    const taskId='blind-browser';
+    const {threadId}=await helpers.startDemo(app.baseUrl,a.token,provider,taskId);
+    await helpers.request(app.baseUrl,'/tasks/feedback',{token:a.token,method:'POST',body:{taskId,threadId,rating:'down',text:'PRIVATE-REASON'}});
+    const requests=[];
+    page.on('request',req=>requests.push(new URL(req.url()).pathname));
+    await page.goto(app.baseUrl+'/review');
+    await page.locator('#demo').click();
+    await expect(page.locator('#conversation')).toContainText('500');
+    await expect(page.locator('body')).not.toContainText('PRIVATE-REASON');
+    expect(requests.some(p=>p.startsWith('/admin/'))).toBeFalsy();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+    await expect(page.locator('input:checked')).toHaveCount(0);
+    await page.getByText('×　不通过',{exact:true}).click();
+    await page.locator('#openNote').fill('Review this example');
+    await page.locator('#primaryFailure').selectOption('F3');
+    await page.locator('#correctedOutput').fill('Corrected example for the protocol check');
+    await page.locator('#phrase').fill('500');
+    await page.locator('#save').click();
+    await expect(page.locator('#state')).toHaveText('草稿已保存');
+    await page.reload();
+    await expect(page.locator('#openNote')).toHaveValue('Review this example');
+    await page.locator('#preview').click();
+    await expect(page.locator('#summary')).toContainText('500');
+    await page.locator('#edit').click();
+    expect(requests).not.toContain('/reviews/confirm');
+    await page.locator('#preview').click();
+    await page.locator('#confirm').click();
+    await expect(page.locator('#notice')).toContainText('已生成回归用例');
+    await expect(page.locator('#empty')).toContainText('本轮审核已完成');
+    await page.locator('#assetsTab').click();
+    await expect(page.locator('#groups')).toContainText('待复核 1');
+    await expect(page.locator('#groups button').last()).toBeDisabled();
+    for (const id of ['regressions','candidates']) {
+      const file=page.waitForEvent('download');
+      await page.locator('#'+id).click();
+      const payload=JSON.parse(await readFile(await (await file).path(),'utf8'));
+      expect(payload.target).toBe(id==='candidates'?'calibration':'regression');
+      expect(payload.eligibleForLive).toBeFalsy();
+    }
+  } finally { await app.close(); await provider.close?.(); await rm(dataDir,{recursive:true,force:true}); }
+});

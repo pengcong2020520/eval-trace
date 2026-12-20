@@ -1,3 +1,4 @@
+import { createBlindReview } from './blind-review.mjs';
 import { agentStability } from './acquisition-stability.mjs';
 import { importDiagnostics, diagnosticEvidence } from './acquisition-diagnostics.mjs';
 import { traceAttribution, blindQueueItem, blindMaterial, isBlindView, reviewProgress } from './trace-attribution.mjs';
@@ -170,7 +171,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     const initialAccounts = allowDemoAccounts ? DEMO_USERS.map((username) => ({ username, role: username === 'admin' ? 'admin' : 'user', password: 'local-demo' })) : accounts || [];
     if (!allowDemoAccounts) {
       for (const user of all('SELECT * FROM users')) if (timingSafeEqual(scryptSync('local-demo', user.salt, 32), Buffer.from(user.password_hash, 'hex'))) throw new Error('Configured authentication refused an existing demo-password account. Rotate its credentials without deleting data.');
-      if (!Array.isArray(initialAccounts) || initialAccounts.some((account) => !/^[a-z][a-z0-9_-]{0,79}$/.test(account.username) || !['user', 'admin'].includes(account.role) || typeof account.password !== 'string' || account.password.length < 16 || account.password.length > 512 || account.password === 'local-demo')) throw new Error('Configured accounts require explicit roles and passwords of 16..512 characters');
+      if (!Array.isArray(initialAccounts) || initialAccounts.some((account) => !/^[a-z][a-z0-9_-]{0,79}$/.test(account.username) || !['user', 'admin', 'reviewer'].includes(account.role) || typeof account.password !== 'string' || account.password.length < 16 || account.password.length > 512 || account.password === 'local-demo')) throw new Error('Configured accounts require explicit roles and passwords of 16..512 characters');
     }
     for (const { username, role, password } of initialAccounts) {
       if (q('SELECT id FROM users WHERE username=?', username)) continue;
@@ -187,6 +188,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   db.exec('CREATE TABLE IF NOT EXISTS task_streams(owner_id TEXT NOT NULL,task_id TEXT NOT NULL,turn_id TEXT NOT NULL,text TEXT NOT NULL,PRIMARY KEY(owner_id,task_id))');
   platform = createControlPlane({ dataDir, db, provider, services, transport, annotationQueueId, tokenLimit });
   evaluationJobs ??= evaluationJobs===null ? null : (ownedEvaluationJobs = createEvaluationJobs({dataDir,db,liveRunner,listCases:()=>all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json))}));
+  const blind = createBlindReview({db,platform,providerMode,transaction,allowDemoAccounts});
   const previews = createArtifactCapabilities({ readFile: fileContents });
   const active = new Map();
   const streams = new Map();
@@ -544,8 +546,8 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
-    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css'].includes(url.pathname)) {
-      const filename = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/review','/review.js','/review.css'].includes(url.pathname)) {
+      const filename = url.pathname === '/' ? 'index.html' : url.pathname === '/review' ? 'review.html' : url.pathname.slice(1);
       try {
         const content = await readFile(path.join(WEB_DIR, filename));
         res.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
@@ -578,6 +580,23 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     const user = authenticate(req);
     const authDigest = hash(req.headers.authorization.slice(7));
+    if (url.pathname.startsWith('/reviews/')) {
+      if (!['admin','reviewer'].includes(user.role)) fail(403,'REVIEWER_REQUIRED');
+      if (route==='GET /reviews/queue') return send(res,200,blind.queue(user));
+      if (route.startsWith('GET /reviews/items/')) return send(res,200,blind.detail(user,url.pathname.slice('/reviews/items/'.length)));
+      if (route==='POST /reviews/draft' || route==='POST /reviews/confirm') {
+        return send(res,200,blind.save(user,await body(req),route==='POST /reviews/confirm'));
+      }
+      fail(404,'NOT_FOUND');
+    }
+    if (user.role==='reviewer' && !['GET /auth/me','POST /auth/logout'].includes(route)) fail(403,'REVIEW_ONLY');
+    if (route==='GET /admin/review-sets' || route.startsWith('GET /admin/review-sets/')) {
+      requireAdmin(user);
+      const key=url.pathname.split('/')[3];
+      const result=blind.sets(key);
+      if (key) platform.audit(user.id,'independent_reviews_exported',{rubricSha256:key,count:result.records.length});
+      return send(res,200,result);
+    }
     if (route === 'POST /admin/evals/video-media/grants') {
       requireAdmin(user);
       const input = await body(req);
@@ -1010,7 +1029,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         || (triageItem && q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', triageItem.owner_id, triageItem.task_id, triageItem.step_index))
         || null;
       const turnResult = parse(sourceTurn?.result_json, {});
-      const failedOutput = turnResult.reply || turnResult.rejectedOutput || caseRecord.candidateOutput || '';
+      const failedOutput = caseRecord.regressionOutput ?? (turnResult.reply || turnResult.rejectedOutput || caseRecord.candidateOutput || '');
       const failedTools = Array.isArray(turnResult.tools) && turnResult.tools.length
         ? turnResult.tools
         : (Array.isArray(turnResult.observedTools) ? turnResult.observedTools : []);

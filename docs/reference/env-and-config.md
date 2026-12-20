@@ -15,6 +15,7 @@ Run `npm ci && npm start` with **zero environment variables**. The server listen
 | `APP_PORT` | `4317` | HTTP port |
 | `APP_AGENT_DIR` | `app/agents/` | Standalone declarative pack or versioned catalogue root |
 | `APP_TOKEN_LIMIT` | `1000000` | Daily UTC dispatch token limit |
+| `APP_REVIEWER_PASSWORD` | unset | Optional reviewer-only login. Supply a distinct `APP_ADMIN_PASSWORD` too, each 16–512 characters. Use a fresh non-demo data directory. |
 | `APP_ADMIN_PASSWORD` | `local-demo` on loopback | Required at 16–512 characters for non-loopback native/external binds; disables demo provisioning |
 
 The [acquisition campaign](acquisition-campaign.md) client reads `EVAL_P0_TOKEN` only for authenticated submission to the P0 service. It has no default. Use a short-lived administrator session token with `--p0-url` or the standalone import command. Keep the token out of files and command arguments, then unset it when submission finishes.

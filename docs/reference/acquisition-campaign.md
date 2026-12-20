@@ -62,6 +62,8 @@ unset EVAL_P0_TOKEN
 node app/eval/acquisition/campaign/p0.mjs artifacts/acquisition/<run-id>/run.json http://127.0.0.1:4317
 ```
 
+在 [盲审标注台](../guides/prepare-human-review.md) 确认错误后，系统自动把原文片段转换为回归检查。再次导入同一账号、种子、用户群、业务条件及线索输入的新运行时，服务只检查 AI 已发送的消息。每条旅程的 `regressions` 记录通过、失败或不可验证。运行版本可以变化。重复上传原始文件保留原结果，复用同一执行不能算新证据。
+
 用 `GET /admin/acquisition/runs/<run-id>` 查看当前队列状态。按需向 `POST /admin/triage/sample-green` 提交 `{"acquisitionRunId":"<run-id>","count":8,"seed":"review-1"}` 补充抽检。相同种子可重复核对。通过 `GET /admin/queue/<queue-id>` 查看逐轮动作、原话和回执，复核后沿用现有标注、回归验证与数据集导出流程。
 
 ## 每部分怎样验真

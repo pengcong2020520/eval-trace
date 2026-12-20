@@ -313,6 +313,25 @@ export async function calibrateFromFiles({
       row?.reviewReceipt?.source === 'authenticated-annotation')) fail('CALIBRATION_LIVE_EVIDENCE_REQUIRED');
   const rubric = typeof rubricInput === 'string' ? await loadRubricInput(rubricInput) : validateRubric(rubricInput);
 
+  if (!allowFixtures && rawAnnotations.some(r=>r?.initialReviewerId)) {
+    const pairs = new Set();
+    let positive=0;
+    for (const r of rawAnnotations) {
+      if (!r?.initialReviewerId || !r.review?.reviewerId || r.review.source!=='human-review' ||
+          r.initialReviewerId===r.review.reviewerId || typeof r.humanPass!=='boolean' ||
+          !r.rubric || digest(r.rubric)!==digest(rubric) ||
+          r.inputSha256!==digest(r.input ?? '') || r.candidateSha256!==digest(r.candidateOutput ?? '')) {
+        fail('CALIBRATION_PROVENANCE_MISMATCH');
+      }
+      const key=digest([r.input,r.candidateOutput]);
+      if (pairs.has(key)) fail('CALIBRATION_DUPLICATE_SAMPLE');
+      pairs.add(key);
+      if (r.humanPass) positive++;
+    }
+    if (pairs.size<50) fail('CALIBRATION_SAMPLE_TOO_SMALL');
+    if (positive<20 || pairs.size-positive<20) fail('CALIBRATION_CLASS_TOO_SMALL');
+  }
+
   let model;
   let modelRevision;
   let revisionPolicy;
