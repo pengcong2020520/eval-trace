@@ -228,6 +228,10 @@ test('P0 直接接收整条旅程，拒绝越权或损坏的台账，重试不�
     await post(route,report,403,operator.token);
     await post(route,{...report,ownerId:'another-user'},400);
     await post(route,{...report,status:'running'},400);
+    await post(route,{...report,source:'real-opencode-responses-with-independent-simulated-platform-users'},400);
+    const invalidTiming = structuredClone(report);
+    invalidTiming.turns[0].model.timing={calls:[{offsetMs:-1}]};
+    await post(route,invalidTiming,400);
     const broken = structuredClone(report);
     broken.events.at(-1).payload.simulated = 'changed';
     await post(route,broken,400);
@@ -251,6 +255,11 @@ test('P0 直接接收整条旅程，拒绝越权或损坏的台账，重试不�
     assert.equal(new Set(all.journeys.map(j=>j.queueId)).size,8);
     const ops = await request(baseUrl,'/admin/ops/overview',{token});
     assert.equal(ops.campaign.leads.length,8);
+    await request(baseUrl,'/admin/ops/traces',{token:operator.token,status:403});
+    const {rows} = await request(baseUrl,'/admin/ops/traces',{token});
+    assert.equal(rows.length,report.turns.length);
+    assert.ok(rows.some(row=>row.failed && row.id===bad.traceId && row.run===report.runId));
+    assert.ok(rows.every(row=>row.calls===null && !('messages' in row) && !('input' in row)));
     assert.equal(ops.safety.samples,0);
     assert.equal(ops.ab,null);
     assert.equal(ops.campaign.leads.filter(l=>l.both).length,3);

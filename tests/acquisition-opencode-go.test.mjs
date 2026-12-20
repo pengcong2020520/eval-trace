@@ -146,3 +146,17 @@ test('authenticated catalog returns only stable configured metadata, with no acc
   assert.ok(!JSON.stringify(catalog).includes(apiKey)); assert.ok(!JSON.stringify(catalog).includes(parentKey));
   assert.equal(received.path, '/v1/models'); assert.equal(received.headers.authorization, undefined); assert.equal(received.headers['x-opencode-session'], session);
 });
+
+test('proxy records elapsed phases without retaining prompts, headers or response data',async t=>{
+  const spans = [];
+  const proxy = await setup(t,(_req,res)=>{
+    res.writeHead(200,{'content-type':'application/json'});
+    res.end('{"text":"private"}');
+  },{onTiming:span=>spans.push(span)});
+  const response = await call(proxy);
+  assert.equal((await response.json()).text,'private');
+  await eventually(()=>spans.length===1);
+  assert.deepEqual(Object.keys(spans[0]).sort(),['bodyMs','complete','headersMs','offsetMs','setupMs','status','totalMs']);
+  assert.ok(spans[0].complete && spans[0].status===200);
+  assert.ok(spans[0].headersMs>=0 && spans[0].totalMs>=spans[0].bodyMs);
+});

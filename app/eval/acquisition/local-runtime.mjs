@@ -48,6 +48,7 @@ export async function startLocalTarget({ harnessRoot, agentPackageRoot = path.jo
   const alias = 'opencode/' + model;
   const parentKey = 'sk-bf-' + randomBytes(32).toString('hex'), sessionHash = createHash('sha256').update(root).digest('hex');
   const username = 'acquisition-eval', password = randomBytes(24).toString('hex');
+  const timings = [];
   let app, proxy, client, metadata;
   async function close() {
     try { await client?.logout(); } catch {}
@@ -64,7 +65,7 @@ export async function startLocalTarget({ harnessRoot, agentPackageRoot = path.jo
       providers: { opencode: { type: 'openai', keyEnv: 'OPENCODE_API_KEY' } },
       models: { [alias]: { purposes: ['chat'], displayName: model === FREE_MODEL ? 'OpenCode Go SubQ Savant 1.4 Free' : 'OpenCode Go DeepSeek V4.1 Flash', contextWindow: 128000, inputModalities: ['text'] } } }));
     // 仅在可信的出站边界把本地服务商/模型名转换为 Go 目录中的实际 ID，响应字节保持原样。
-    proxy = createGoProxy({ apiKey, parentKey, model: alias, timeoutMs: 180000, maxConcurrent: 1,
+    proxy = createGoProxy({ apiKey, parentKey, onTiming: span => timings.push(span), model: alias, timeoutMs: 180000, maxConcurrent: 1,
       fetchImpl: (url, options) => {
         const body = JSON.parse(options.body);
         if (body.model !== alias || !url.startsWith('https://opencode.ai/inference/go/openai/v1/')) throw new Error('ACQUISITION_MODEL_ROUTE_INVALID');
@@ -87,6 +88,6 @@ export async function startLocalTarget({ harnessRoot, agentPackageRoot = path.jo
     } finally { await pool.end(); }
     app = await startAgentServer({ config, log() {} });
     client = createHarnessClient({ baseUrl: app.url, username, password }); await client.login();
-    return { client, metadata, modelRequestCount: () => proxy.stats().requests, close };
+    return { client, metadata, timings, modelRequestCount: () => proxy.stats().requests, close };
   } catch (error) { await close(); throw error; }
 }

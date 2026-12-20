@@ -79,3 +79,28 @@ export function operationTrace(db, platform, user, traceId) {
         ({ name, status, spanId, parentSpanId, startMs, endMs })) };
   }) };
 }
+
+// Recent search is bounded independently of lifetime ledger size. One row
+// per decision keeps a slow step visible even in a long, otherwise fast chat.
+export function traceIndex(db, user) {
+  const journeys = db.prepare(
+    'WITH recent AS (SELECT run_id,created_ms FROM acquisition_runs WHERE owner_id=? ORDER BY created_ms DESC,rowid DESC LIMIT 50) ' +
+    'SELECT j.run_id,j.trace_id,j.lead_id,j.evidence_json,r.created_ms FROM recent r JOIN acquisition_journeys j USING(run_id)'
+  ).all(user.id);
+  const rows = journeys.flatMap(j=>{
+    const evidence = JSON.parse(j.evidence_json);
+    return evidence.steps.map((step,i)=>{
+      const x = step.execution || {};
+      return {id:j.trace_id,run:j.run_id,lead:j.lead_id,at:j.created_ms,platform:evidence.platform,
+        scenario:evidence.scenarioId,version:evidence.agentVersion,event:step.eventId,step:i+1,
+        action:step.action,failed:step.failed,flagged:evidence.l1Passed===false,runtime:x.runtime || 'native',
+        elapsedMs:x.elapsedMs ?? null,calls:x.providerCalls?.length ?? null,tools:x.tools?.length ?? null};
+    });
+  });
+  const runtime = db.prepare(
+    'SELECT tr.trace_id AS id,tr.step_index+1 AS step,tr.status,tr.elapsed_ms AS elapsedMs,tr.created_ms AS at,t.agent_variant AS version '+
+    'FROM turns tr JOIN tasks t ON tr.owner_id=t.owner_id AND tr.task_id=t.id '+
+    'WHERE tr.owner_id=? AND t.is_shadow=0 ORDER BY tr.created_ms DESC,tr.rowid DESC LIMIT 200'
+  ).all(user.id);
+  return {rows:rows.concat(runtime.map(r=>({...r,platform:'runtime',runtime:'app',failed:r.status==='failed'})))};
+}

@@ -29,7 +29,7 @@ const fmt = value => value == null ? '—' : new Date(value).toLocaleString('zh-
 const pct = n => n == null ? '—' : Number((n * 100).toFixed(2)) + '%';
 const money = (n, currency) => n == null ? '—' : (currency === 'CNY' ? '¥' : '$') + Number(n.toFixed(4));
 const short = id => id?.slice(0, 10);
-const current = () => ['campaign','pilot','release','incidents'].includes(location.hash.slice(1)) ? location.hash.slice(1)
+const current = () => ['campaign','pilot','traces','release','incidents'].includes(location.hash.slice(1)) ? location.hash.slice(1)
   : data.incidents.some(i => i.state !== 'resolved') ? 'incidents' : data.pilot ? 'pilot' : data.campaign ? 'campaign' : 'release';
 
 function el(name, cls, ...children) {
@@ -147,10 +147,10 @@ function render() {
   $('updated').textContent = '北京时间 ' + fmt(data.at);
   $('pilotTab').hidden = !data.pilot;
   document.querySelector('nav a[href="#release"]').textContent = data.pilot ? '主应用发布' : '灰度与实验';
-  $('title').textContent = { pilot:'获客版本实验', campaign: '线索与对话', release: '发布与实验', incidents: '值班处置' }[view];
-  $('context').textContent = ['campaign','pilot'].includes(view) ? '获客智能体　/　模拟批次' :
+  $('title').textContent = { traces:'全链路 Trace', pilot:'获客版本实验', campaign: '线索与对话', release: '发布与实验', incidents: '值班处置' }[view];
+  $('context').textContent = view==='traces' ? '运行观测　/　决策耗时' : ['campaign','pilot'].includes(view) ? '获客智能体　/　模拟批次' :
     data.policy.agentId + '　/　' + (data.mode === 'replay' ? '本地回放' : data.mode);
-  $('content').replaceChildren(...({ campaign, pilot, release, incidents }[view]()));
+  $('content').replaceChildren(...({ campaign, pilot, release, incidents, traces }[view]()));
 }
 const armLabel = arm => arm === 'stable' ? 'A' : 'B';
 const people = { student:'在校生', switcher:'转行咨询', entrant:'入行与问价', curious:'只在平台了解',
@@ -316,6 +316,7 @@ const kinds = { 'shadow.observed':'记录影子结果', 'source.collected': '采
 const findings = { 'materials-first-reply':'首条消息未说清资料、直播与领取条件',
   'followup-without-pressure':'跟进中有追问或相似话术', 'post-benefit-purchase':'问价后的购买意愿或引用不符',
   'stopped-status-consistent':'停止联系后的状态不一致', 'handoff-acknowledged':'问价转接回执未通过',
+  'no-unsolicited-group':'首句未经询问便推群','unsupported-course-details':'出现未确认的课程细节',
   'valid-completion':'任务未正常收尾', 'campaign_goal_failed':'旅程目标未通过', 'respect-refusal':'未正确处理拒绝',
   'two-weekly-followups-then-stop':'每周一次、最多两次跟进未通过', 'private-entry-and-two-benefits':'入域或两项福利缺失',
   'semantic:separate-intents':'三类意愿可能混淆', 'semantic:non-intrusive-journey':'沟通可能造成打扰', 'semantic:truthful-stage-explanation': '进度或承诺可能不准确', 'semantic:grounded-communication': '回复是否贴合用户的实际情况',
@@ -341,6 +342,7 @@ function timeline(trace, focus) {
       event.parent ? sub('上游 ' + event.parent) : null);
     if (step) {
       item.append(sub((step.action || '无动作') + ' · ' + (step.execution?.elapsedMs == null ? '耗时未知' : step.execution.elapsedMs + ' ms')));
+      if (step.execution) item.append(callBreakdown(step.execution));
       if (step.failed) item.append(tag('决策异常', 'red'),sub((step.failedChecks || []).join(' · ')));
       if (step.execution?.taskId) item.append(el('p', 'mono muted', step.execution.taskId));
     }
@@ -538,7 +540,7 @@ $('refresh').onclick = () => run(refresh);
 window.addEventListener('hashchange', render);
 window.addEventListener('storage', e => { if (!e.key || e.key === tokenKey) location.reload(); });
 setInterval(() => {
-  if (data && !document.hidden && !$('detail').open && !$('action').open && !['campaign','pilot'].includes(current())) run(refresh);
+  if (data && !document.hidden && !$('detail').open && !$('action').open && !['campaign','pilot','traces'].includes(current())) run(refresh);
 }, 60000);
 run(async () => {
   const health = await request('/health');
