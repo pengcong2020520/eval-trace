@@ -1,3 +1,5 @@
+import { profileStore } from './tcm-profiles.mjs';
+import { verifySearch } from '../eval/acquisition/tcm/pi.mjs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { readFile } from 'node:fs/promises';
@@ -24,17 +26,37 @@ async function generate(input,library) {
   } finally {await target.close();}
 }
 
-// A simulation session is scoped to the authenticated login. No transcript is
-// written to disk, accepted from a browser, or attached to the archive.
-export function createStudio(library,complete=generate) {
+// Full conversations are bound to one login. Only explicitly opted-in, scoped
+// observations may outlive that login. A browser cannot supply their contents.
+export function createStudio(library,complete=generate,profiles=profileStore()) {
   const sessions=new Map(), busy=new Set();
-  const sweep=()=>{ for(const [key,s] of sessions) if (s.expires<=Date.now()) sessions.delete(key); };
+  const sweep=()=>{ profiles.expire();for(const [key,s] of sessions) if (s.expires<=Date.now()) sessions.delete(key); };
   const timer=setInterval(sweep,60_000);
   timer.unref();
   const forget=owner=>{ for(const [key,s] of sessions) if (s.owner===owner) sessions.delete(key); };
-  async function handle(owner,route,data={}) {
+  async function handle(owner,route,data={},account=owner) {
     sweep();
-    if (route==='GET /admin/tcm/library') return {summary:library.summary,files:library.list(),version:RAG_VERSION,model:FREE_MODEL};
+    if(route==='POST /admin/tcm/profile/delete'){
+      profiles.remove(account,data.profile);
+      for(const [key,s] of sessions) if(s.account===account && s.saved?.id===data.profile) sessions.delete(key);
+      return {profiles:profiles.list(account)};
+    }
+    if(route==='GET /admin/tcm/profiles') return {profiles:profiles.list(account)};
+    if (route==='GET /admin/tcm/library') return {profiles:profiles.list(account),summary:library.summary,files:library.list(),version:RAG_VERSION,model:FREE_MODEL};
+    if(route==='POST /admin/tcm/wiki'){
+      const wiki=library.wiki;
+      if(data.page){
+        const p=wiki.pages.get(data.page);
+        if(!p) fail('TCM_NOT_FOUND',404);
+        return {page:p};
+      }
+      if(typeof data.text!=='string' || data.text.length>120) fail('TCM_INVALID_QUERY');
+      const ids=library.search(data.text.trim()).map(hit=>'p-'+hit.sha.slice(0,20));
+      return {hits:ids.map(id=>{
+        const {topics,excerpts,sources}=wiki.pages.get(id);
+        return {id,topics,excerpts:excerpts.length,source:sources[0]};
+      })};
+    }
     if (route==='POST /admin/tcm/search') {
       if (typeof data.text!=='string' || data.text.length>120) fail('TCM_INVALID_QUERY');
       return {hits:library.search(data.text.trim())};
@@ -54,6 +76,7 @@ export function createStudio(library,complete=generate) {
       session.pending=false;
       return {id:data.id,profile:memory(session.input)};
     }
+    if(session?.saved && profiles.load(account,session.saved.id).rev!==session.saved.rev) fail('TCM_PROFILE_STALE',409);
     if (session?.stopped || (session?.input.messages.length??0)>=24) fail('TCM_SESSION_ENDED',409);
     if (data.simulation!==true || typeof data.text!=='string' || !data.text.trim() || data.text.length>300 ||
       privateData.test(data.text.normalize('NFKC').replace(/\s/g,''))) fail('TCM_SIMULATION_ONLY');
@@ -63,6 +86,9 @@ export function createStudio(library,complete=generate) {
       campaign:business,lead_id:id,execution_environment:{mode:'local-sandbox'},sources:[],messages:[],channel_events:[],
       contact_context:{contact_kind:'initial',private_opt_in:false,opted_out:false},
     };
+    const retain=session ? session.retain : data.remember===true;
+    const saved=session ? session.saved : retain && data.profile ? profiles.load(account,data.profile) : null;
+    if(!session && saved) input.remembered=saved.items;
     const row={id:randomUUID(),content:data.text.trim()};
     if (session) {
       input.messages.push(row);
@@ -79,7 +105,7 @@ export function createStudio(library,complete=generate) {
       }
     } else input.sources.push(row);
     enrich(input,library);
-    const {profile,evidence}=input.retrieval;
+    const {profile}=input.retrieval;
     busy.add(owner);
     try {
       const raw=profile.local ? {local:true} : await complete(input,library);
@@ -91,13 +117,14 @@ export function createStudio(library,complete=generate) {
       if (message) input.channel_events.push({id:randomUUID(),kind:'message_sent',type,message});
       const canOptIn=!pending && !stopped && !profile.joined && !profile.consent && profile.channel!=='只在站内' &&
         ['palm','sleep','routine','food','education'].includes(profile.topic);
-      sessions.set(id,{owner,input,pending,stopped,expires:Date.now()+ttl});
-      return {id,profile,stopped,pending,canOptIn,message,local:!!profile.local,
-        sources:evidence.filter(e=>decision.citations.includes(e.id))};
+      const next=retain && !profile.local ? profiles.save(account,saved,profile) : saved;
+      sessions.set(id,{owner,account,retain,saved:next,input,pending,stopped,expires:Date.now()+ttl});
+      return {id,profile,stored:next?.id,stopped,pending,canOptIn,message,local:!!profile.local,
+        search:input.retrieval.search?.query,sources:input.retrieval.evidence.filter(e=>decision.citations.includes(e.id))};
     } catch (error) {
-      if (error.code==='TCM_SESSION_EXPIRED') throw error;
+      if (['TCM_SESSION_EXPIRED','TCM_PROFILE_STALE'].includes(error.code)) throw error;
       fail('TCM_GENERATION_FAILED',502);
     } finally {busy.delete(owner);}
   }
-  return {handle,forget,close(){clearInterval(timer);sessions.clear();library.close();}};
+  return {handle,forget,verifySearch:input=>verifySearch(input,library),close(){clearInterval(timer);sessions.clear();profiles.close();library.close();}};
 }

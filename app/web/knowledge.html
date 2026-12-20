@@ -24,7 +24,10 @@
   <div class="bar"><div class="tabs"><button class="selected" id="chatTab">多轮答疑</button><button id="shelfTab">检索原文</button></div><span id="counts"></span></div>
   <div id="chat" class="grid">
     <section class="thread">
-      <div class="line"><h2>模拟会话</h2><button id="reset">清空本次画像与对话</button></div>
+      <div class="line"><h2>模拟会话</h2><button id="reset">结束本次会话</button></div>
+      <div class="retention"><label><input id="remember" type="checkbox"> 保存模拟画像 30 天</label>
+        <select id="persona" aria-label="选择一份本机模拟画像" disabled><option value="">新建画像</option></select>
+        <button id="removeProfile" type="button" disabled>删除画像</button></div>
       <div id="flow" aria-live="polite">
         <div id="welcome">
           <small>从一条模拟帖子开始</small><h1>今天想了解什么？</h1>
@@ -48,6 +51,7 @@
   </div>
   <section id="shelf" hidden><div class="line"><h2>资料原文</h2><small>仅在本机检索</small></div>
     <form class="send" id="search"><input id="query" aria-label="搜索资料原文" maxlength="120" placeholder="输入词语或短句，如 起居有常" required><button class="primary">搜索</button></form>
+    <label class="choice"><input type="checkbox" id="wikiView"> 按 Wiki 页面查看摘录、来源和相关页</label>
     <p>原始资料包含历史医案和用药记载，仅供查阅。网页按纯文本展示，图片只检索说明。</p>
     <div class="grid books"><div><h3>目录</h3><div id="files"></div></div>
       <article><div id="result" aria-live="polite"></div><div id="pager"></div></article></div>

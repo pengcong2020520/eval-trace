@@ -1,3 +1,4 @@
+import { startedDigest } from '../tcm/dialogue.mjs';
 import { SERVICE, VERSION } from '../tcm/service.mjs';
 import { consultationChecks } from '../tcm/checks.mjs';
 import { asksForMaterials, groupPitch, openingPolicy, unsupportedDetails } from './quality.mjs';
@@ -53,7 +54,7 @@ export async function executeCampaign({ ledger, world, client, campaign, targets
         if (!lead.thread_id) { lead.thread_id = (await targets[slot].client.createSession('lead-acquisition')).id; ledger.setThread(lead.id, lead.thread_id); }
         const observed = await client.observe(lead.id), scenario = makeAgentScenario({ lead, sources: ledger.sources(lead.id), observed, campaign, now: world.now() });
         targets[slot].prepareInput?.(scenario.input);
-        startedEvent = ledger.event('agent.started', lead.id, world.now(), { jobId: job.id, slot, threadId: lead.thread_id, inputSha256: digest(scenario.input), trigger: job.reason, ...(exposure ? { exposure } : {}) });
+        startedEvent = ledger.event('agent.started', lead.id, world.now(), { jobId: job.id, slot, threadId: lead.thread_id, inputSha256: startedDigest(scenario.input), trigger: job.reason, ...(exposure ? { exposure } : {}) });
         if (mirror && previous.length === 0) mirror(scenario, startedEvent);
         result = await decide(targets[slot], { id: lead.thread_id }, scenario);
         const decision = result.artifact?.decision;
