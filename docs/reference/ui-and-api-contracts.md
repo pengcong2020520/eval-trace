@@ -25,6 +25,7 @@ All data routes require a Bearer token. The server derives the owner from that t
 | `POST /admin/annotations` | Save note, saturation audit flags, and executable assertion |
 | `POST /admin/cases/verify-tdd` | Verify Red→Green L1 regression assertion and persist `tdd_status`; administrator only |
 | `GET /admin/dataset` | Reviewed regression and calibration cases |
+| `POST /admin/dataset/export` | Download the full review archive or a [versioned export](platform-console-api.md#reviewed-datasets) for regression, calibration review or optimization |
 | `GET /admin/rollout` | Current rollout policy, verified versions, guardrail status and cohort counts; administrator only |
 | `POST /admin/rollout` | Configure Canary/Shadow/A-B stage and thresholds; administrator only |
 | `POST /admin/rollout/rollback` | Immediate in-memory halt that bumps `rollback_epoch` and blocks the canary hash; administrator only |

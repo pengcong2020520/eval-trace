@@ -281,6 +281,10 @@ export async function calibrateFromFiles({
   fetchImpl = globalThis.fetch,
 } = {}) {
   const rawAnnotations = await readJsonOrJsonl(annotationsFile, 'annotations');
+  // Application receipts identify a reviewer but do not establish independent gold labels.
+  if (!allowFixtures && rawAnnotations.some(row => row?.targetDataset === 'regression' ||
+      row?.requiresIndependentHumanReview || row?.review?.source === 'authenticated-annotation' ||
+      row?.reviewReceipt?.source === 'authenticated-annotation')) fail('CALIBRATION_LIVE_EVIDENCE_REQUIRED');
   const rubric = typeof rubricInput === 'string' ? await loadRubricInput(rubricInput) : validateRubric(rubricInput);
 
   let model;

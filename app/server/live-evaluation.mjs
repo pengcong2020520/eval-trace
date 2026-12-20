@@ -1,7 +1,7 @@
 import { openSync, readFileSync, fstatSync, closeSync, constants } from 'node:fs';
 import { runEvaluation, taskUsage, summarizeRuntimeEvidence } from '../eval/runner.mjs';
 import { validateDataset } from '../eval/dataset.mjs';
-import { validateCalibrationArtifact, validateRubric } from '../eval/calibration.mjs';
+import { judgeInput, validateCalibrationArtifact, validateRubric } from '../eval/calibration.mjs';
 import { createBinaryJudge, requireJudgeConfig } from '../eval/judge.mjs';
 import { passHatK, roganGladen, percentile, paretoFrontier, checkRegression } from '../eval/metrics.mjs';
 import { digest, finite, nonempty, endpoint, sha256, fail } from '../eval/validation.mjs';
@@ -23,8 +23,6 @@ function readArtifact(filename, missingCode) {
   finally { if (fd !== undefined) closeSync(fd); }
 }
 const inputBinding = (sc) => digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments });
-const judgeInput = (sc) => JSON.stringify({ prompt: sc.prompt, revision: sc.revision,
-  attachments: sc.attachments.map((a) => ({ path: a.path, sha256: a.sha256, content: a.content })) });
 const codeOf = (error) => /^[A-Z][A-Z0-9_]{1,80}$/.test(error?.code || '') ? error.code : 'LIVE_EVALUATION_INVALID';
 
 /** Verify an actual runner receipt, rather than trusting an accuracy/cost summary. */

@@ -11,6 +11,7 @@ Run commands from the repository root with Node.js 24 or later.
 | `npm run test:http` | Feedback-to-regression HTTP journey |
 | `npm run test:browser` | Desktop and mobile browser journeys |
 | `npm run eval:preflight` | Check live artifact admission without network calls |
+| `npm run eval:dataset` | Export reviewed datasets and verify their files |
 | `npm run eval:offline` | Fixture-backed L1 evaluation |
 | `npm run eval:meta` | Deterministic L1 mutation self-check |
 | `npm run eval:pack-upgrade` | Compare two declarative Agent Packs |
@@ -24,6 +25,31 @@ Run commands from the repository root with Node.js 24 or later.
 
 The replay CLI accepts `--tape-dir`, `--port` and `--host`. The server (`app/server/main.mjs`), preflight (`app/scripts/eval-preflight.mjs`) and offline gate (`app/scripts/offline-eval.mjs`) accept `--agent-dir` to mount an external declarative Agent Pack or catalogue root (defaulting to `APP_AGENT_DIR` or the built-in `app/agents/` catalogue). The offline gate also accepts `--suite-file`, `--report` and test-only `--inject-contract-regression`. Node test and syntax commands use `--test` and `--check`.
 
+## Export and verify reviewed data
+
+Download **All reviewed cases** from [Diagnostics](platform-console-api.md#reviewed-datasets) and save the archive as `artifacts/reviews.json`. With at least one L1 case that has a matching replay tape, run
+
+```sh
+npm run eval:dataset -- --input artifacts/reviews.json --target regression --dataset-version 1.0.0
+npm run eval:dataset -- --verify artifacts/dataset-export/1.0.0/regression
+npm run eval:offline -- --suite-file artifacts/dataset-export/1.0.0/regression/regression.json
+```
+
+For L2 candidates, select `--target calibration`. The resulting `calibration.json` includes the individual rubric and review receipt. It requires independent review. The live calibration CLI rejects application annotations before making judge requests.
+
+For optimization, use at least three distinct L1 inputs and reserve the holdout for final scoring.
+
+```sh
+npm run eval:dataset -- --input artifacts/reviews.json --target optimization --dataset-version 1.0.0 --split-ratios 0.6,0.2,0.2 --seed eval-trace-v1 --min-per-split 1
+npm run eval:dataset -- --verify artifacts/dataset-export/1.0.0/optimization
+```
+
+The example shows the default split policy. The exporter normalizes Unicode and whitespace in prompts and attachment contents, then compares attachments in path order. Equivalent inputs with matching assertions share one entry. Conflicting assertions or revisions, overlap with calibration inputs in the archive and insufficient unique inputs block export. The seed fixes the ordering. After reserving the minimum for each split, the largest remaining deficit gets the next case. Pass `train.json`, `val.json` and `holdout.json` to the corresponding optimizer flags.
+
+The input may also be a JSON array or JSONL of application review records. For an already targeted browser download, provide just `--input` and optionally `--out-dir` to preserve its version and file hashes. Add `--validate-only` for a dry run. The default destination is `artifacts/dataset-export/<version>/<target>`. Each export requires a new directory.
+
+`dataset-manifest.json` records the version, sample totals, skipped and duplicate counts, slice counts, split policy where relevant, and SHA-256 of each data file including its trailing newline. Verification checks the manifest, exact file bytes and split isolation. Keep a trusted copy of the manifest for provenance. To exercise the complete flow with synthetic reviews in temporary storage, run `node --test tests/eval-dataset-export.test.mjs`.
+
 ## Native protocol checks
 
 `node --test tests/native.integration.test.mjs tests/observability.test.mjs tests/three-env-native.test.mjs` runs the pinned Codex harness against handwritten Responses protocol fixtures on macOS and Linux. Codex uses `--version` and `--listen`.
@@ -36,6 +62,7 @@ The replay CLI accepts `--tape-dir`, `--port` and `--host`. The server (`app/ser
 | `app/scripts/eval-meta.mjs` | `--report` | Deterministic L1 mutation self-check |
 | `app/scripts/eval-runner.mjs` | `--mode`, `--dataset`, `--repeat`, `--k`, `--timeout-ms`, `--report` | Fresh-account HTTP trials |
 | `app/scripts/eval-pack-upgrade.mjs` | `--baseline-dir`, `--candidate-dir`, `--dataset`, `--provider`, `--repeat`, `--output`, `--calibration`, `--rubric` | L1, optional L2, pass^k and Pareto comparison |
+| `app/scripts/eval-dataset.mjs` | `--input`, `--target`, `--dataset-version`, `--out-dir`, `--split-ratios`, `--seed`, `--min-per-split`, `--validate-only`, `--verify` | Versioned datasets and manifest verification |
 | `app/scripts/eval-optimize.mjs` | `--agent-dir`, `--skill-id`, `--train`, `--val`, `--holdout`, `--provider`, `--max-rounds`, `--candidates`, `--min-holdout`, `--out-dir`, `--report`, `--rubric`, `--calibration` | Pure Node skill search and untouched holdout admission; see [the guide](../guides/optimize-agent-skill.md) |
 | `app/scripts/eval-calibrate.mjs` | `--annotations`, `--rubric`, `--out`, `--predictions`, `--allow-fixtures` | One-command two-order judge calibration with Rogan–Gladen CI |
 | `app/scripts/eval-compare.mjs` | `--agent-dir`, `--baseline`, `--candidate`, `--dataset`, `--repeat`, `--calibration`, `--out-json`, `--out-md`, `--provider`, `--timeout-ms`, `--fail-on-regression`, `--save-db`, `--baseline-label`, `--candidate-label`, `--git-ref`, `--single` | Variant comparison with `pass^k` / `pass@k`, multi-turn `/revise` retention, 4D Pareto and optional SQLite persistence |

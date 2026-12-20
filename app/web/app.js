@@ -149,11 +149,15 @@ function clearReviewState() {
   app.queueDetail = null;
   app.queueItems = [];
   app.datasetCases = [];
+  $('export-target').value = 'all';
+  $('version-control').hidden = true;
+  $('export-version').value = '0.1.0';
+  $('export-result').textContent = '';
   app.triageSummary = null;
   app.lastSavedCaseId = null;
   app.tddReceipts.clear();
   for (const id of ['queue-context', 'review-queue', 'dataset-list', 'trace-inspector', 'last-tdd-result']) $(id)?.replaceChildren();
-  for (const id of ['open-note', 'corrected-output', 'secondary-tags', 'must-include', 'must-exclude', 'must-read-skill', 'rubric-id', 'rubric-version', 'rubric-instruction']) $(id).value = '';
+  for (const id of ['open-note', 'corrected-output', 'secondary-tags', 'case-tier', 'case-type', 'slice-tags', 'must-include', 'must-exclude', 'must-read-skill', 'rubric-id', 'rubric-version', 'rubric-instruction']) $(id).value = '';
   for (const radio of document.querySelectorAll('input[name="verdict"],input[name="primary-failure"]')) radio.checked = false;
   if ($('post-save-tdd')) $('post-save-tdd').hidden = true;
   if ($('sample-green-result')) $('sample-green-result').textContent = '';
@@ -677,7 +681,7 @@ function renderQueueAndDataset() {
     button.addEventListener('click', async () => {
       const previousId = app.queueItem?.queueId || app.queueItem?.id;
       if (previousId !== id) {
-        for (const key of ['open-note', 'corrected-output', 'secondary-tags', 'must-include', 'must-exclude', 'must-read-skill']) $(key).value = '';
+        for (const key of ['open-note', 'corrected-output', 'secondary-tags', 'case-tier', 'case-type', 'slice-tags', 'must-include', 'must-exclude', 'must-read-skill']) $(key).value = '';
         for (const radio of document.querySelectorAll('input[name="verdict"],input[name="primary-failure"]')) radio.checked = false;
         if ($('ann-added-category')) $('ann-added-category').checked = false;
         if ($('ann-modified-boundary')) $('ann-modified-boundary').checked = false;
@@ -781,9 +785,14 @@ function updateReviewFields() {
   $('save-annotation').textContent = calibration ? t('review.saveCalibration') : t('review.saveRegression');
   renderQueueContext();
 }
-async function authenticatedDownload(url, filename, method = 'POST') {
-  const token = app.token, response = await fetch(url, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: method === 'POST' ? '{}' : undefined });
-  if (!response.ok) throw new Error(`Download rejected (${response.status})`);
+async function authenticatedDownload(url, filename, body) {
+  const token = app.token, response = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!response.ok) {
+    const { code } = await response.json().catch(() => ({}));
+    if (code === 'SPLIT_SAMPLE_TOO_SMALL') throw new Error(t('review.tooSmall'));
+    if (code === 'EXPORT_SENSITIVE_DATA_DETECTED' || code === 'EXPORT_PERSONAL_PATH_DETECTED') throw new Error(t('review.reviewSensitive'));
+    throw new Error(code || `Download rejected (${response.status})`);
+  }
   const blob = await response.blob(); if (token !== app.token) throw new Error('Session changed; download discarded.');
   const objectUrl = URL.createObjectURL(blob), link = element('a'); link.href = objectUrl; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
@@ -946,7 +955,26 @@ $('adopt-artifact').addEventListener('click', () => action(async () => {
     method: result.editDistanceMethod || t('review.methodNotSupplied'),
   });
 }));
-$('export-dataset').addEventListener('click', async () => { $('export-dataset').disabled = true; try { await authenticatedDownload('/admin/dataset/export', 'eval-trace-reviewed-dataset.json'); $('export-result').textContent = t('review.exportDownloaded'); } catch (error) { $('export-result').textContent = error.message; } finally { $('export-dataset').disabled = false; } });
+$('export-target').addEventListener('change', () => {
+  $('version-control').hidden = $('export-target').value === 'all';
+  $('export-result').textContent = '';
+});
+$('export-dataset').addEventListener('click', async () => {
+  const target = $('export-target').value, datasetVersion = $('export-version').value.trim();
+  const status = $('export-result');
+  const controls = [$('export-dataset'), $('export-target'), $('export-version')];
+  controls.forEach(control => { control.disabled = true; });
+  status.textContent = '';
+  status.removeAttribute('data-failed');
+  try {
+    const filename = target === 'all' ? 'eval-trace-reviewed-dataset.json' : `eval-trace-${target}-${datasetVersion}.json`;
+    await authenticatedDownload('/admin/dataset/export', filename, target === 'all' ? {} : { target, datasetVersion });
+    status.textContent = t('review.exportDownloaded');
+  } catch (error) {
+    status.dataset.failed = 'true';
+    status.textContent = error.message;
+  } finally { controls.forEach(control => { control.disabled = false; }); }
+});
 for (const id of ['review-mode', 'target-dataset']) $(id).addEventListener('change', updateReviewFields);
 for (const radio of document.querySelectorAll('input[name="verdict"]')) radio.addEventListener('change', updateReviewFields);
 let searchTimer;
@@ -972,6 +1000,10 @@ $('annotation-form').addEventListener('submit', async (event) => {
     }
     const verdict = document.querySelector('input[name="verdict"]:checked'); if (!verdict) throw new Error(t('review.verdictRequired'));
     const body = { queueId: app.queueItem.queueId || app.queueItem.id, verdict: Number(verdict.value), mode: $('review-mode').value, targetDataset: $('target-dataset').value, secondaryTags: $('secondary-tags').value.split(',').map((tag) => tag.trim()).filter(Boolean), openNote: $('open-note').value, correctedOutput: $('corrected-output').value, assertionSpec };
+    if ($('case-tier').value) body.tier = $('case-tier').value;
+    if ($('case-type').value) body.caseType = $('case-type').value;
+    const tags = $('slice-tags').value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean);
+    if (tags.length) body.tags = tags;
     if (body.mode === 'convergent') {
       body.addedNewCategory = Boolean($('ann-added-category')?.checked);
       body.modifiedCategoryBoundary = Boolean($('ann-modified-boundary')?.checked);

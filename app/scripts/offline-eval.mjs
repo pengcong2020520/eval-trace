@@ -78,7 +78,8 @@ export async function runOfflineEvaluation({
   injectContractRegression = false,
   agentDir = null,
 } = {}) {
-  const scenarios = validateSuite(JSON.parse(await readFile(suiteFile, 'utf8')));
+  const suite = JSON.parse(await readFile(suiteFile, 'utf8'));
+  const scenarios = validateSuite(suite?.target === 'regression' ? suite.cases : suite);
   const { createApplication } = await import('../server/application.mjs');
   const rootDir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-offline-'));
   const resolvedAgentDir = agentDir ? path.resolve(agentDir) : null;

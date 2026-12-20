@@ -1,6 +1,10 @@
 import { digest, nonempty, finite, sha256, timestamp, fail } from './validation.mjs';
 import { revisionContext, validateRevisionEvidence } from './revision-evidence.mjs';
 
+// Use the same input bytes for review exports, overlap detection and live judging.
+export const judgeInput = (sc) => JSON.stringify({ prompt: sc.prompt, revision: sc.revision,
+  attachments: sc.attachments.map((a) => ({ path: a.path, sha256: a.sha256, content: a.content })) });
+
 export function validateRubric(rubric) {
   nonempty(rubric?.id, 'rubric.id', 100); nonempty(rubric.version, 'rubric.version', 100); nonempty(rubric.instruction, 'rubric.instruction', 16000);
   return { id: rubric.id, version: rubric.version, instruction: rubric.instruction };
