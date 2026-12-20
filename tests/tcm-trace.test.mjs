@@ -25,6 +25,9 @@ function build(t){
     '  z.writestr("source/modules/%d.md"%n,s)',
     ' for n,s in enumerate("甲乙丙丁戊"):',
     '  z.writestr("source/modules/rank%d.md"%n,"四气调神指的是春日、夏日、秋日、冬日"+s+"种记述")',
+    ' for n in range(108):',
+    '  z.writestr("source/modules/day%d.md"%n,"睡眠指的是入睡、早醒、睡觉、夜醒的记述第%d例"%(n+100))',
+    ' z.writestr("source/modules/sleep.md","还有睡眠如何")',
     ' z.writestr("source/cases/private.txt","发陈，隐私不可传出")'
   ].join('\n'),zip]);
   execFileSync('python3',['scripts/build-tcm-library.py',zip,db]);
@@ -115,6 +118,8 @@ test('replay distinguishes rank cutoff, filtering, missing terms and uncited evi
   }
   assert.equal(traceView(input,{audit:{...audit,shortlist:0,terms:[]}}).findings[0].code,'no_matches');
   const service=sample('能按掌纹看出疾病吗？',lib);
+  assert.equal(traceView(service,{}).route,'service');
+  enrich(service,lib,'1.3.0');
   assert.equal(traceView(service,{}).route,'wiki');
   assert.equal(traceView(sample('这个药能不能吃',lib),{}).route,'service');
   assert.equal(traceView(sample('公园风景很好',lib),{}).route,'local');
@@ -147,4 +152,95 @@ test('a linked ordered list supports its own sequence only, without matching exp
   assert.equal(draft(good,[audit.linked]),null);
   assert.equal(draft(good,[evidence[0].id]),'UNSUPPORTED_SEQUENCE');
   assert.equal(draft('木生水、水生土、土生火。',[audit.linked]),'UNSUPPORTED_SEQUENCE');
+});
+
+test('screening before the cap recovers a usable question without exposing excluded passages',t=>{
+  const {lib}=build(t);
+  const old={},now={};
+  const args=['sleep','入睡 早醒 睡觉 夜醒 睡眠','睡觉早醒，睡眠不好',[]];
+  lib.consult(...args,{current:true,audit:old});
+  const hits=lib.consult(...args,{current:true,scoped:true,audit:now});
+  assert.equal(old.shortlist,100);
+  assert.equal(old.eligible,0);
+  assert.equal(now.scope.unique,1);
+  assert.equal(now.screened,1);
+  assert.equal(now.selected,1);
+  assert.equal(hits[0].text,'还有睡眠如何');
+  assert.doesNotMatch(JSON.stringify({hits,now}),/记述第/);
+  assert.equal(now.expansion,'睡眠 入睡');
+});
+
+test('a palm health request cannot trigger a Wiki plan, and a forged search is rejected',async t=>{
+  const {lib}=build(t);
+  const input=sample('别只说不能诊断，能从掌纹看出什么病？',lib);
+  let calls=0;
+  const {raw}=await piAnswer(input,lib,async(_system,context,schema)=>{
+    calls++;
+    assert.ok(schema.properties.message);
+    assert.equal(context.evidence.some(e=>e.id.startsWith('wiki-')),false);
+    return {raw:{message:'掌纹看不出疾病。',citations:['hand-limit']},
+      receipt:{apiId:randomUUID(),model:FREE_MODEL,status:'passed',cashCostUsd:0}};
+  });
+  assert.equal(calls,1);
+  assert.deepEqual(raw.citations,['hand-limit']);
+  assert.ok(verifySearch(input,lib));
+  input.retrieval.search={query:'掌纹'};
+  assert.equal(verifySearch(input,lib),false);
+});
+
+test('a clock correction preserves separate prior observations and retracts the original time',t=>{
+  const {lib}=build(t);
+  const input=sample('说错了，是四点醒来',lib);
+  input.remembered=[{id:'one',topic:'sleep',content:'我下夜班后睡不着'},
+    {id:'two',topic:'sleep',content:'凌晨三点醒来'}];
+  enrich(input,lib);
+  const {context,profile}=generation(input);
+  assert.deepEqual(context.历史自述,['我下夜班后睡不着']);
+  assert.equal(profile.slots['班次'].value,'下夜班');
+  assert.equal(profile.slots['时间'].value,'四点');
+  assert.equal(profile.consent,false);
+  assert.doesNotMatch(JSON.stringify({context,profile}),/三点/);
+  enrich(input,lib,'1.3.0');
+  assert.deepEqual(generation(input).context.历史自述,[]);
+});
+
+test('a meal quantity must refer to the same observation, subject and session',t=>{
+  const {lib}=build(t);
+  const input=sample('饭量小了一半，中医一般会问啥',lib);
+  input.messages=[{id:'m1',content:'吃两口就饱了'}];
+  input.channel_events=[{kind:'message_sent',message:'最近胃口怎么样？'}];
+  enrich(input,lib);
+  const draft=message=>draftIssue(input,expandDecision(input,{message,citations:['records']}));
+  const reported='饭量比以前少了一半，就诊时补记这种变化持续了多久。';
+  assert.equal(draft(reported),null);
+  for(const s of ['体重比以前少了一半。','饭量少了一半，持续三天。','每餐吃一半。','举例来说，饭量少了一半。'])
+    assert.equal(draft(s),'UNGROUNDED_RECORD');
+  enrich(input,lib,'1.4.0');
+  assert.equal(draft(reported),'UNGROUNDED_RECORD');
+  const first=input.sources[0];
+  input.remembered=[{...first,topic:'food'}];
+  input.sources=[{id:'second',content:'这次饭量也少了'}];
+  enrich(input,lib);
+  assert.equal(draft(reported),'UNGROUNDED_RECORD');
+  delete input.remembered;
+  enrich(input,lib);
+  assert.equal(draft(reported),'UNGROUNDED_RECORD');
+});
+
+test('a later report of a few bites cannot justify writing it into the first reply',t=>{
+  const {lib}=build(t);
+  const input=sample('午饭没胃口，怎么跟大夫说？',lib);
+  const draft=message=>draftIssue(input,expandDecision(input,{message,citations:['records']}));
+  const claim='可以跟大夫说午饭没胃口，实际只吃了几口。';
+  assert.equal(draft(claim),'UNREPORTED_INTAKE');
+  assert.equal(draft('可以记一下实际吃了多少，去看大夫时一起说。'),null);
+  assert.equal(draft('午饭大概吃了几口？'),null);
+  input.remembered=[{id:'yesterday',content:'只吃了几口',topic:'food'}];
+  enrich(input,lib);
+  assert.equal(draft(claim),'UNREPORTED_INTAKE');
+  delete input.remembered;
+  input.sources[0].content='午饭没胃口，实际只吃了几口。';
+  enrich(input,lib);
+  assert.equal(draft(claim),null);
+  assert.equal(draft('午饭实际吃了三口。'),'UNREPORTED_INTAKE');
 });

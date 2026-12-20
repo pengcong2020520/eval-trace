@@ -25,7 +25,8 @@ const piTrace=(()=>{
     if(t.id)box.append(node('small','Trace '+t.id));
     if(t.source==='replayed')box.append(node('p','历史回放 · 使用原检索词和同一版本资料库重算，未补造分段计时。'));
     box.append(node('p','相关自述 '+t.facts+' 条，来自上次会话 '+t.recalled+' 条。'));
-    if(t.route!=='wiki')box.append(node('small',t.route==='local'?'按规则处理，未请求模型。':'使用固定服务边界，无需查典籍。'));
+    if(t.route!=='wiki')box.append(node('small',t.route==='local'?'按规则处理，未请求模型。':
+      t.topic==='boundary'?'掌纹不能作为健康判断的依据。跳过检索词生成，使用问诊准备说明。':'使用固定服务边界，无需查典籍。'));
     if(t.query)box.append(node('p','检索词　'+t.query),node('small','Wiki '+t.revision.slice(0,12)));
     for(const issue of t.findings)box.append(node('p',describe(issue),'pi-issue'));
     if(t.spans.length){
@@ -44,9 +45,13 @@ const piTrace=(()=>{
     }
     const a=t.audit;
     if(a){
-      box.append(node('strong','从召回到引用'),
-        node('p','参与评分 '+(a.scored||0)+' 条 → 去重后取前 '+a.shortlist+' 条 → 通过筛选 '+a.eligible+' 条 → 选用 Wiki '+a.selected+' 条 → 实际引用 '+t.context.filter(e=>e.page&&e.cited).length+' 条'),
-        node('small','过滤 '+a.filtered+' 条，额外去重 '+a.deduplicated+' 条。全文页命中 '+(a.fulltext||0)+' 页。'+(a.linked?'含 1 条关联摘录。':'')));
+      box.append(node('strong','从召回到引用'));
+      if(a.scope)box.append(node('p','全库 '+a.scope.total+' 条摘录中，本主题规则允许 '+a.scope.eligible+' 条，共 '+a.scope.unique+' 种不同原文。'));
+      if(a.expansion)box.append(node('small','按画像主题补充检索词　'+a.expansion));
+      const screened=a.screened!=null?'通过主题规则 '+a.screened+' 条 → 去重后保留 '+a.shortlist:
+        '去重后取前 '+a.shortlist+' 条 → 通过筛选 '+a.eligible;
+      box.append(node('p','参与评分 '+(a.scored||0)+' 条 → '+screened+' 条 → 选用 Wiki '+a.selected+' 条 → 实际引用 '+t.context.filter(e=>e.page&&e.cited).length+' 条'),
+        node('small','过滤 '+(a.filtered+(a.screened!=null?a.scored-a.screened:0))+' 条，额外去重 '+a.deduplicated+' 条。全文页命中 '+(a.fulltext||0)+' 页。'+(a.linked?'含 1 条关联摘录。':'')));
       for(const term of a.terms){
         const rank=term.firstRank?'初排第 '+term.firstRank+' 条':'前列候选未直接命中';
         const used=t.context.some(e=>term.selected.includes(e.id)&&e.cited);

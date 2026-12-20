@@ -145,7 +145,20 @@ export function openLibrary(filename) {
       }).sort((a,b)=>b.rank-a.rank).slice(0,4).map(({rank,...r})=>r);
     }
     const wiki=compileWiki(db,summary);
-    function consult(topic,query,latest,facts=[],{current=false,audit}={}) {
+    const scopes=new Map();
+    function scope(topic,allowed) {
+      if(!scopes.has(topic)){
+        const distinct=new Set();
+        let eligible=0;
+        for(const page of wiki.pages.values()) for(const e of page.excerpts) if(allowed(e)){
+          eligible++;
+          distinct.add(e.text);
+        }
+        scopes.set(topic,{total:wiki.stats.excerpts,eligible,unique:distinct.size});
+      }
+      return {...scopes.get(topic)};
+    }
+    function consult(topic,query,latest,facts=[],{current=false,scoped=false,audit}={}) {
       if (!validQuery(query)) throw Error('TCM_WIKI_QUERY');
       const support=anchors(topic,latest,facts);
       const note=id=>catalog.find(r=>r.id===id);
@@ -155,8 +168,6 @@ export function openLibrary(filename) {
       }[topic] || [];
       const safe=required.map(note).filter(Boolean).map(({tags,...r})=>r);
       // Isolated service topics must not surface clinical advice or conflate palm lines with health.
-      const matches=['palm','remedy'].includes(topic) ? [] :
-        wiki.lookup(topic==='boundary'?'手脚 冷热 问诊 '+query:query,topic==='boundary'?'手脚 冷热':latest,topic==='boundary'?[]:facts,100,audit);
       const relevance={
         food:/饮食|食饮|胃口|食欲|进食|饿|饥饱|吃饭|吃了什么/,
         sleep:/睡眠|入睡|睡觉|起居|夜醒|失眠|不寐|早醒/,
@@ -164,6 +175,17 @@ export function openLibrary(filename) {
         boundary:/手脚|冷热|问寒热/,
       }[topic];
       const allowed=r=>!relevance ? !/死|病|症|痛|虚|伤|治|胀|肿|疗|你|我|他|一定|应该|马上|建议|禁止|每[日天]|须要|绝对|千万|必然|必须|就要|用于|可以用|用.{0,3}法/.test(r.text) : relevance.test(r.text) && r.text.length<=32 && /如何$|还是.{0,4}$|好不好$|问睡眠|多久$|多少$|什么时候|吃了什么|起居有常|日出而作|作息|饮食习惯|规律|冷不冷$|热不热$|[早夜]卧|早起|饭量|睡醒|睡觉时间|入睡时间|醒来时间/.test(r.text) && !/病|症|痛|虚|伤|治|血|脏|肝|脾|肺|肾|生死|无常|疾病|如果|头热|无关|肿|不行|气盛|有余|不足|针|穴|俞|一定|表示|代表|证明|造成|导致|引起|因为|不通|的时候就/.test(r.text);
+      const notesOnly=['palm','remedy'].includes(topic) || (scoped && topic==='boundary');
+      const screen=scoped && relevance ? e=>allowed(e) && !/应该|要问他|气息他|春天要/.test(e.text) : null;
+      // Bridge vocabulary when a user says 早饱 or 倒班 and the source
+      // uses a more general term. Preserve the model's original query.
+      const expansion=scoped && ({sleep:'睡眠 入睡',food:'胃口 饮食',routine:'起居有常 作息'})[topic];
+      if(scoped && audit && !notesOnly){
+        audit.scope=scope(topic,screen||allowed);
+        if(expansion) audit.expansion=expansion;
+      }
+      const matches=notesOnly?[]:wiki.lookup(topic==='boundary'?'手脚 冷热 问诊 '+query:
+        expansion?query+' '+expansion:query,topic==='boundary'?'手脚 冷热':latest,topic==='boundary'?[]:facts,100,audit,screen);
       const eligible=matches.filter(allowed);
       const focus=topic==='education'?focusTerms(latest,query):[];
       const ranked=current && topic==='education'?prioritize(eligible,focus):eligible;

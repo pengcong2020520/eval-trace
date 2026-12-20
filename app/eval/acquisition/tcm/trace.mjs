@@ -1,9 +1,11 @@
+import { usesServiceNotes } from './dialogue.mjs';
+
 // A turn owns its recorder, even when several leads are processed concurrently.
 // No raw drafts, gateway headers, prompts, user facts or private Wiki pages.
 const stages=['profile','plan','lookup','context','write','validate','policy'];
 const rules=new Set(['OUT_OF_SCOPE','UNSAFE_ADVICE','MEDICATION_REVIEW','HAND_BOUNDARY','INSUFFICIENT_EVIDENCE',
   'UNSUPPORTED_CONSTITUTION','MISSING_VISIT_GUIDANCE','UNSOURCED_FOLKLORE','UNGROUNDED_RECORD',
-  'REPEATED_MEAL_QUESTION','UNSUPPORTED_QUOTE','UNSUPPORTED_SEQUENCE']);
+  'REPEATED_MEAL_QUESTION','UNREPORTED_INTAKE','UNSUPPORTED_QUOTE','UNSUPPORTED_SEQUENCE']);
 export function recorder(start=performance.now()) {
   const spans=[];
   const now=()=>Math.round(performance.now()-start);
@@ -29,7 +31,7 @@ const valid=n=>Number.isSafeInteger(n)&&n>=0;
 export function checkSpans(model) {
   const {piSpans:rows,input,elapsedMs,rejected,error}=model;
   const {profile,search}=input.retrieval;
-  const lookup=!profile.local && !['palm','remedy'].includes(profile.topic);
+  const lookup=!profile.local && !usesServiceNotes(input,profile);
   const draft=['context','write','validate','policy'];
   const expected=['profile',...(lookup?['plan','lookup']:[]),...(profile.local?['validate','policy']:draft),
     ...(rejected.length?draft:[])];
@@ -59,7 +61,7 @@ export function checkSpans(model) {
 // An uncited candidate is not evidence that the final answer is incorrect.
 export function traceView(input,{audit,spans,citations=[],error,previousIssue,delivery}) {
   const {profile:p,search,evidence}=input.retrieval;
-  const route=p.local?'local':['palm','remedy'].includes(p.topic)?'service':'wiki';
+  const route=p.local?'local':usesServiceNotes(input,p)?'service':'wiki';
   const findings=[];
   const info=(code,stage,details={})=>findings.push({code,stage,...details});
   const sent=route!=='local' && (spans?spans.some(s=>s.stage==='write'):!!search||!!citations.length);
@@ -72,7 +74,8 @@ export function traceView(input,{audit,spans,citations=[],error,previousIssue,de
   if(error && !failures.some(s=>s.status==='error') && !(spans?.at(-1)?.status==='blocked'))
     info(error==='ACQUISITION_DRAFT_REJECTED'?'unrecorded_rejection':'unrecorded_error','unknown');
   if(route==='wiki' && audit){
-    if(!audit.shortlist) info('no_matches','lookup');
+    if(!audit.shortlist && audit.screened===0 && audit.scored) info('all_filtered','selection');
+    else if(!audit.shortlist) info('no_matches','lookup');
     else if(!audit.eligible) info('all_filtered','selection');
     else if(!audit.selected) info('anchors_only','selection');
     const focus=audit.terms[0];

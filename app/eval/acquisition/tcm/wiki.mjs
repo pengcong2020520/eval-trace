@@ -99,7 +99,7 @@ export function compileWiki(db,summary) {
   const stats={version,pages:pages.size,eligible,localOnly:pages.size-eligible,excerpts:sentences.length,topics:topics.size};
   // Score only disclosable text. Neither arbitrary source scans nor unsanitised
   // cross-links are exposed through the model's read-only knowledge mount.
-  function lookup(query,question,facts=[],limit=4,audit){
+  function lookup(query,question,facts=[],limit=4,audit,screen){
     const scores=new Map();
     const tokens=[...new Set(terms(query+' '+question+' '+facts.slice(-3).join(' ')))].slice(0,32);
     if(!tokens.length) return [];
@@ -127,8 +127,12 @@ export function compileWiki(db,summary) {
 
     }).sort((a,b)=>b.score-a.score || a.item.id.localeCompare(b.item.id,'en'));
     if(audit) Object.assign(audit,{fulltext:direct.size,scored:scores.size});
+    // A disallowed excerpt must not consume a page's only slot or crowd
+    // out a lower-ranked, eligible question before the shortlist cutoff.
+    const candidates=screen?ranked.filter(({item})=>screen(item)):ranked;
+    if(screen && audit) audit.screened=candidates.length;
     const out=[];
-    for(const {item} of ranked){
+    for(const {item} of candidates){
       if(out.some(e=>e.page===item.page||e.text.includes(item.text)||item.text.includes(e.text))) continue;
       out.push({...item});
       if(out.length>=limit) break;

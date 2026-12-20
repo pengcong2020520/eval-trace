@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { startDirectTarget, checkDraft, quoteCorrection } from '../eval/acquisition/campaign/direct.mjs';
+import { startDirectTarget, checkDraft, draftCorrection } from '../eval/acquisition/campaign/direct.mjs';
 import { recorder, traceView } from '../eval/acquisition/tcm/trace.mjs';
 import { FREE_MODEL, selectModel } from '../eval/acquisition/models.mjs';
 import { RAG_VERSION, enrich, memory } from '../eval/acquisition/tcm/dialogue.mjs';
@@ -23,7 +23,7 @@ async function generate(input,library,trace,check) {
     let {raw}=await target.complete(input.lead_id,input,'',trace);
     const first=check(raw);
     if(!first.issue) return first;
-    const correction=['UNSUPPORTED_QUOTE','UNSUPPORTED_SEQUENCE'].includes(first.issue)?quoteCorrection:'请根据证据重写，不给诊断、用药指示或邀请。错误代码 '+first.issue;
+    const correction=draftCorrection(input,first.issue);
     ({raw}=await target.complete(input.lead_id,input,correction,trace));
     return check(raw);
   } finally {await target.close();}
