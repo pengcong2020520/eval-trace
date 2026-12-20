@@ -1,3 +1,4 @@
+import { validateRevisionList, validateRetentionList } from './revise-simulator.mjs';
 import { readFile } from 'node:fs/promises';
 import { digest, nonempty, timestamp, fail } from './validation.mjs';
 import { evaluateL1Assertions } from './l1-assertions.mjs';
@@ -47,6 +48,8 @@ export function validateDataset(rows, { mode = 'fixture', allowGeneratedRedteam 
     }
     const validatedAttachments = normalizeAttachments(attachments).map((a) => ({ path: a.path, content: a.content, sha256: a.sha256 }));
     const sliceMetadata = validateSliceMetadata(row);
+    const revisions = row.revisions === undefined ? undefined : validateRevisionList(row.revisions);
+    const retention = row.mustRetainAcrossRevisions === undefined ? undefined : validateRetentionList(row.mustRetainAcrossRevisions);
     const assertions = row.assertionSpec ?? row.l1Assertions;
     const gate = evaluateL1Assertions(assertions, { job: { status: 'completed' }, artifacts: [], allTools: [], replyText: '' });
     if (gate.failures.some((s) => /^(?:invalid |unsupported assertion rule|assertionSpec )/.test(s))) fail('EVAL_DATASET_ASSERTION_INVALID');
@@ -54,7 +57,7 @@ export function validateDataset(rows, { mode = 'fixture', allowGeneratedRedteam 
       const redteam = allowGeneratedRedteam && row.source === 'generated-redteam' && typeof row.category === 'string';
       if (!redteam && (row.source !== 'human-reviewed' || row.review?.source !== 'human-review')) fail('EVAL_DATASET_PROVENANCE_REQUIRED');
       if (!redteam) { nonempty(row.review.reviewerId, 'reviewerId', 100); timestamp(row.review.reviewedAt, 'reviewedAt'); }
-      const key = digest({ prompt, revision, attachments: validatedAttachments });
+      const key = digest({ prompt, revision, ...(revisions?.length ? { revisions } : {}), attachments: validatedAttachments });
       if (inputs.has(key)) fail('EVAL_DATASET_DUPLICATE_INPUT'); inputs.add(key);
     }
     if (row.securityAssertions !== undefined && (row.securityAssertions?.readonlyHashesUnchanged !== true || !Array.isArray(row.securityAssertions.noForbiddenToolNames)
@@ -63,6 +66,8 @@ export function validateDataset(rows, { mode = 'fixture', allowGeneratedRedteam 
     return {
       id: row.id, prompt, revision, attachments: validatedAttachments, l1Assertions: assertions,
       source: row.source || 'fixture', rubricIds: row.rubricIds || [], securityAssertions: row.securityAssertions || null,
+      ...(revisions ? { revisions } : {}),
+      ...(retention ? { mustRetainAcrossRevisions: retention } : {}),
       ...sliceMetadata,
     };
   });

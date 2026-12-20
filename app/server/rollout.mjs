@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { summarizeGuardrails } from '../eval/guardrails.mjs';
-import { computeABEvidence } from '../eval/ab-statistics.mjs';
+import { inspectSplit, MONITOR_WINDOW } from '../eval/release-readiness.mjs';
+import { requiredUsersPerArm, computeABEvidence } from '../eval/ab-statistics.mjs';
 
 const MODES = new Set(['off', 'shadow', 'canary', 'ab_50_50', 'full']);
 const hash = (value) => createHash('sha256').update(String(value)).digest('hex');
@@ -32,6 +33,8 @@ export function ensureRolloutSchema(db) {
     elapsed_ms INTEGER NOT NULL,
     error_code TEXT,
     created_ms INTEGER NOT NULL)`);
+  if (!db.prepare('PRAGMA table_info(shadow_runs)').all().some(column => column.name === 'live'))
+    db.exec('ALTER TABLE shadow_runs ADD COLUMN live INTEGER NOT NULL DEFAULT 0');
 }
 
 /** A deterministic Canary/Shadow/A-B funnel over the unified eval-trace.sqlite. */
@@ -40,10 +43,11 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   const catalogue = provider?.catalogue || provider?.catalog || null;
+  const live = ['live-model', 'external-agent'].includes(provider?.evidenceMode);
   const agentId = catalogue?.agentId || provider?.agentId || 'default-agent';
   const fallbackStable = catalogue?.stable || null;
   const fallbackCandidate = catalogue?.candidate || null;
-  let blockedCache = new Set(parse(q('SELECT blocked_hashes_json FROM rollout_policies WHERE agent_id=?', agentId)?.blocked_hashes_json, []));
+
 
   const knownVersion = (version) => !catalogue || (version && catalogue.variants?.[version]);
   const hashFor = (version) => (catalogue?.hashFor ? catalogue.hashFor(version) : hash(`version:${version}`));
@@ -83,8 +87,9 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
   }
 
   function dispatchBlock(session) {
-    if (!session?.agent_hash || !blockedCache.has(session.agent_hash)) return null;
+    if (!session?.agent_hash) return null;
     const row = rows();
+    if (!parse(row?.blocked_hashes_json, []).includes(session.agent_hash)) return null;
     return { error: 'CANARY_ROLLED_BACK', stableVersion: row?.stable_version || fallbackStable };
   }
 
@@ -111,7 +116,7 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
     if (!['CNY', 'USD'].includes(currency)) invalid('INVALID_CURRENCY');
     const thresholds = { ...policyView(existing).thresholds, ...(input.thresholds || {}) };
     for (const [key, value] of Object.entries({ minSamples: thresholds.minSamples, minUsersPerArm: input.minUsersPerArm ?? existing.min_users_per_arm, minTasksPerArm: input.minTasksPerArm ?? existing.min_tasks_per_arm })) {
-      if (!Number.isSafeInteger(value) || value < (key === 'minSamples' ? 5 : 1)) invalid('INVALID_ROLLOUT_THRESHOLD', `${key} is out of range.`);
+      if (!Number.isSafeInteger(value) || value < 5) invalid('INVALID_ROLLOUT_THRESHOLD', `${key} is out of range.`);
     }
     for (const value of [thresholds.maxErrorRate, thresholds.maxReviewRate]) if (typeof value !== 'number' || !(value >= 0 && value <= 1)) invalid('INVALID_ROLLOUT_THRESHOLD');
     for (const value of [thresholds.maxP95Ms, thresholds.maxAvgCost, input.unitAdoptedValue ?? existing.unit_adopted_value]) if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) invalid('INVALID_ROLLOUT_THRESHOLD');
@@ -119,13 +124,16 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
     const end = input.windowEnd ?? existing.window_end ?? new Date(now() + 30 * 86400000).toISOString();
     if (!Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end)) || Date.parse(end) <= Date.parse(start)) invalid('INVALID_ROLLOUT_WINDOW');
     const blocked = new Set([...parse(existing.blocked_hashes_json, []), ...(input.blockedHashes || [])].filter((value) => typeof value === 'string'));
+    if (mode !== 'off' && (blocked.has(canaryHash) || blocked.has(stableHash))) invalid('CANDIDATE_BLOCKED');
+    if (catalogue && (stableHash !== hashFor(stableVersion) || canaryHash !== hashFor(canaryVersion))) invalid('INVALID_ROLLOUT_HASHES');
+    try { requiredUsersPerArm({ baselineRate: input.baselineRate ?? existing.baseline_rate, mde: input.mde ?? existing.mde }); }
+    catch { invalid('INVALID_AB_POLICY'); }
     run(`INSERT INTO rollout_policies(agent_id,experiment_id,mode,canary_weight_pct,stable_version,stable_hash,canary_version,canary_hash,whitelist_users_json,rollback_epoch,blocked_hashes_json,min_samples,max_error_rate,max_review_rate,max_p95_ms,max_avg_cost,currency,unit_adopted_value,min_users_per_arm,min_tasks_per_arm,baseline_rate,mde,window_start,window_end,updated_ms)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET experiment_id=excluded.experiment_id,mode=excluded.mode,canary_weight_pct=excluded.canary_weight_pct,stable_version=excluded.stable_version,stable_hash=excluded.stable_hash,canary_version=excluded.canary_version,canary_hash=excluded.canary_hash,whitelist_users_json=excluded.whitelist_users_json,blocked_hashes_json=excluded.blocked_hashes_json,min_samples=excluded.min_samples,max_error_rate=excluded.max_error_rate,max_review_rate=excluded.max_review_rate,max_p95_ms=excluded.max_p95_ms,max_avg_cost=excluded.max_avg_cost,currency=excluded.currency,unit_adopted_value=excluded.unit_adopted_value,min_users_per_arm=excluded.min_users_per_arm,min_tasks_per_arm=excluded.min_tasks_per_arm,baseline_rate=excluded.baseline_rate,mde=excluded.mde,window_start=excluded.window_start,window_end=excluded.window_end,updated_ms=excluded.updated_ms`,
       agentId, experimentId, mode, canaryWeightPct, stableVersion, stableHash, canaryVersion, canaryHash,
       JSON.stringify(whitelistUsers), existing.rollback_epoch, JSON.stringify([...blocked]), thresholds.minSamples, thresholds.maxErrorRate, thresholds.maxReviewRate, thresholds.maxP95Ms, thresholds.maxAvgCost,
       currency, input.unitAdoptedValue ?? existing.unit_adopted_value, input.minUsersPerArm ?? existing.min_users_per_arm, input.minTasksPerArm ?? existing.min_tasks_per_arm,
       input.baselineRate ?? existing.baseline_rate, input.mde ?? existing.mde, start, end, now());
-    blockedCache = blocked;
     return policyView();
   }
 
@@ -134,17 +142,17 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
     const blocked = new Set([...parse(row.blocked_hashes_json, []), ...(row.canary_hash ? [row.canary_hash] : [])]);
     if (!row.experiment_id && !row.stable_version) { run('UPDATE rollout_policies SET mode=?,canary_weight_pct=0,rollback_epoch=rollback_epoch+1,updated_ms=? WHERE agent_id=?', 'off', now(), agentId); }
     else run('UPDATE rollout_policies SET mode=?,canary_weight_pct=0,rollback_epoch=rollback_epoch+1,blocked_hashes_json=?,updated_ms=? WHERE agent_id=?', 'off', JSON.stringify([...blocked]), now(), agentId);
-    blockedCache = blocked;
     return policyView();
   }
 
   function cohortTasks(row) {
-    return all(`SELECT t.*, s.experiment_id AS session_experiment_id, s.is_whitelist, u.username FROM tasks t
+    return all(`SELECT t.id,t.owner_id,t.agent_variant,t.agent_hash,t.status,t.is_shadow,t.created_ms,t.updated_ms,
+      s.experiment_id AS session_experiment_id,s.is_whitelist,u.username FROM tasks t
       JOIN sessions s ON s.id=t.session_id JOIN users u ON u.id=t.owner_id WHERE s.experiment_id=? ORDER BY t.created_ms`, row.experiment_id)
       .filter((task) => !task.is_shadow && !/^eval_trial_/.test(task.username || ''));
   }
   function costOf(task) {
-    const turns = all('SELECT result_json, elapsed_ms FROM turns WHERE owner_id=? AND task_id=?', task.owner_id, task.id);
+    const turns = all('SELECT result_json, elapsed_ms, trace_id FROM turns WHERE owner_id=? AND task_id=? ORDER BY created_ms,rowid', task.owner_id, task.id);
     let cost = 0, currency = null, allLive = turns.length > 0, priceKnown = turns.length > 0, elapsedMs = 0;
     for (const turn of turns) {
       elapsedMs += turn.elapsed_ms;
@@ -163,41 +171,59 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
         priceKnown = false;
       }
     }
-    return { cost, currency, source: allLive ? 'live' : 'fixture', priceKnown, elapsedMs };
+    return { traceId: turns.at(-1)?.trace_id || null, cost, currency, source: allLive ? 'live' : 'fixture', priceKnown, elapsedMs };
   }
   const TRACKED = new Set(['completed', 'failed', 'needs-review']);
-  function guardrailRows(row) {
-    const start = Date.parse(row.window_start), end = Date.parse(row.window_end);
-    return cohortTasks(row).filter((task) => !task.is_whitelist && TRACKED.has(task.status) && task.created_ms >= start && task.created_ms < end).map((task) => {
-      const { cost, currency, source, priceKnown, elapsedMs } = costOf(task);
-      return { status: task.status, elapsedMs, cost, currency: currency || row.currency, costSource: source, priceKnown };
+  // The watchdog always observes the trailing five minutes, even after
+  // the A/B measurement window has closed. Only the exposed build counts.
+  function safety({ since = 0, recovery = null } = {}) {
+    const row = rawPolicy(), until = now(), start = Math.max(since, until - MONITOR_WINDOW);
+    const version = recovery?.stableVersion ?? row.stable_version;
+    const digest = recovery?.stableHash ?? row.stable_hash;
+    const samples = all(`SELECT t.id, t.status, t.owner_id, t.updated_ms
+      FROM tasks t JOIN sessions s ON s.id=t.session_id JOIN users u ON u.id=t.owner_id
+      WHERE t.agent_hash=? AND t.agent_variant=? AND t.updated_ms BETWEEN ? AND ?
+        AND t.is_shadow=0 AND s.is_whitelist=0 AND substr(u.username,1,11)!='eval_trial_'
+        AND t.status IN ('completed','failed','needs-review','unconfirmed')
+        AND t.created_ms >= ? AND (? IS NOT NULL OR s.experiment_id=?)
+      ORDER BY t.updated_ms DESC,t.rowid DESC`, recovery ? digest : row.canary_hash,
+      recovery ? version : row.canary_version, start, until, since, recovery ? 1 : null, row.experiment_id);
+    const tasks = samples.map(t => {
+      const usage = costOf(t);
+      return { status: t.status === 'unconfirmed' ? 'needs-review' : t.status, elapsedMs: usage.elapsedMs, cost: usage.cost,
+        currency: usage.currency, costSource: usage.source, priceKnown: usage.priceKnown, traceId: usage.traceId };
     });
-  }
-  function guardrailReport(row = rawPolicy()) {
-    if (!row.experiment_id) return { status: 'unavailable', report: null, reasonCodes: ['NO_ACTIVE_ROLLOUT'] };
-    try {
-      const report = summarizeGuardrails(guardrailRows(row), { minSamples: row.min_samples, maxErrorRate: row.max_error_rate, maxReviewRate: row.max_review_rate, maxP95Ms: row.max_p95_ms, maxAvgCost: row.max_avg_cost, currency: row.currency });
-      return { status: report.sufficient ? 'measured' : 'insufficient', report, reasonCodes: [] };
-    } catch (error) { return { status: 'unavailable', report: null, reasonCodes: [error.code || 'GUARDRAIL_UNAVAILABLE'] }; }
-  }
-  function maybeAutoRollback() {
-    const row = rows();
-    if (!row || row.mode === 'off' || !row.experiment_id) return null;
-    let report;
-    try { report = summarizeGuardrails(guardrailRows(row), { minSamples: row.min_samples, maxErrorRate: row.max_error_rate, maxReviewRate: row.max_review_rate, maxP95Ms: row.max_p95_ms, maxAvgCost: row.max_avg_cost, currency: row.currency }); }
-    catch { return null; }
-    return report.breached ? { rolledBack: true, report, policy: rollback() } : null;
+    const limits = recovery || policyView(row);
+    const guard = summarize(tasks, limits);
+    const traces = tasks.filter(t => t.traceId).sort((a,b) =>
+      Number(b.status !== 'completed') - Number(a.status !== 'completed') || b.cost - a.cost || b.elapsedMs - a.elapsedMs
+    ).slice(0, 10).map(({ traceId, status, elapsedMs, priceKnown, cost, currency }) =>
+      ({ traceId, status, elapsedMs, cost: priceKnown ? cost : null, currency }));
+    return { ...guard, start, until, samples: tasks.length, traces };
   }
 
-  function abCohort(row) {
-    const start = Date.parse(row.window_start), end = Date.parse(row.window_end);
-    const variants = [row.stable_version, row.canary_version];
-    return cohortTasks(row).filter((task) => !task.is_whitelist && TRACKED.has(task.status) && task.created_ms >= start && task.created_ms < end)
-      .filter((task) => variants.includes(task.agent_variant) && [row.stable_hash, row.canary_hash].includes(task.agent_hash))
+  function summarize(tasks, policy) {
+    try {
+      const report = summarizeGuardrails(tasks, { ...policy.thresholds, currency: policy.currency, includePartial: live });
+      if (report.avgCost === null) return { status: 'unavailable', report, reasonCodes: ['GUARDRAIL_PROVENANCE_UNKNOWN'] };
+      return { status: report.sufficient ? 'measured' : 'insufficient', report, reasonCodes: [] };
+    } catch (error) {
+      return { status: 'unavailable', report: null, reasonCodes: [error.code || 'GUARDRAIL_UNAVAILABLE'] };
+    }
+  }
+
+  function guardrailReport() {
+    const row = rawPolicy();
+    if (!row.experiment_id) return { status: 'unavailable', report: null, reasonCodes: ['NO_ACTIVE_ROLLOUT'] };
+    return safety();
+  }
+
+  function abCohort(tasks, row) {
+    return tasks.filter(task => TRACKED.has(task.status) || task.status === 'cancelled')
       .map((task) => {
         const { cost, currency, source, priceKnown } = costOf(task);
         const adoption = q('SELECT distance, created_ms FROM artifact_adoptions WHERE owner_id=? AND task_id=? ORDER BY created_ms LIMIT 1', task.owner_id, task.id);
-        const rating = q('SELECT rating FROM feedback WHERE owner_id=? AND task_id=? ORDER BY step_index DESC LIMIT 1', task.owner_id, task.id);
+        const rating = q('SELECT rating FROM feedback WHERE owner_id=? AND task_id=? AND updated_ms<? ORDER BY step_index DESC LIMIT 1', task.owner_id, task.id, Date.parse(row.window_end));
         const adopted = Boolean(adoption);
         return { ownerId: task.owner_id, taskId: task.id, experimentId: task.session_experiment_id, variant: task.agent_variant, agentHash: task.agent_hash,
           createdAt: new Date(task.created_ms).toISOString(), finishedAt: new Date(task.updated_ms).toISOString(), status: task.status,
@@ -210,14 +236,28 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
       windowStart: row.window_start, windowEnd: row.window_end, currency: row.currency, minUsersPerArm: row.min_users_per_arm, minTasksPerArm: row.min_tasks_per_arm,
       baselineRate: row.baseline_rate, mde: row.mde, unitValueKnown: true, unitValue: row.unit_adopted_value, rollbackEpoch: row.rollback_epoch, revision: 1 };
   }
-  function abMetrics() {
+  function abMetrics(guardrails = guardrailReport()) {
     const row = rows();
-    const guardrails = guardrailReport(row || rawPolicy());
-    if (!row || !row.experiment_id) return { status: 'unavailable', guardrails, evidence: null, reasonCodes: ['NO_ACTIVE_ROLLOUT'] };
-    const tasks = abCohort(row);
-    if (!tasks.length) return { status: 'insufficient', guardrails, evidence: null, reasonCodes: ['EMPTY_AB_COHORT'] };
-    try { return { status: 'measured', guardrails, evidence: computeABEvidence(abPolicy(row), tasks, { now: now() }), reasonCodes: [] }; }
-    catch (error) { return { status: error.code === 'AB_SAMPLE_UNDERPOWERED' ? 'insufficient' : 'unavailable', guardrails, evidence: null, reasonCodes: [error.code || 'AB_UNAVAILABLE'] }; }
+    if (!row?.experiment_id) return { status: 'unavailable', guardrails, evidence: null, reasonCodes: ['NO_ACTIVE_ROLLOUT'] };
+    const policy = policyView(row), start = Date.parse(row.window_start), end = Date.parse(row.window_end);
+    const cohort = cohortTasks(row).filter(task => !task.is_whitelist && task.created_ms >= start && task.created_ms < end);
+    const split = inspectSplit(policy, cohort.map(task => ({
+      ...task, assigned: task.agent_variant === (bucket(row.experiment_id, task.owner_id) < 50 ? row.canary_version : row.stable_version),
+    })), now());
+    const reasons = new Set(split.reasons);
+    if (guardrails.status !== 'measured' || guardrails.report.breached) reasons.add('SAFETY_NOT_GREEN');
+    if (!cohort.length) reasons.add('EMPTY_AB_COHORT');
+    const pending = reasons.has('EXPERIMENT_WINDOW_NOT_FROZEN') || reasons.has('AB_SAMPLE_UNDERPOWERED');
+    if (pending) return { status: 'insufficient', split, guardrails, evidence: null, reasonCodes: [...reasons] };
+    try {
+      const evidence = computeABEvidence(abPolicy(row), abCohort(cohort, row), { now: now() });
+      // Descriptive metrics for manual cohorts must never authorize a rollout.
+      const canPromote = evidence.canPromote && !reasons.size;
+      return { status: 'measured', split, guardrails, evidence: { ...evidence, canPromote }, reasonCodes: [...reasons] };
+    } catch (error) {
+      reasons.add(error.code || 'AB_UNAVAILABLE');
+      return { status: 'unavailable', split, guardrails, evidence: null, reasonCodes: [...reasons] };
+    }
   }
 
   function simulate(input = {}) {
@@ -259,10 +299,11 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
   let engineClosed = false;
 
   function shadowSummary(row = rawPolicy()) {
-    if (!row.experiment_id) return { total: 0, completed: 0, failed: 0, lastErrorCode: null };
+    if (!row.experiment_id) return { total: 0, completed: 0, live: 0, failed: 0, lastErrorCode: null };
     const stats = q(
       `SELECT COUNT(*) AS total,
         SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed,
+        SUM(live) AS live,
         SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed
       FROM shadow_runs WHERE experiment_id=?`,
       row.experiment_id,
@@ -273,6 +314,7 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
     );
     return {
       total: stats?.total || 0,
+      live: stats?.live || 0,
       completed: stats?.completed || 0,
       failed: stats?.failed || 0,
       lastErrorCode: lastError?.error_code || null,
@@ -283,10 +325,10 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
     if (engineClosed) return;
     try {
       run(
-        `INSERT INTO shadow_runs(id,experiment_id,canary_version,canary_hash,source_task_id,status,elapsed_ms,error_code,created_ms)
-         VALUES(?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO shadow_runs(id,experiment_id,canary_version,canary_hash,source_task_id,status,elapsed_ms,error_code,created_ms,live)
+         VALUES(?,?,?,?,?,?,?,?,?,?)`,
         entry.id, entry.experimentId, entry.canaryVersion, entry.canaryHash, entry.sourceTaskId,
-        entry.status, entry.elapsedMs, entry.errorCode, entry.createdMs,
+        entry.status, entry.elapsedMs, entry.errorCode, entry.createdMs, entry.live ? 1 : 0,
       );
     } catch {}
   }
@@ -319,6 +361,7 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
             sha256: attachment.sha256 || hash(attachment.content),
           });
         }
+        if (dispatchBlock({ agent_hash: row.canary_hash }) || rows()?.mode !== 'shadow') throw new Error('SHADOW_CANCELLED');
         const result = await provider.generate({
           prompt,
           step,
@@ -328,11 +371,14 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
           threadId: shadowThreadId,
           taskId: shadowTaskId,
           variant: row.canary_version,
+          expectedDescriptorHash: row.canary_hash,
           isShadow: true,
           isolateDir: dir,
         });
+        if (!result || typeof result.text !== 'string' || !result.text.trim()) throw new Error('SHADOW_EMPTY_RESULT');
         const elapsedMs = Math.max(0, Math.round(now() - started));
         recordShadowRun({
+          live: ['live', 'live-model'].includes(result.usage?.source) && result.agentHash === row.canary_hash,
           id: runId,
           experimentId: row.experiment_id,
           canaryVersion: row.canary_version,
@@ -373,5 +419,5 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
     await Promise.allSettled([...pendingShadows]);
   }
 
-  return { agentId, versions, policy: () => policyView(), configure, rollback, resolveSession, dispatchBlock, guardrailReport, maybeAutoRollback, abMetrics, simulate, cohortSummary, shadowSummary, runShadow, close };
+  return { agentId, live, versions, policy: () => policyView(), configure, rollback, resolveSession, dispatchBlock, guardrailReport, safety, abMetrics, simulate, cohortSummary, shadowSummary, runShadow, close };
 }

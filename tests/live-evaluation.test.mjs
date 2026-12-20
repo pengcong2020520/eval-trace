@@ -30,7 +30,7 @@ function syntheticCalibration(){
   });
   return calibrateJudge(records,{...judge,rubric,mode:'live'});
 }
-function syntheticHttp({missingJudgePricing=false,judgeFails=false,fixtureRuntime=false,telemetry=false}={}){
+function syntheticHttp({multiTurn=false,missingJudgePricing=false,judgeFails=false,fixtureRuntime=false,telemetry=false}={}){
   const sessions=new Map(),calls=[];let judgeCalls=0;
   const fetchImpl=async(url,options={})=>{
     const parsed=new URL(url),route=parsed.pathname,body=options.body?JSON.parse(options.body):{};
@@ -41,9 +41,14 @@ function syntheticHttp({missingJudgePricing=false,judgeFails=false,fixtureRuntim
     else if(route==='/admin/eval-trials')data={id:randomUUID(),username:`eval_trial_${randomUUID().replaceAll('-','')}`,password:'synthetic-trial-password'};
     else if(route==='/sessions'){const id=`synthetic-session-${randomUUID()}`;sessions.set(id,{caseId:body.name});data={id};}
     else if(route==='/messages'){const session=sessions.get(body.threadId);session.taskId=body.clientMessageId;session.variant=options.headers['x-eval-agent-variant'];data={accepted:true};}
+    else if(route==='/tasks/revise'){
+      const session=sessions.get(body.threadId);
+      session.round=(session.round||0)+1;
+      data={accepted:true};
+    }
     else if(route==='/state'){
       const session=sessions.get(parsed.searchParams.get('threadId'));
-      data={queue:{jobs:[{id:session.taskId,status:'completed',text:`# ${session.caseId} synthetic answer`,artifacts:[]}]},session:{turns:[{taskId:session.taskId,elapsedMs:10,tools:[],
+      data={queue:{jobs:[{id:session.taskId,reviseCount:session.round||0,status:multiTurn && (session.round||0)<2?'waiting':'completed',text:`# ${session.caseId} synthetic answer`,artifacts:[]}]},session:{turns:[{taskId:session.taskId,elapsedMs:10,tools:[],
         usage:{inputTokens:1,outputTokens:1,estimatedCost:.02,currency:'CNY',source:'live-model',priced:true,pricingSource:'configured-model-rates',variant:session.variant,
           ...(telemetry?{cachedInputTokens:0,reasoningTokens:0,generationCount:2,telemetry:{requests:[1,2].map(requestIndex=>({requestIndex,status:'completed',ttftMs:requestIndex*3,elapsedMs:requestIndex*7,
             composition:{instructions:{characters:50,items:1},tools:{characters:80,items:2},input:{'message:user':{characters:100,items:1}}}}))}}:{})}}]}};
@@ -57,14 +62,14 @@ function syntheticHttp({missingJudgePricing=false,judgeFails=false,fixtureRuntim
   };
   return{fetchImpl,calls,get judgeCalls(){return judgeCalls;}};
 }
-async function configuration(t,http=syntheticHttp()){
+async function configuration(t,http=syntheticHttp(),dataset=cases){
   const dir=await mkdtemp(path.join(os.tmpdir(),'synthetic-live-evaluation-test-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const config={app:appConfig,judge,rubricPath:path.join(dir,'rubric.json'),calibrationPath:path.join(dir,'synthetic-calibration.json'),datasetPath:path.join(dir,'synthetic-dataset.json'),baselinePath:path.join(dir,'synthetic-baseline.json'),
     baselineVariant:'synthetic-baseline',candidateVariant:'synthetic-candidate',timeoutMs:1000,jobTimeoutMs:10000,judgePricing:{currency:'CNY',inputPerMillion:1,cachedInputPerMillion:1,outputPerMillion:1}};
-  const report=await runEvaluation({...appConfig,dataset:cases,mode:'live',variant:config.baselineVariant,fetchImpl:http.fetchImpl});
-  const baseline={variant:config.baselineVariant,datasetSha256:digest(validateDataset(cases,{mode:'live'})),report};
-  for(const [filename,value]of[[config.rubricPath,rubric],[config.calibrationPath,syntheticCalibration()],[config.datasetPath,cases],[config.baselinePath,baseline]])await writeFile(filename,JSON.stringify(value));
+  const report=await runEvaluation({...appConfig,dataset,mode:'live',variant:config.baselineVariant,fetchImpl:http.fetchImpl});
+  const baseline={variant:config.baselineVariant,datasetSha256:digest(validateDataset(dataset,{mode:'live'})),report};
+  for(const [filename,value]of[[config.rubricPath,rubric],[config.calibrationPath,syntheticCalibration()],[config.datasetPath,dataset],[config.baselinePath,baseline]])await writeFile(filename,JSON.stringify(value));
   http.calls.length=0;
   return{config,dir,http,baseline};
 }
@@ -184,4 +189,16 @@ test('live jobs persist actual progress and do not publish a copied green report
   for(let i=0;i<100;i++){result=jobs.list().runs.find(r=>r.id===started.id);if(!['queued','running'].includes(result.status))break;await new Promise(r=>setTimeout(r,10));}
   assert.equal(result.status,'failed');assert.deepEqual(result.reasonCodes,['JUDGE_HTTP_FAILED']);assert.equal(result.judgeApiCalls,1);
   assert.equal(result.reports.candidate.sampleCount,2);assert.equal(result.reports.baseline.sampleCount,2);assert.equal(result.judgments.length,0);assert.equal(result.modelApiCalls,null);
+});
+
+test('L3 accounts for actual multi-turn revisions in each arm and rejects a substituted history', async t => {
+  const dataset = [{ ...cases[0], revisions: ['first revision','second revision'], mustRetainAcrossRevisions: ['synthetic answer'] }];
+  const { config, http, baseline } = await configuration(t, syntheticHttp({ multiTurn: true }), dataset);
+  const runner = createLiveEvaluationRunner({ config, fetchImpl: http.fetchImpl });
+  const result = await runner.execute('L3', { expectedConfigDigest: runner.preflight('L3').configDigest });
+  assert.equal(http.calls.filter(c => c.route === '/tasks/revise').length, 12);
+  assert.deepEqual({ ...result.multiTurn }, { scenarios: 1, trials: 3, retained: 3, passed: true });
+  baseline.report.results[0].trials[0].revisionHistory.reverse();
+  await writeFile(config.baselinePath, JSON.stringify(baseline));
+  assert.deepEqual(runner.preflight('L3').reasonCodes, ['LIVE_REVISION_HISTORY_MISMATCH']);
 });

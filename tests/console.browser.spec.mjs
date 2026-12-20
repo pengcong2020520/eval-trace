@@ -1,3 +1,4 @@
+import { loadVersionedCatalogue } from '../app/agents/catalogue.mjs';
 import { test, expect } from '@playwright/test';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -672,4 +673,40 @@ test('standalone blind review can resume a private draft and requires explicit c
       expect(payload.eligibleForLive).toBeFalsy();
     }
   } finally { await app.close(); await provider.close?.(); await rm(dataDir,{recursive:true,force:true}); }
+});
+
+test('operations separates simulation from release, records rollback and blocks unsupported recovery', async ({ page }) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'eval-trace-ops-browser-'));
+  const app = createApplication({ dataDir, provider: createReplayProvider({ catalogue: loadVersionedCatalogue() }) });
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  try {
+    await app.listen();
+    await page.goto(app.baseUrl + '/ops#release');
+    await page.getByRole('button', { name: '进入本地演示' }).click();
+    await page.getByRole('button', { name: '查看模拟计算' }).click();
+    await expect(page.getByText('以下仅为合成样本，不参与放量。')).toBeVisible();
+    await page.getByRole('button', { name: '进入影子试跑' }).click();
+    await page.locator('#reason').fill('browser test');
+    await page.locator('#confirm').click();
+    await expect(page.getByRole('button', { name: '进入5% 灰度' })).toBeDisabled();
+    await page.getByRole('button', { name: '紧急回滚' }).click();
+    await page.locator('#reason').fill('browser test rollback');
+    await page.locator('#confirm').click();
+    await expect(page.getByText('该候选版本已被回滚锁定，请换用新版本。')).toBeVisible();
+    await page.locator('a[href="#incidents"]').click();
+    await page.getByRole('button', { name: '认领处置' }).click();
+    await page.locator('#confirm').click();
+    await expect(page.getByRole('button', { name: '确认恢复' })).toBeDisabled();
+    await expect(page.getByText(/责任人 admin/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('button', { name: '确认恢复' })).toBeDisabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.locator('#logout').click();
+    await expect(page.locator('#board')).toBeHidden();
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
 });

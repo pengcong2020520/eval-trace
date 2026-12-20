@@ -22,7 +22,7 @@ function readArtifact(filename, missingCode) {
   } catch (error) { if (error.code === 'LIVE_EVALUATION_ARTIFACT_TOO_LARGE') throw error; fail(missingCode); }
   finally { if (fd !== undefined) closeSync(fd); }
 }
-const inputBinding = (sc) => digest({ prompt: sc.prompt, revision: sc.revision, attachments: sc.attachments });
+const inputBinding = (sc) => digest({ prompt: sc.prompt, revision: sc.revision, ...(sc.revisions?.length ? { revisions: sc.revisions } : {}), attachments: sc.attachments });
 const codeOf = (error) => /^[A-Z][A-Z0-9_]{1,80}$/.test(error?.code || '') ? error.code : 'LIVE_EVALUATION_INVALID';
 
 /** Verify an actual runner receipt, rather than trusting an accuracy/cost summary. */
@@ -38,6 +38,8 @@ export function validateLiveReport(report, cases, variant, repeat = null) {
       for (const field of ['trialId', 'taskId', 'threadId']) { nonempty(trial[field], field, 200); const key = `${field}:${trial[field]}`; if (receipts.has(key)) fail('LIVE_BASELINE_RECEIPT_REUSED'); receipts.add(key); }
       if (typeof trial.pass !== 'boolean' || !Array.isArray(trial.failures) || !['completed','failed','cancelled','unconfirmed'].includes(trial.status)) fail('LIVE_BASELINE_TRIALS_INVALID');
       if (trial.inputSha256 !== digest(sc.prompt) || trial.inputBindingSha256 !== inputBinding(sc)) fail('LIVE_BASELINE_BINDING_INVALID');
+      if (sc.revisions?.length && (trial.reviseRounds !== sc.revisions.length || !Array.isArray(trial.revisionHistory)
+        || digest(trial.revisionHistory) !== digest(sc.revisions))) fail('LIVE_REVISION_HISTORY_MISMATCH');
       nonempty(trial.output, 'baseline output');
       if (trial.outputSha256 !== digest(trial.output)) fail('LIVE_BASELINE_OUTPUT_HASH_INVALID');
       if (!Array.isArray(trial.artifactHashes)) fail('LIVE_BASELINE_TRIALS_INVALID');
@@ -137,6 +139,14 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
         nativeReports[name] = await runEvaluation({ ...app, dataset, mode: 'live', variant, repeat, k, timeoutMs, fetchImpl, signal });
         emit(); validateLiveReport(nativeReports[name], cases, variant, repeat);
       }
+      if (stage === 'L3') {
+        // Count only exercised multi-round cases with explicit retention checks.
+        const scenarios = cases.filter(sc => sc.revisions?.length >= 2 && sc.mustRetainAcrossRevisions?.length);
+        const trials = scenarios.flatMap(sc => nativeReports.candidate.results.find(r => r.id === sc.id).trials);
+        const retained = trials.filter(t => t.stateRetentionPassed === true && t.status === 'completed').length;
+        live.multiTurn = { scenarios: scenarios.length, trials: trials.length, retained,
+          passed: trials.length > 0 && retained === trials.length };
+      }
       const nativeReceipts = new Set();
       for (const report of [data.baseline.report, nativeReports.baseline, nativeReports.candidate]) {
         for (const trial of report.results.flatMap((r) => r.trials)) for (const field of ['trialId','taskId','threadId']) {
@@ -198,6 +208,7 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
       if (metrics.candidate.accuracy < thresholds.minAccuracy) qualityReasons.push('LIVE_ABSOLUTE_ACCURACY_FAILED');
       if (metrics.baseline.accuracy-metrics.candidate.accuracy > thresholds.maxAccuracyDrop + Number.EPSILON) qualityReasons.push('LIVE_ACCURACY_REGRESSED');
       if (metrics.candidate.coverage < thresholds.minAccuracy) qualityReasons.push('LIVE_JOINT_VALIDITY_FAILED');
+      if (live.multiTurn?.trials && !live.multiTurn.passed) qualityReasons.push('LIVE_RETENTION_FAILED');
       if (stage === 'L3' && metrics.candidate.passHatK < thresholds.minPassHatK) qualityReasons.push('LIVE_STABILITY_FAILED');
       const nativeCosts = Object.values(nativeReports).map((r)=>r.totalCost), currencies = new Set([...Object.values(nativeReports).map((r)=>r.currency), ...judgeBilling.filter(Boolean).map((b)=>b.currency)]);
       const billingComplete = judgeBilling.length === judgeApiCalls && judgeBilling.every(Boolean) && currencies.size === 1;

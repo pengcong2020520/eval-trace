@@ -1,0 +1,73 @@
+import { diagnosticEvidence } from './acquisition-diagnostics.mjs';
+import { traceAttribution, reviewProgress } from './trace-attribution.mjs';
+
+export function campaignSignals(evidence) {
+  const events = evidence.timeline || [];
+  const has = kind => events.some(event => event.kind === kind);
+  const benefits = events.filter(event => event.kind === 'channel.benefit_delivered');
+  const joined = has('channel.private_joined');
+  const delivered = new Set(benefits.map(event => event.benefitId));
+  const complete = delivered.has('free-live-three') && delivered.has('full-course-materials');
+  const last = evidence.steps.at(-1);
+  const intents = {};
+  for (const key of ['communication', 'private_domain', 'purchase']) {
+    const level = last?.intents?.[key]?.level;
+    intents[key] = !last?.failed && ['high','medium','low'].includes(level) ? level : 'unknown';
+  }
+  return {
+    platform: evidence.platform, turns: evidence.steps.length, intents, replied: has('customer.message'),
+    joined, handedOff: has('agent.handoff'), stopped: has('agent.stop_contact'),
+    both: complete ? true : delivered.has(undefined) ? null : false,
+    regressions: evidence.regressions || [],
+  };
+}
+
+export function operationsData(db, user, runId) {
+  const runs = db.prepare('SELECT run_id AS id,created_ms AS at FROM acquisition_runs WHERE owner_id=? ORDER BY created_ms DESC,rowid DESC LIMIT 50').all(user.id);
+  const selected = runId || runs[0]?.id;
+  let campaign = null;
+  if (selected) {
+    const rows = db.prepare('SELECT j.id,j.lead_id,j.trace_id,j.evidence_json,t.status FROM acquisition_journeys j ' +
+      'JOIN acquisition_runs r USING(run_id) LEFT JOIN triage t ON t.owner_id=r.owner_id AND t.task_id=j.id AND t.session_id=j.session_id AND t.step_index=0 ' +
+      'WHERE r.owner_id=? AND j.run_id=? ORDER BY j.lead_id').all(user.id, selected);
+    if (!rows.length) throw Object.assign(new Error('ACQUISITION_RUN_NOT_FOUND'), { status: 404, code: 'ACQUISITION_RUN_NOT_FOUND' });
+    campaign = { id: selected, version: JSON.parse(rows[0].evidence_json).agentVersion, source: 'imported-acquisition-simulation',
+      leads: rows.map(row => {
+        const diagnostics = diagnosticEvidence(db, row.id), evidence = JSON.parse(row.evidence_json);
+        return { leadId: row.lead_id, traceId: row.trace_id, review: row.status,
+          attempts: diagnostics.attempts.length, consistent: diagnostics.consistent,
+          flagged: !!(diagnostics.signals.length || evidence.reasons.length), ...campaignSignals(evidence) };
+      }) };
+  }
+  const pending = db.prepare("SELECT COUNT(*) AS n FROM triage WHERE status='pending'").get().n;
+  const recent = db.prepare("SELECT tr.trace_id AS traceId,tr.status,tr.elapsed_ms AS elapsedMs,tr.created_ms AS at,t.agent_variant AS version, " +
+    "json_extract(tr.result_json,'$.usage.source') AS source FROM turns tr JOIN tasks t ON tr.task_id=t.id AND tr.owner_id=t.owner_id " +
+    "JOIN users u ON t.owner_id=u.id WHERE t.is_shadow=0 AND substr(u.username,1,11)!='eval_trial_' ORDER BY tr.created_ms DESC,tr.rowid DESC LIMIT 12").all();
+  return { runs, campaign, recent, pending, review: reviewProgress(db) };
+}
+
+// Acquisition evidence belongs to its importer. Runtime incident response
+// needs timings and failure codes across owners, never task text or files.
+export function operationTrace(db, platform, user, traceId) {
+  const journey = db.prepare('SELECT j.* FROM acquisition_journeys j JOIN acquisition_runs r USING(run_id) WHERE j.trace_id=? AND r.owner_id=?').get(traceId, user.id);
+  if (journey) {
+    const acquisition = JSON.parse(journey.evidence_json), diagnostics = diagnosticEvidence(db, journey.id);
+    const reasons = [...new Set([...acquisition.reasons, ...diagnostics.signals])];
+    const attribution = traceAttribution({ traceId, reasons }, { acquisition, diagnostics });
+    return { traceId, leadId: journey.lead_id, source: acquisition.source, messages: acquisition.messages,
+      events: acquisition.timeline, steps: acquisition.steps, attribution };
+  }
+  const turn = db.prepare('SELECT owner_id,task_id FROM turns WHERE trace_id=?').get(traceId);
+  if (!turn) return null;
+  const steps = db.prepare('SELECT * FROM turns WHERE owner_id=? AND task_id=? ORDER BY created_ms,rowid').all(turn.owner_id, turn.task_id);
+  return { traceId, source: 'runtime', steps: steps.map(row => {
+    const result = JSON.parse(row.result_json), snapshot = platform.snapshot(row);
+    const item = db.prepare('SELECT reasons_json FROM triage WHERE trace_id=? AND owner_id=? AND task_id=?').get(row.trace_id, row.owner_id, row.task_id);
+    const reasons = item ? JSON.parse(item.reasons_json) : [];
+    return { traceId: row.trace_id, step: row.step_index, elapsedMs: row.elapsed_ms, status: row.status,
+      error: result.error?.code || null, source: result.usage?.source || null,
+      attribution: traceAttribution({ traceId: row.trace_id, reasons }, { snapshot }),
+      spans: (snapshot?.spans || []).map(({ name, status, spanId, parentSpanId, startMs, endMs }) =>
+        ({ name, status, spanId, parentSpanId, startMs, endMs })) };
+  }) };
+}

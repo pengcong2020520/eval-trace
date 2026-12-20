@@ -231,6 +231,18 @@ test('P0 直接接收整条旅程，拒绝越权或损坏的台账，重试不�
     assert.equal((await post('/admin/triage/sample-green',audit)).sampledCount,0);
     const all = await request(baseUrl,route+'/'+report.runId,{token});
     assert.equal(new Set(all.journeys.map(j=>j.queueId)).size,8);
+    const ops = await request(baseUrl,'/admin/ops/overview',{token});
+    assert.equal(ops.campaign.leads.length,8);
+    assert.equal(ops.safety.samples,0);
+    assert.equal(ops.ab,null);
+    assert.equal(ops.campaign.leads.filter(l=>l.both).length,3);
+    const lead = ops.campaign.leads.find(l=>l.traceId===bad.traceId);
+    assert.ok(lead.flagged);
+    assert.deepEqual(Object.keys(lead.intents),['communication','private_domain','purchase']);
+    const trace = await request(baseUrl,'/admin/ops/trace?id='+lead.traceId,{token});
+    assert.ok(trace.messages.some(m=>m.role==='user'));
+    assert.ok(trace.messages.some(m=>m.role==='ai'));
+    assert.ok(trace.attribution.findings.some(f=>f.code==='stopped-status-consistent' && f.chain.length));
     const {item} = await request(baseUrl,'/admin/queue/'+bad.queueId,{token});
     assert.equal(item.status,'pending');
     assert.equal(item.acquisition.steps.length,6);

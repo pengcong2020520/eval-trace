@@ -7,7 +7,6 @@ import { evaluateL1Assertions } from './l1-assertions.mjs';
 import {
   resolveReviseSimulator,
   evaluateStateRetention,
-  validateRevisionList,
   validateRetentionList,
 } from './revise-simulator.mjs';
 
@@ -797,16 +796,7 @@ export async function runEvaluation({
   const rawRows = Array.isArray(dataset) ? dataset : [];
   const cases = validateDataset(dataset, { mode: mode === 'pack' ? 'fixture' : mode, allowGeneratedRedteam }).map((item, idx) => {
     const raw = rawRows[idx] || {};
-    const extra = {};
-    if (raw.revisions !== undefined) extra.revisions = validateRevisionList(raw.revisions, `dataset[${idx}].revisions`);
-    if (raw.reviseSimulator !== undefined) extra.reviseSimulator = raw.reviseSimulator;
-    if (raw.mustRetainAcrossRevisions !== undefined) {
-      extra.mustRetainAcrossRevisions = validateRetentionList(
-        raw.mustRetainAcrossRevisions,
-        `dataset[${idx}].mustRetainAcrossRevisions`,
-      );
-    }
-    return { ...item, ...extra };
+    return raw.reviseSimulator === undefined ? item : { ...item, reviseSimulator: raw.reviseSimulator };
   });
   nonempty(adminPassword, 'administrator password', 512);
   finite(repeat, 'repeat', { min: 1, max: 100, integer: true });

@@ -233,7 +233,7 @@ async function startSession(user, { preserveView = false } = {}) {
   notice('');
   const targetView = preserveView && (previousView === 'work' || previousView === 'diagnostics' || (previousView === 'eval' && user.role === 'admin'))
     ? previousView
-    : 'work';
+    : user.role === 'admin' && location.hash === '#eval' ? 'eval' : 'work';
   app.view = targetView;
   $('work-view').hidden = targetView !== 'work';
   $('review-view').hidden = targetView !== 'diagnostics';

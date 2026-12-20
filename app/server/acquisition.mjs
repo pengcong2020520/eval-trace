@@ -115,6 +115,7 @@ function prepare(report) {
       ...(failed.has(e.id) ? {failed:true} : {}),
       ...(e.kind==='customer.message' ? {priceQuestion:e.payload.content===PRICE_QUESTION} : {}),
       ...(e.kind==='channel.message_sent' ? {type:e.payload.type} : {}),
+      ...(e.kind==='channel.benefit_delivered' ? {benefitId:e.payload.benefit_id} : {}),
       ...(['agent.handoff','agent.stop_contact'].includes(e.kind) ? {channelStatus:e.payload.lead_status} : {}),
     }));
     const terminal = steps.at(-1);
