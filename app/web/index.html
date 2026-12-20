@@ -114,6 +114,11 @@
           <div class="section-heading"><h3 id="artifact-name"></h3><button id="download-artifact" class="button quiet" type="button" data-i18n="artifacts.download">Download</button></div>
           <pre id="artifact-content" tabindex="0"></pre>
           <label>SHA-256</label><code id="artifact-sha" class="hash"></code>
+          <details id="adoption-edit" hidden>
+            <summary data-i18n="artifacts.edit">Compare your edited version</summary>
+            <label for="adoption-text" data-i18n="artifacts.editHelp">Edit the text before adopting. Only the first distance is recorded. The original file stays unchanged.</label>
+            <textarea id="adoption-text" rows="6" autocomplete="off"></textarea>
+          </details>
           <div class="button-row artifact-actions">
             <button id="signed-preview" class="button secondary" type="button" data-i18n="artifacts.securePreview" disabled>Secure preview</button>
             <button id="adopt-artifact" class="button primary" type="button" data-i18n="artifacts.adopt" disabled>Adopt artifact</button>
@@ -170,6 +175,7 @@
                 <strong id="funnel-tier3-count">0</strong>
                 <button id="sample-green-btn" class="button secondary compact-btn" type="button" data-testid="sample-green-btn" data-i18n="triage.sampleGreen">Sample Green</button>
               </div>
+              <small id="sampling-policy" class="muted"></small>
               <small id="sample-green-result" class="muted" role="status"></small>
             </div>
           </div>

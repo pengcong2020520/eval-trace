@@ -8,6 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createApplication } from '../app/server/application.mjs';
 import {
   isKnownL1Error,
+  triagePolicy,
+  positiveSampleDecision,
   detectImplicitSignals,
   rankUnlabelledQueue,
   checkTheoreticalSaturation,
@@ -29,9 +31,9 @@ function makeProvider(generateImpl) {
   };
 }
 
-async function setup(t, provider = makeProvider()) {
+async function setup(t, provider = makeProvider(), triage = { positiveSampleRate: 0 }) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-triage-tdd-'));
-  const app = createApplication({ dataDir, provider });
+  const app = createApplication({ dataDir, provider, triage });
   await app.listen();
   t.after(async () => {
     await app.close();
@@ -666,4 +668,98 @@ test('verifyCaseRedGreen and POST /admin/cases/verify-tdd catch weak assertions,
   const dataset = (await api(app, '/admin/dataset', { token: admin.token })).data.cases;
   assert.equal(dataset.find((item) => item.id === validCase.id).tddStatus, 'verified_red_green');
   assert.equal(dataset.find((item) => item.id === weakCase.id).tddStatus, 'failed_tdd');
+});
+
+test('Triage validates its policy and reproducibly samples inside each stratum', () => {
+  assert.deepEqual(triagePolicy({}, {}), { revisionThreshold: 2, editDistanceThreshold: 0.30, positiveSampleRate: 0.10 });
+  const env = { EVAL_TRIAGE_REVISION_THRESHOLD: '3', EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD: '0.55', EVAL_POSITIVE_SAMPLE_RATE: '0.2' };
+  assert.deepEqual(triagePolicy({}, env), { revisionThreshold: 3, editDistanceThreshold: 0.55, positiveSampleRate: 0.2 });
+  assert.equal(triagePolicy({ positiveSampleRate: 0 }, env).positiveSampleRate, 0);
+  for (const setting of [{ revisionThreshold: 0 }, { revisionThreshold: 11 }, { revisionThreshold: 2.5 },
+    { editDistanceThreshold: 0 }, { editDistanceThreshold: 1.1 }, { positiveSampleRate: -1 },
+    { positiveSampleRate: 1.01 }, { positiveSampleRate: ' ' }, { positiveSampleRate: true }]) {
+    assert.throws(() => triagePolicy(setting), /EVAL_/);
+  }
+  const task = { id: 'one', owner_id: 'a', session_id: 'b', agent_variant: 'v1', step_index: 1, attachments_json: '[{}]', revise_count: 1 };
+  assert.equal(positiveSampleDecision(task, 0), null);
+  assert.equal(positiveSampleDecision(task, 1).stratum, 'v1:with-attachments:revised');
+  const cohort = Array.from({ length: 100 }, (_, id) => ({ ...task, id }));
+  const selected = cohort.filter(row => positiveSampleDecision(row, 0.25));
+  assert.ok(selected.length > 10 && selected.length < 50);
+  assert.deepEqual(cohort.toReversed().filter(row => positiveSampleDecision(row, 0.25)), selected.toReversed());
+  assert.deepEqual(detectImplicitSignals(null, { editDistance: 0.07, editDistanceThreshold: 0.07 }), ['high_edit_distance']);
+});
+
+test('Unclassified failures reach review with safe codes and never become positive after retry', async (t) => {
+  const tried = new Set();
+  const provider = makeProvider(async input => {
+    if (tried.has(input.taskId)) return makeProvider().generate(input);
+    tried.add(input.taskId);
+    throw Object.assign(new Error('private upstream details'), {
+      code: input.taskId === 'failed' ? 'BUSINESS_RULE_REJECTED' : undefined,
+      uncertain: input.taskId === 'unconfirmed',
+    });
+  });
+  const { app } = await setup(t, provider, { positiveSampleRate: 1 });
+  const { token } = await login(app);
+  const admin = await login(app, 'admin');
+  const threadId = await createSession(app, token);
+  const post = (route, body) => api(app, route, { token, method: 'POST', body: { threadId, ...body } });
+  for (const taskId of ['failed', 'unconfirmed']) {
+    await post('/messages', { clientMessageId: taskId, text: 'Task' });
+    await waitForStatus(app, token, threadId, taskId, taskId);
+    const initial = (await api(app, '/admin/queue', admin)).data.items.at(-1);
+    await post('/tasks/retry', { taskId });
+    await waitForStatus(app, token, threadId, taskId, 'waiting');
+    await post('/tasks/confirm', { taskId });
+    await waitForStatus(app, token, threadId, taskId, 'completed');
+    assert.equal((await api(app, '/admin/queue', admin)).data.items.at(-1).traceId, initial.traceId);
+  }
+  const { data: { items } } = await api(app, '/admin/queue', admin);
+  assert.deepEqual(items.map(item => item.reasons), [['task_failed'], ['task_unconfirmed']]);
+  assert.equal(items[0].text, 'BUSINESS_RULE_REJECTED');
+  assert.ok(!JSON.stringify(items).includes('private upstream details'));
+  assert.equal((await api(app, '/admin/triage/summary', admin)).data.knownL1Errors.total, 0);
+});
+
+test('Sample clean completions once, preserve provenance and reclassify later anomalies', async t => {
+  const policy = { positiveSampleRate: 1, revisionThreshold: 1, editDistanceThreshold: 0.01 };
+  const { app } = await setup(t, makeProvider(), policy);
+  const { token } = await login(app);
+  const admin = await login(app, 'admin');
+  const threadId = await createSession(app, token);
+  const post = (route, body) => api(app, route, { token, method: 'POST', body: { threadId, ...body } });
+  const queue = async () => (await api(app, '/admin/queue', admin)).data.items;
+  const { job } = await runCompletedTask(app, token, threadId, 'good');
+  const [clean] = await queue();
+  assert.equal(clean.sourceBucket, 'stratified_positive_sample');
+  assert.equal(clean.status, 'pending');
+  assert.match(clean.sampling.stratum, /:text-only:direct$/);
+  assert.equal(clean.sampling.rate, 1);
+  assert.ok(clean.traceId);
+  assert.equal((await api(app, '/admin/triage/sample-green', { token: admin.token, method: 'POST', body: {} })).data.eligibleCount, 0);
+  assert.deepEqual((await api(app, '/admin/dataset', admin)).data.cases, []);
+  const adoption = { taskId: job.id, ...job.artifacts[0], editedText: job.reply + '!' };
+  const receipt = (await post('/tasks/adopt', adoption)).data;
+  assert.ok(receipt.editDistance > 0.01 && receipt.editDistance < 0.30);
+  assert.equal((await post('/tasks/adopt', adoption)).data.duplicate, true);
+  await post('/tasks/feedback', { taskId: job.id, rating: 'down' });
+  const [changed] = await queue();
+  assert.equal(changed.id, clean.id);
+  assert.deepEqual(changed.reasons, ['high_edit_distance', 'explicit_negative_feedback']);
+  assert.equal(changed.sourceBucket, 'anomaly_funnel');
+  const detail = (await api(app, '/admin/queue/' + changed.id, admin)).data.item;
+  assert.deepEqual(detail.sampling, clean.sampling);
+  assert.equal(detail.adoption.editDistance, receipt.editDistance);
+  const taskId = 'revised';
+  await post('/messages', { clientMessageId: taskId, text: 'New task' });
+  await waitForStatus(app, token, threadId, taskId, 'waiting');
+  await post('/tasks/revise', { taskId, text: 'Revise' });
+  await waitForStatus(app, token, threadId, taskId, 'waiting');
+  await post('/tasks/confirm', { taskId });
+  await waitForStatus(app, token, threadId, taskId, 'completed');
+  assert.deepEqual((await queue()).map(item => item.reasons), [changed.reasons, ['high_revision_count']]);
+  const summary = (await api(app, '/admin/triage/summary', admin)).data;
+  assert.deepEqual(summary.policy, policy);
+  assert.equal(summary.queue.byBucket.stratified_positive_sample, 0);
 });

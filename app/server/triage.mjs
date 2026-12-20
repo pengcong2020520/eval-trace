@@ -60,6 +60,10 @@ const SIGNAL_WEIGHTS = {
   high_edit_distance: 2.5,
   user_cancelled: 2.0,
   revise_gte_2: 2.0,
+  high_revision_count: 2.0,
+  task_failed: 3.0,
+  task_unconfirmed: 3.0,
+  stratified_positive_sample: 0.5,
   length_truncated: 1.8,
   context_bloat: 1.5,
   green_baseline_audit: 0.5,
@@ -165,11 +169,25 @@ export function hasContextBloat(generated, thresholdBytes = CONTEXT_BLOAT_BYTE_T
   return false;
 }
 
+export function triagePolicy(options = {}, env = process.env) {
+  const number = (value) => typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN;
+  const revisionThreshold = number(options.revisionThreshold ?? env.EVAL_TRIAGE_REVISION_THRESHOLD ?? 2);
+  const editDistanceThreshold = number(options.editDistanceThreshold ?? env.EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD ?? HIGH_EDIT_DISTANCE_THRESHOLD);
+  const positiveSampleRate = number(options.positiveSampleRate ?? env.EVAL_POSITIVE_SAMPLE_RATE ?? 0.1);
+  if (!Number.isSafeInteger(revisionThreshold) || revisionThreshold < 1 || revisionThreshold > 10)
+    throw new TypeError('EVAL_TRIAGE_REVISION_THRESHOLD must be an integer from 1 to 10');
+  if (!(editDistanceThreshold > 0 && editDistanceThreshold <= 1))
+    throw new TypeError('EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD must be in (0, 1]');
+  if (!(positiveSampleRate >= 0 && positiveSampleRate <= 1))
+    throw new TypeError('EVAL_POSITIVE_SAMPLE_RATE must be in [0, 1]');
+  return { revisionThreshold, editDistanceThreshold, positiveSampleRate };
+}
+
 /** Detect Tier 2 implicit gray-zone anomaly signals from generation or adoption facts. */
-export function detectImplicitSignals(generated = null, { editDistance = null, reviseCount = null, cancelled = false } = {}) {
+export function detectImplicitSignals(generated = null, { editDistance = null, reviseCount = null, cancelled = false, revisionThreshold = 2, editDistanceThreshold = HIGH_EDIT_DISTANCE_THRESHOLD } = {}) {
   const reasons = [];
-  if (typeof reviseCount === 'number' && Number.isFinite(reviseCount) && reviseCount >= 2) {
-    reasons.push('revise_gte_2');
+  if (typeof reviseCount === 'number' && Number.isFinite(reviseCount) && reviseCount >= revisionThreshold) {
+    reasons.push(revisionThreshold === 2 ? 'revise_gte_2' : 'high_revision_count');
   }
   if (cancelled) {
     reasons.push('user_cancelled');
@@ -180,7 +198,7 @@ export function detectImplicitSignals(generated = null, { editDistance = null, r
   if (hasContextBloat(generated)) {
     reasons.push('context_bloat');
   }
-  if (typeof editDistance === 'number' && Number.isFinite(editDistance) && editDistance >= HIGH_EDIT_DISTANCE_THRESHOLD) {
+  if (typeof editDistance === 'number' && Number.isFinite(editDistance) && editDistance >= editDistanceThreshold) {
     reasons.push('high_edit_distance');
   }
   return reasons;
@@ -368,6 +386,9 @@ export function ensureTriageSchema(db) {
   if (!triageCols.includes('audit_seed')) {
     db.exec('ALTER TABLE triage ADD COLUMN audit_seed TEXT');
   }
+  if (!triageCols.includes('sampling_json')) {
+    db.exec('ALTER TABLE triage ADD COLUMN sampling_json TEXT');
+  }
   if (!triageCols.includes('updated_ms')) {
     db.exec('ALTER TABLE triage ADD COLUMN updated_ms INTEGER');
   }
@@ -390,7 +411,7 @@ export function recordKnownL1Error(db, { ownerId, taskId, sessionId, stepIndex, 
  */
 export function enqueueOrMergeTriage(
   db,
-  { ownerId, taskId, sessionId, stepIndex, traceId = null, text = '', reasons = [], sourceBucket = 'anomaly_funnel', auditSeed = null, now = Date.now() },
+  { ownerId, taskId, sessionId, stepIndex, traceId = null, text = '', reasons = [], sourceBucket = 'anomaly_funnel', auditSeed = null, sampling = null, now = Date.now() },
 ) {
   const cleanReasons = mergeReasons(reasons);
   if (!cleanReasons.length) return null;
@@ -400,12 +421,16 @@ export function enqueueOrMergeTriage(
   ).get(ownerId, sessionId, taskId, stepIndex);
 
   if (existing) {
-    const mergedReasons = mergeReasons(parseJson(existing.reasons_json, []), cleanReasons);
+    // A later negative signal takes precedence. Keep the original sampling receipt for audit.
+    const reclassify = sourceBucket === 'anomaly_funnel' &&
+      ['stratified_positive_sample', 'weekly_green_audit'].includes(existing.source_bucket);
+    const mergedReasons = mergeReasons(reclassify ? [] : parseJson(existing.reasons_json, []), cleanReasons);
     const nextText = typeof text === 'string' && text.length > 0 ? text : existing.text;
-    const nextTraceId = traceId || existing.trace_id || null;
+    const keepFailure = parseJson(existing.reasons_json, []).some(reason => ['task_failed', 'task_unconfirmed'].includes(reason));
+    const nextTraceId = keepFailure ? existing.trace_id : traceId || existing.trace_id || null;
     db.prepare(
-      'UPDATE triage SET trace_id=?,text=?,reasons_json=?,updated_ms=? WHERE id=?',
-    ).run(nextTraceId, nextText, JSON.stringify(mergedReasons), now, existing.id);
+      'UPDATE triage SET trace_id=?,text=?,reasons_json=?,source_bucket=?,updated_ms=? WHERE id=?',
+    ).run(nextTraceId, nextText, JSON.stringify(mergedReasons), reclassify ? sourceBucket : existing.source_bucket, now, existing.id);
     return {
       inserted: false,
       item: db.prepare('SELECT * FROM triage WHERE id=?').get(existing.id),
@@ -414,8 +439,8 @@ export function enqueueOrMergeTriage(
 
   const id = randomUUID();
   db.prepare(
-    'INSERT INTO triage(id,owner_id,task_id,session_id,step_index,trace_id,text,reasons_json,status,created_ms,source_bucket,audit_seed,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-  ).run(id, ownerId, taskId, sessionId, stepIndex, traceId, text || '', JSON.stringify(cleanReasons), 'pending', now, sourceBucket, auditSeed, now);
+    'INSERT INTO triage(id,owner_id,task_id,session_id,step_index,trace_id,text,reasons_json,status,created_ms,source_bucket,audit_seed,sampling_json,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  ).run(id, ownerId, taskId, sessionId, stepIndex, traceId, text || '', JSON.stringify(cleanReasons), 'pending', now, sourceBucket, auditSeed, sampling ? JSON.stringify(sampling) : null, now);
 
   return {
     inserted: true,
@@ -423,11 +448,12 @@ export function enqueueOrMergeTriage(
   };
 }
 
-/** Update trace_id on an existing triage row when a later turn finishes on the same step. */
+/** Update trace_id on an existing triage row on later turns, preserving the original failure for review. */
 export function refreshTriageTrace(db, { ownerId, taskId, sessionId, stepIndex, traceId, now = Date.now() }) {
   if (!traceId) return;
   db.prepare(
-    'UPDATE triage SET trace_id=?,updated_ms=? WHERE owner_id=? AND session_id=? AND task_id=? AND step_index=?',
+    `UPDATE triage SET trace_id=?,updated_ms=? WHERE owner_id=? AND session_id=? AND task_id=? AND step_index=?
+     AND NOT EXISTS (SELECT 1 FROM json_each(reasons_json) WHERE value IN ('task_failed','task_unconfirmed'))`,
   ).run(traceId, now, ownerId, sessionId, taskId, stepIndex);
 }
 
@@ -466,25 +492,23 @@ export function formatTriageItem(row) {
     text: row.text,
     reasons: parseJson(row.reasons_json, []),
     sourceBucket: row.source_bucket || 'anomaly_funnel',
+    ...(row.sampling_json ? { sampling: parseJson(row.sampling_json) } : {}),
     status: row.status,
     createdAt: row.created_ms,
     updatedAt: row.updated_ms ?? row.created_ms,
   };
 }
 
-/**
- * Tier 3 Anti-Goodhart green baseline audit: deterministically sample clean,
- * completed, zero-error, unqueued tasks into `triage` with `weekly_green_audit`.
- */
-export function sampleGreenBaseline(db, { count = 5, seed = 0, now = Date.now() } = {}) {
-  const seedKey = String(seed);
-  const candidates = db.prepare(`
+// Automatic sampling and manual audits use the same eligibility rules across every step.
+function cleanCandidates(db, { task, seedKey }) {
+  return db.prepare(`
     SELECT t.owner_id, t.id, t.session_id, t.step_index, t.result_json, t.created_ms,
            q.id AS existing_queue_id, q.source_bucket AS existing_bucket, q.audit_seed AS existing_seed
     FROM tasks t
     JOIN users u ON u.id = t.owner_id
     LEFT JOIN triage q ON q.owner_id = t.owner_id AND q.session_id = t.session_id AND q.task_id = t.id AND q.step_index = t.step_index
     WHERE t.status = 'completed'
+      ${task ? 'AND t.owner_id = ? AND t.id = ?' : ''}
       AND t.error_json IS NULL
       AND u.username NOT LIKE 'eval_trial_%'
       AND NOT EXISTS (
@@ -502,15 +526,47 @@ export function sampleGreenBaseline(db, { count = 5, seed = 0, now = Date.now() 
       AND NOT EXISTS (
         SELECT 1 FROM triage other
         WHERE other.owner_id = t.owner_id AND other.session_id = t.session_id AND other.task_id = t.id
-          AND NOT (other.step_index = t.step_index AND other.source_bucket = 'weekly_green_audit' AND other.audit_seed = ?)
+          ${task ? '' : "AND NOT (other.step_index = t.step_index AND other.source_bucket = 'weekly_green_audit' AND other.audit_seed IS ?)"}
       )
-  `).all(seedKey).filter((row) => {
+  `).all(...(task ? [task.owner_id, task.id] : [seedKey])).filter((row) => {
     const result = parseJson(row.result_json, {});
     if (result?.error) return false;
     if (Array.isArray(result?.checks) && result.checks.some((check) => check?.passed === false)) return false;
     return true;
   });
+}
 
+export function positiveSampleDecision(task, rate) {
+  const variant = task.agent_variant || 'default';
+  const attachments = parseJson(task.attachments_json, []).length ? 'with-attachments' : 'text-only';
+  const stratum = `${variant}:${attachments}:${task.revise_count > 0 ? 'revised' : 'direct'}`;
+  const method = 'stratified-sha256-v1';
+  const key = JSON.stringify([method, stratum, task.owner_id, task.session_id, task.id, task.step_index]);
+  const draw = Number.parseInt(sha256(key).slice(0, 8), 16) / 0x100000000;
+  return draw < rate ? { method, stratum, rate } : null;
+}
+
+export function sampleCompletedTask(db, task, policy) {
+  if (!policy.positiveSampleRate) return;
+  const sampling = positiveSampleDecision(task, policy.positiveSampleRate);
+  if (!sampling) return;
+  const [candidate] = cleanCandidates(db, { task });
+  if (!candidate) return;
+  const sourceBucket = 'stratified_positive_sample';
+  enqueueOrMergeTriage(db, {
+    ownerId: task.owner_id, sessionId: task.session_id, taskId: task.id, stepIndex: task.step_index,
+    traceId: parseJson(candidate.result_json)?.traceId,
+    reasons: [sourceBucket], sourceBucket, sampling,
+  });
+}
+
+/**
+ * Tier 3 Anti-Goodhart green baseline audit: deterministically sample clean,
+ * completed, zero-error, unqueued tasks into `triage` with `weekly_green_audit`.
+ */
+export function sampleGreenBaseline(db, { count = 5, seed = 0, now = Date.now() } = {}) {
+  const seedKey = String(seed);
+  const candidates = cleanCandidates(db, { seedKey });
   const selected = selectGreenAuditSample(candidates, { count, seed: seedKey });
   const sampled = [];
   const items = [];
@@ -536,6 +592,7 @@ export function sampleGreenBaseline(db, { count = 5, seed = 0, now = Date.now() 
       reasons: ['green_baseline_audit'],
       sourceBucket: 'weekly_green_audit',
       auditSeed: seedKey,
+      sampling: { method: 'weekly_green_audit', seed: seedKey },
       now,
     });
     if (result?.item) {
@@ -571,7 +628,7 @@ export function summarizeTriage(db, { minBase = DEFAULT_SATURATION_MIN_BASE, win
   }
 
   const triageRows = db.prepare('SELECT status, reasons_json, source_bucket FROM triage').all();
-  const byBucket = { anomaly_funnel: 0, weekly_green_audit: 0 };
+  const byBucket = { anomaly_funnel: 0, weekly_green_audit: 0, stratified_positive_sample: 0 };
   const byReason = {};
   let pending = 0;
   let annotated = 0;
