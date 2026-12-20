@@ -121,6 +121,10 @@ test('a guardrail breach triggers automatic rollback with native-provider live-m
   const threadId = (await s.req('/sessions', { token: alice, method: 'POST', body: {} })).data.id;
   for (let i = 0; i < 5; i++) await finalTask(s, alice, threadId, `cost-task-${i}`);
 
+  const beforeNextDispatch = await s.req('/admin/ops/overview', { token: admin });
+  assert.equal(beforeNextDispatch.data.policy.mode, 'off');
+  assert.equal(beforeNextDispatch.data.incidents[0].action, 'auto_rollback');
+  assert.equal(beforeNextDispatch.data.incidents[0].snapshot.safety.traces.length, 5);
   const sixth = await s.req('/messages', { token: alice, method: 'POST', body: { threadId, clientMessageId: 'breach-task', text: s.provider.scenario.prompt } });
   assert.equal(sixth.status, 409);
   assert.equal(sixth.data.error, 'CANARY_ROLLED_BACK');
@@ -214,12 +218,14 @@ test('live-model usage produces measured A/B cohort evidence in GET /admin/ab-me
   const metrics = await s.req('/admin/ab-metrics', { token: admin });
   assert.equal(metrics.status, 200);
   assert.equal(metrics.data.status, 'measured', JSON.stringify(metrics.data));
-  assert.equal(metrics.data.guardrails.status, 'measured');
+  assert.equal(metrics.data.guardrails.status, 'insufficient');
+  assert.equal(metrics.data.guardrails.samples, perArm, 'the stable arm cannot pad safety samples');
   assert.equal(metrics.data.evidence.provenance, 'live-ledger');
   assert.equal(metrics.data.evidence.arms[0].users, perArm);
   assert.equal(metrics.data.evidence.arms[1].users, perArm);
   assert.ok(metrics.data.evidence.significance.pValue < 0.05);
-  assert.equal(metrics.data.evidence.canPromote, true);
+  assert.equal(metrics.data.evidence.canPromote, false, 'successive canary cohorts are not a randomized experiment');
+  assert.ok(metrics.data.reasonCodes.includes('NOT_RANDOMIZED_AB'));
 });
 
 test('runShadow obeys native provider contract with isolated identity, staged attachments and shadow_runs telemetry', async (t) => {
@@ -302,7 +308,7 @@ test('runShadow obeys native provider contract with isolated identity, staged at
   };
 
   const firstRollout = await waitShadowTotal(1);
-  assert.deepEqual(firstRollout.shadow, { total: 1, completed: 1, failed: 0, lastErrorCode: null });
+  assert.deepEqual(firstRollout.shadow, { total: 1, live: 0, completed: 1, failed: 0, lastErrorCode: null });
   assert.equal(shadowCalls.length, 1);
   assert.equal(shadowCalls[0].ownerId, `shadow:${aliceId}`);
   assert.notEqual(shadowCalls[0].ownerId, aliceId);
@@ -331,7 +337,7 @@ test('runShadow obeys native provider contract with isolated identity, staged at
   await waitFor(s, alice, session.id, 'shadow-src-2', 'waiting');
 
   const secondRollout = await waitShadowTotal(2);
-  assert.deepEqual(secondRollout.shadow, { total: 2, completed: 1, failed: 1, lastErrorCode: 'NATIVE_SHADOW_TIMEOUT' });
+  assert.deepEqual(secondRollout.shadow, { total: 2, live: 0, completed: 1, failed: 1, lastErrorCode: 'NATIVE_SHADOW_TIMEOUT' });
 });
 
 test('simulated A/B analysis exercises Wilson intervals, permutation significance and ROI without promotion', async (t) => {
@@ -361,4 +367,70 @@ test('simulated A/B analysis exercises Wilson intervals, permutation significanc
   assert.equal(insufficient.data.evidence, null);
   assert.deepEqual(insufficient.data.reasonCodes, ['AB_SAMPLE_UNDERPOWERED']);
   assert.equal((await s.req('/admin/ab-metrics/simulate', { token: await s.login('alice'), method: 'POST', body: {} })).status, 403);
+});
+
+test('operations are admin-only, stale actions fail, and rollback history survives restart', async t => {
+  const s = await setup(t);
+  const admin = await s.login('admin'), ordinary = await s.login('alice');
+  const get = () => s.req('/admin/ops/overview', { token: admin });
+  const act = body => s.req('/admin/ops/release', { token: admin, method: 'POST', body });
+  assert.equal((await s.req('/admin/ops/overview')).status, 401);
+  for (const endpoint of ['overview','trace?id=test','release','incident']) {
+    assert.equal((await s.req('/admin/ops/' + endpoint, { token: ordinary, method: ['release','incident'].includes(endpoint) ? 'POST' : 'GET' })).status, 403);
+  }
+  assert.equal((await get()).data.revision, 0);
+  assert.equal((await act({ action: 'advance', target: 'shadow', revision: 0 })).status, 400);
+  const input = { action: 'advance', target: 'shadow', revision: 0, ownerId: 'impostor', reason: 'qa@example.org' };
+  const writes = await Promise.all([act(input), act(input)]);
+  assert.deepEqual(writes.map(r => r.status).sort(), [200, 409]);
+  assert.equal((await act({ ...input, target: 'canary_5', revision: 1 })).data.code, 'RELEASE_GATE_BLOCKED');
+  assert.equal((await s.req('/admin/rollout', { token: admin, method: 'POST', body: canaryPolicy() })).status, 409);
+  assert.equal((await act({ action: 'rollback', reason: 'qa', revision: 1 })).status, 200);
+  assert.equal((await act({ action: 'rollback', reason: 'qa', revision: 1 })).status, 409);
+  const current = (await get()).data;
+  assert.equal(current.incidents.length, 1);
+  assert.equal(current.history[1].reason, '[REDACTED]');
+  assert.equal(current.history[1].actor, 'admin');
+  assert.equal(current.policy.rollbackEpoch, 1);
+  await s.app.close();
+  const next = createApplication({ dataDir: s.dataDir, provider: replayProvider() });
+  try {
+    await next.listen();
+    const res = await fetch(next.baseUrl + '/admin/ops/overview', { headers: { authorization: 'Bearer ' + admin } });
+    const restarted = await res.json();
+    assert.equal(restarted.revision, 2);
+    assert.deepEqual(restarted.history, current.history);
+    assert.ok(restarted.step.blockers.includes('CANDIDATE_BLOCKED'));
+  } finally { await next.close(); }
+});
+
+test('queued tasks are checked again after rollback and runtime traces omit other users’ text', async t => {
+  const base = replayProvider();
+  const hold = Promise.withResolvers(), entered = Promise.withResolvers();
+  let calls = 0;
+  const provider = { ...base, async generate(args) {
+    calls++;
+    entered.resolve();
+    await hold.promise;
+    return base.generate(args);
+  } };
+  const s = await setup(t, provider);
+  const admin = await s.login('admin'), alice = await s.login('alice');
+  const post = (url, token, body) => s.req(url, { token, method: 'POST', body });
+  await post('/admin/rollout', admin, canaryPolicy());
+  const threadId = (await post('/sessions', alice, {})).data.id;
+  const send = id => post('/messages', alice, { threadId, clientMessageId: id, text: base.scenario.prompt });
+  try {
+    assert.equal((await send('first')).status, 202);
+    await entered.promise;
+    assert.equal((await send('queued')).status, 202);
+    assert.equal((await post('/admin/rollout/rollback', admin, {})).status, 200);
+  } finally { hold.resolve(); }
+  await waitFor(s, alice, threadId, 'queued', 'failed');
+  assert.equal(calls, 1);
+  const overview = (await s.req('/admin/ops/overview', { token: admin })).data;
+  const trace = (await s.req('/admin/ops/trace?id=' + overview.recent[0].traceId, { token: admin })).data;
+  assert.equal(trace.steps[0].error, 'CANARY_ROLLED_BACK');
+  assert.ok(trace.steps[0].spans.length > 0);
+  assert.ok(!JSON.stringify(trace).includes(base.scenario.prompt));
 });

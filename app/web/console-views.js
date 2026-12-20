@@ -226,6 +226,7 @@ export const I18N = {
     'eval.paretoColCost': 'Cost basis',
     'eval.paretoUnavailable': 'Pareto unavailable: {reason}',
     'eval.flywheelEmpty': 'No flywheel counters have been supplied.',
+    'rollout.ops': 'Open operations',
     'rollout.heading': 'Rollout & A/B adoption',
     'rollout.policyHeading': 'Rollout policy',
     'rollout.modeLabel': 'Mode',
@@ -616,6 +617,7 @@ export const I18N = {
     'eval.paretoColCost': '有效成本',
     'eval.paretoUnavailable': 'Pareto 前沿暂不可用：{reason}',
     'eval.flywheelEmpty': '服务端暂未上报飞轮计数。',
+    'rollout.ops': '打开运营台',
     'rollout.heading': '灰度发布与 A/B 采纳',
     'rollout.policyHeading': '灰度策略配置',
     'rollout.modeLabel': '发布模式',
@@ -1378,7 +1380,12 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     if (datalist) {
       datalist.replaceChildren(...versions.map((v) => { const opt = element('option'); opt.value = v.variant || v.version; return opt; }));
     }
-    if ($('rollout-mode')) $('rollout-mode').value = data.mode || 'off';
+    if ($('rollout-mode')) {
+      $('rollout-mode').value = data.mode || 'off';
+      for (const option of $('rollout-mode').options) {
+        option.disabled = option.value === 'full' || (data.gated && option.value !== 'off');
+      }
+    }
     if ($('rollout-weight')) $('rollout-weight').value = String(data.canaryWeightPct ?? 0);
     if ($('rollout-experiment')) $('rollout-experiment').value = data.experimentId || '';
     if ($('rollout-stable')) $('rollout-stable').value = data.stableVersion || versions[0]?.variant || '';

@@ -3,6 +3,8 @@ import { revisionContext, validateRevisionEvidence } from './revision-evidence.m
 
 // Use the same input bytes for review exports, overlap detection and live judging.
 export const judgeInput = (sc) => JSON.stringify({ prompt: sc.prompt, revision: sc.revision,
+  ...(sc.revisions?.length ? { revisions: sc.revisions } : {}),
+  ...(sc.mustRetainAcrossRevisions?.length ? { mustRetainAcrossRevisions: sc.mustRetainAcrossRevisions } : {}),
   attachments: sc.attachments.map((a) => ({ path: a.path, sha256: a.sha256, content: a.content })) });
 
 export function validateRubric(rubric) {
