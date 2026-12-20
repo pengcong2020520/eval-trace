@@ -21,6 +21,9 @@ In the Workbench, users can edit a copy before adopting. The server stores only 
 
 ## Operations trace search
 
+At `/ops#compare`, administrators can compare two imported conversations side by side. `GET /admin/ops/comparisons` pairs matching scenario fingerprints and lead IDs from the latest 50 imports for that account. Each distinct version contributes its first import in that window. Adjacent versions follow import order. Routed experiments stay in the pilot view. The summary uses the first diagnostic attempt and counts L2 flags only for pairs with two valid judgments. Filters narrow the conversation list while the metrics retain the full cohort. A link with `?pair=<second trace ID>#compare` reopens that pair after login.
+
+
 Open `/ops#traces` as an administrator. `GET /admin/ops/traces` returns one summary per decision from the signed-in account’s latest 50 acquisition imports and 200 primary application steps. Filter by platform, version or outcome, then use `GET /admin/ops/trace?id=…` to inspect the selected trace. The index omits prompts, replies and credentials. Imported steps can include `execution.providerCalls` with request offsets, setup time, response header and body durations, HTTP status and completeness. Missing timing data stays unknown.
 
 ## Diagnostics and annotation

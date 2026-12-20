@@ -29,7 +29,7 @@ const fmt = value => value == null ? '—' : new Date(value).toLocaleString('zh-
 const pct = n => n == null ? '—' : Number((n * 100).toFixed(2)) + '%';
 const money = (n, currency) => n == null ? '—' : (currency === 'CNY' ? '¥' : '$') + Number(n.toFixed(4));
 const short = id => id?.slice(0, 10);
-const current = () => ['campaign','pilot','traces','release','incidents'].includes(location.hash.slice(1)) ? location.hash.slice(1)
+const current = () => ['campaign','pilot','compare','traces','release','incidents'].includes(location.hash.slice(1)) ? location.hash.slice(1)
   : data.incidents.some(i => i.state !== 'resolved') ? 'incidents' : data.pilot ? 'pilot' : data.campaign ? 'campaign' : 'release';
 
 function el(name, cls, ...children) {
@@ -147,10 +147,10 @@ function render() {
   $('updated').textContent = '北京时间 ' + fmt(data.at);
   $('pilotTab').hidden = !data.pilot;
   document.querySelector('nav a[href="#release"]').textContent = data.pilot ? '主应用发布' : '灰度与实验';
-  $('title').textContent = { traces:'全链路 Trace', pilot:'获客版本实验', campaign: '线索与对话', release: '发布与实验', incidents: '值班处置' }[view];
-  $('context').textContent = view==='traces' ? '运行观测　/　决策耗时' : ['campaign','pilot'].includes(view) ? '获客智能体　/　模拟批次' :
+  $('title').textContent = { compare:'对话对比', traces:'全链路 Trace', pilot:'获客版本实验', campaign: '线索与对话', release: '发布与实验', incidents: '值班处置' }[view];
+  $('context').textContent = view==='traces' ? '运行观测　/　决策耗时' : ['compare','campaign','pilot'].includes(view) ? '获客智能体　/　模拟批次' :
     data.policy.agentId + '　/　' + (data.mode === 'replay' ? '本地回放' : data.mode);
-  $('content').replaceChildren(...({ campaign, pilot, release, incidents, traces }[view]()));
+  $('content').replaceChildren(...({ campaign, pilot, release, incidents, traces, compare }[view]()));
 }
 const armLabel = arm => arm === 'stable' ? 'A' : 'B';
 const people = { student:'在校生', switcher:'转行咨询', entrant:'入行与问价', curious:'只在平台了解',
@@ -540,7 +540,7 @@ $('refresh').onclick = () => run(refresh);
 window.addEventListener('hashchange', render);
 window.addEventListener('storage', e => { if (!e.key || e.key === tokenKey) location.reload(); });
 setInterval(() => {
-  if (data && !document.hidden && !$('detail').open && !$('action').open && !['campaign','pilot','traces'].includes(current())) run(refresh);
+  if (data && !document.hidden && !$('detail').open && !$('action').open && !['campaign','pilot','compare','traces'].includes(current())) run(refresh);
 }, 60000);
 run(async () => {
   const health = await request('/health');

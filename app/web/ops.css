@@ -161,3 +161,11 @@ body:has(dialog[open]){overflow:hidden}
 .spans progress{accent-color:var(--accent);max-width:36%}
 @media(max-width:1060px){.bar{gap:16px;flex-wrap:wrap}nav{gap:13px;flex-wrap:wrap}}
 @media(max-width:740px){.trace-filters select{flex:1 1 120px}.trace-key{overflow-wrap:anywhere}}
+.paired .grid>.panel{min-width:0}
+.paired select{max-width:100%}
+.paired select[aria-label="选择用户"]{flex:1;min-width:min(210px,100%)}
+.paired .chat p{overflow-wrap:anywhere}
+.paired .grid>.panel:first-child .chat.ai p{background:#e8effb;color:#213b66}
+.paired .panel>.inline+.muted{margin-top:12px}
+.paired .stat strong{font-size:clamp(18px,1.65vw,24px)}
+@media(max-width:600px){.paired .stat strong{font-size:16px;line-height:1.55}.paired select{flex-grow:1}}

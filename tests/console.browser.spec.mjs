@@ -749,3 +749,28 @@ test('acquisition pilots link simulation arms to chat, grounded judge evidence a
     expect(errors).toEqual([]);
   } finally { await app.close(); await rm(dataDir,{recursive:true,force:true}); }
 });
+
+test('paired conversations preserve the selected trace, filters and both speakers',async ({page})=>{
+  const dataDir=await mkdtemp(path.join(tmpdir(),'eval-trace-pair-'));
+  const app=createApplication({dataDir,provider:createReplayProvider({catalogue:loadVersionedCatalogue()})});
+  try {
+    await app.listen();
+    const pairs=['student','entrant'].map((scenario,i)=>({scenario,platform:'douyin',
+      before:{trace:'old'+i,version:'0.4.1',opening:true,elapsed:[7100],l1:true,l2:true},
+      after:{trace:'new'+i,version:'0.4.2',opening:false,elapsed:[3100],l1:!i,l2:null}}));
+    await page.route('**/admin/ops/comparisons',route=>route.fulfill({json:{groups:[{before:'0.4.1',after:'0.4.2',pairs}]}}));
+    await page.route('**/admin/ops/trace?*',route=>route.fulfill({json:{
+      steps:[],messages:[{role:'user',text:'我想试听'},{role:'ai',text:new URL(route.request().url()).searchParams.get('id')}]
+    }}));
+    await page.goto(app.baseUrl+'/ops?pair=new1#compare');
+    await page.locator('#demo').click();
+    await expect(page.locator('.paired .chat.ai p')).toHaveText(['old1','new1']);
+    await expect(page.locator('.paired .chat.user p')).toHaveText(['我想试听','我想试听']);
+    await page.getByRole('button',{name:'上一位'}).click();
+    await expect(page.locator('.paired .chat.ai p')).toHaveText(['old0','new0']);
+    await page.getByLabel('筛选对话').selectOption({label:'L1 失败'});
+    await expect(page.locator('.paired .chat.ai p')).toHaveText(['old1','new1']);
+    await expect(page.getByRole('button',{name:'下一位'})).toBeDisabled();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  } finally {await app.close();await rm(dataDir,{recursive:true,force:true});}
+});
