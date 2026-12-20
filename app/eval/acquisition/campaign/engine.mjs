@@ -27,7 +27,7 @@ export function makeAgentScenario({ lead, sources, observed, campaign, now }) {
 }
 
 /** 四个真实操作者运行环境消费各自队列；只有本轮实际回执可以生成下一个任务。 */
-export async function executeCampaign({ ledger, world, client, campaign, targets, decide = runDecision, onProgress = () => {}, maxTurnsPerLead = 8, maxTurns = 48 }) {
+export async function executeCampaign({ ledger, world, client, campaign, targets, routing = null, mirror = null, decide = runDecision, onProgress = () => {}, maxTurnsPerLead = 8, maxTurns = 48 }) {
   let totalTurns = 0;
   const horizon = Date.parse(world.now()) + 28 * 86400000;
   async function work(slot) {
@@ -38,9 +38,13 @@ export async function executeCampaign({ ledger, world, client, campaign, targets
       totalTurns++;
       let result, startedEvent;
       try {
+        const exposure = routing?.assignments.find(row => row.leadId === lead.id);
+        if (routing && (!exposure || exposure.version !== targets[slot].metadata.agentVersion ||
+            exposure.hash !== targets[slot].metadata.packageHash)) throw new Error('ACQUISITION_TARGET_MISMATCH');
         if (!lead.thread_id) { lead.thread_id = (await targets[slot].client.createSession('lead-acquisition')).id; ledger.setThread(lead.id, lead.thread_id); }
         const observed = await client.observe(lead.id), scenario = makeAgentScenario({ lead, sources: ledger.sources(lead.id), observed, campaign, now: world.now() });
-        startedEvent = ledger.event('agent.started', lead.id, world.now(), { jobId: job.id, slot, threadId: lead.thread_id, inputSha256: digest(scenario.input), trigger: job.reason });
+        startedEvent = ledger.event('agent.started', lead.id, world.now(), { jobId: job.id, slot, threadId: lead.thread_id, inputSha256: digest(scenario.input), trigger: job.reason, ...(exposure ? { exposure } : {}) });
+        if (mirror && previous.length === 0) mirror(scenario, startedEvent);
         result = await decide(targets[slot], { id: lead.thread_id }, scenario);
         const decision = result.artifact?.decision;
         const decidedEvent = ledger.event('agent.decided', lead.id, world.now(), { jobId: job.id, nativeTaskId: result.execution?.taskId || null,

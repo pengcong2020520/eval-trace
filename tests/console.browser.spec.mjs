@@ -710,3 +710,42 @@ test('operations separates simulation from release, records rollback and blocks 
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test('acquisition pilots link simulation arms to chat, grounded judge evidence and trace events', async ({page}) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(),'eval-trace-pilot-'));
+  const app = createApplication({dataDir, provider:createReplayProvider({catalogue:loadVersionedCatalogue()})});
+  const errors = [];
+  page.on('pageerror',err => errors.push(err.message));
+  try {
+    await app.listen();
+    const run = {id:'test-run',stage:'ab_50_50',batch:3}, lead = {arm:'candidate',version:'0.4.2',
+      platform:'douyin',traceId:'test',turns:1,intents:{},regressions:[],scenario:'student',attempts:1};
+    const tally = {users:1,journeys:1,l1:1,decisions:1,passedTurns:1,warnings:0,judged:1,unavailable:0,pending:0,
+      disagreements:0,comparable:0,joined:0,delivered:0,stopped:0,handedOff:0,timed:1,replied:1};
+    await page.route('**/admin/ops/overview*',route => route.fulfill({json:{
+      incidents:[],runs:[run],campaign:{id:run.id,version:lead.version,leads:[lead]},
+      pilot:{experiment:'simulation-test',model:'fixture',stable:'0.4.1',candidate:'0.4.2',summary:tally, traffic:tally,
+        batches:[{...run,runId:run.id,candidate:1,stable:0}],ab:{design:{baselineRate:0.45,mde:0.1},arms:[],required:392},
+        stability:[],issues:[]}}}));
+    await page.route('**/admin/ops/trace*',route => route.fulfill({json:{...lead,
+      events:[{id:'event-2',kind:'agent.decided'}], messages:[{role:'user',text:'我想了解课程'},{role:'ai',text:'欢迎试听'}],
+      steps:[],diagnostics:[{model:'fixture',criteria:[{id:'grounded-communication',score:1,reason:'相关',
+        evidenceQuotes:['欢迎试听'],uncertainties:[],refs:['event-2']}]}]}}));
+    await page.goto(app.baseUrl+'/ops#pilot');
+    await page.locator('#demo').click();
+    await expect(page.getByText('获客版本实验')).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole('button',{name:/第 3 批/}).click();
+    await page.getByRole('button',{name:'A 组'}).click();
+    await expect(page.getByText('这个筛选条件下没有线索。')).toBeVisible();
+    await page.getByRole('button',{name:'B 组'}).click();
+    await page.getByRole('button',{name:/查看对话/}).click();
+    await expect(page.locator('.chat.user')).toContainText('我想了解课程');
+    await expect(page.locator('.chat.ai')).toContainText('欢迎试听');
+    await page.locator('#traceNav').getByText('L2 初评').click();
+    await expect(page.locator('blockquote')).toContainText('欢迎试听');
+    await page.getByRole('button',{name:'定位 event-2'}).click();
+    await expect(page.locator('.timeline li.active')).toContainText('完成决策');
+    expect(errors).toEqual([]);
+  } finally { await app.close(); await rm(dataDir,{recursive:true,force:true}); }
+});

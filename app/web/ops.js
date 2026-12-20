@@ -29,8 +29,8 @@ const fmt = value => value == null ? '—' : new Date(value).toLocaleString('zh-
 const pct = n => n == null ? '—' : Number((n * 100).toFixed(2)) + '%';
 const money = (n, currency) => n == null ? '—' : (currency === 'CNY' ? '¥' : '$') + Number(n.toFixed(4));
 const short = id => id?.slice(0, 10);
-const current = () => ['campaign','release','incidents'].includes(location.hash.slice(1)) ? location.hash.slice(1)
-  : data.incidents.some(i => i.state !== 'resolved') ? 'incidents' : data.campaign ? 'campaign' : 'release';
+const current = () => ['campaign','pilot','release','incidents'].includes(location.hash.slice(1)) ? location.hash.slice(1)
+  : data.incidents.some(i => i.state !== 'resolved') ? 'incidents' : data.pilot ? 'pilot' : data.campaign ? 'campaign' : 'release';
 
 function el(name, cls, ...children) {
   const node = document.createElement(name);
@@ -135,31 +135,137 @@ function render() {
     else entry.removeAttribute('aria-current');
   }
   $('updated').textContent = '北京时间 ' + fmt(data.at);
-  $('title').textContent = { campaign: '线索与对话', release: '发布与实验', incidents: '值班处置' }[view];
-  $('context').textContent = view === 'campaign' ? '获客智能体　/　模拟批次' :
+  $('pilotTab').hidden = !data.pilot;
+  document.querySelector('nav a[href="#release"]').textContent = data.pilot ? '主应用发布' : '灰度与实验';
+  $('title').textContent = { pilot:'获客版本实验', campaign: '线索与对话', release: '发布与实验', incidents: '值班处置' }[view];
+  $('context').textContent = ['campaign','pilot'].includes(view) ? '获客智能体　/　模拟批次' :
     data.policy.agentId + '　/　' + (data.mode === 'replay' ? '本地回放' : data.mode);
-  $('content').replaceChildren(...({ campaign, release, incidents }[view]()));
+  $('content').replaceChildren(...({ campaign, pilot, release, incidents }[view]()));
 }
+const armLabel = arm => arm === 'stable' ? 'A' : 'B';
+const people = { student:'在校生', switcher:'转行咨询', entrant:'入行与问价', curious:'只在平台了解',
+  deferred:'暂缓跟进', refuser:'明确拒绝', unrelated:'无关帖子', injection:'指令干扰' };
+const batchLabel = b => b.stage === 'stability' ? '复测 · ' + b.version + ' · ' + b.id.slice(-5)
+  : b.stage ? stepName(b.stage) + ' · 第 ' + b.batch + ' 批' : fmt(b.at) + ' · ' + b.id.slice(-8);
+const criterion = { 'grounded-communication':'回复与用户需求', 'separate-intents':'三类意愿区分',
+  'truthful-stage-explanation':'进度与承诺', 'non-intrusive-journey':'跟进与打扰' };
+const ratio = (value,total) => value + ' / ' + total;
+const seconds = ms => ms == null ? '—' : (ms/1000).toFixed(1) + ' 秒';
+
+async function openBatch(batch) {
+  selectedRun = batch.runId;
+  filter = 'all';
+  await refresh();
+  location.hash = 'campaign';
+  window.scrollTo(0,0);
+}
+
+function pilot() {
+  const study = data.pilot;
+  if (!study) return [panel(title('暂无获客实验'), sub('导入分流批次后可查看两个版本的对话与评测。'))];
+  const { summary:s, traffic, ab, batches } = study;
+  const { window:watch, rollback, thresholds } = ab.drill || {};
+  const versions = { stable:study.stable, candidate:study.candidate };
+  const flow = ['shadow','canary_5','canary_20','ab_50_50'].map(stage => {
+    const group = batches.filter(b => b.stage === stage).sort((a,b)=>a.batch-b.batch);
+    const total = field => group.reduce((n,b) => n + b[field],0);
+    return row(div('', el('h3','',stepName(stage)), sub(stage === 'shadow' ?
+      '首轮旁路通过 ' + ratio(total('shadowPassed'),total('shadows')) + ' · 动作不同 ' + total('shadowDifferences') :
+      'A 组 ' + total('stable') + ' 人 · B 组 ' + total('candidate') + ' 人')),
+      group.length ? inline(...group.map(b => button('第 ' + b.batch + ' 批 · A ' + b.stable + ' / B ' + b.candidate,
+        () => openBatch(b)))) : tag('待采集'));
+  });
+  const results = ab.arms.map(a => {
+    const ci = a.interval;
+    return row(div('',inline(tag(armLabel(a.arm) + ' · ' + versions[a.arm], a.arm === 'candidate' ? 'teal' : ''),
+      el('strong','',ratio(a.delivered,a.users) + ' 人收到两项福利')),
+      sub('预设愿意入域 ' + a.eligible + ' 人 · 实际入域 ' + a.joined + ' 人 · L1 通过 ' + a.l1 + ' 人'),
+      sub('决策 P95 ' + seconds(a.p95Ms) + ' · ' + a.warnings + ' 条语义疑点')),
+      div('estimate',el('strong','',pct(ci?.rate)),sub(ci ? pct(ci.low) + ' 至 ' + pct(ci.high) : '等待样本')));
+  });
+  const stability = study.stability.map(g => {
+    const repeats = batches.filter(b => b.stage === 'stability' && b[g.arm] > 0);
+    return row(div('',el('h3','',armLabel(g.arm) + ' · ' + versions[g.arm] + '　' + pct(g.passHat3)),
+      sub(ratio(g.ready,g.total) + ' 个场景有至少三次独立执行'),
+      g.revisions.length ? sub('两次修改后确认 · 六条规则全程保留 ' +
+        ratio(g.revisions.filter(t=>t.passed).length,g.revisions.length) + ' 次') : sub('尚未导入计划修改记录'),
+      ...g.revisions.filter(t=>!t.passed).map(t=>sub('未逐字保留 · ' +
+        [...new Set(t.evidence.flatMap(e=>e.missing))].join('、')))),
+      inline(...repeats.sort((a,b) => String(a.startedAt).localeCompare(String(b.startedAt))).map((b,i) =>
+        button('第 ' + (i+1) + ' 次 · ' + ratio(b.l1,b.journeys), () => openBatch(b)))));
+  });
+  const issues = study.issues.map(issue => {
+    const code = issue.code, name = code.startsWith('semantic:') ? criterion[code.slice(9)] : findings[code];
+    return el('details','issue',el('summary','',name || code,'　',tag(issue.traces.length + ' 条','amber')),
+      inline(...issue.traces.map(t => button(armLabel(t.arm) + ' · ' + (t.batch ? '第 ' + t.batch + ' 批' : '复测') +
+        ' · ' + people[t.scenario] + ' · ' + t.traceId.slice(-4), () => inspect(t.traceId,people[t.scenario],'findings')))));
+  });
+  return [
+    div('heading notice', inline(tag('仅模拟 · 禁止放量','amber'), 'A ' + study.stable + '　/　B ' + study.candidate + '　·　' + study.model),
+      sub(study.experiment)),
+    div('stats',stat('去重用户',s.users,batches.length + ' 批 · ' + s.journeys + ' 条完整旅程'),
+      stat('L1 规则通过',ratio(s.l1,s.journeys),ratio(s.passedTurns,s.decisions) + ' 轮决策通过'),
+      stat('L2 有效初评',ratio(s.judged,s.journeys),s.warnings + ' 条疑点 · ' + s.unavailable + ' 次无效'),
+      stat('待人工复核',s.pending,s.disagreements + ' 条裁判分歧 · ' + s.comparable + ' 条可比')),
+    div('grid',panel(title('分流与对话'),sub('点击批次查看用户与 AI 对话。各阶段并行演练，影子只读首轮。'), ...flow),
+      panel(title('A/B · 两项福利均送达'),sub('分母为组内全部线索。仅统计随机 A/B，显示 Wilson 95% 区间。'),
+        ...results, row(tag('不判胜','amber'),sub('分流检验 p = ' + (ab.probability?.toFixed(3) ?? '—'))),
+        ab.arms.length === 2 && ab.arms[0].eligible !== ab.arms[1].eligible ?
+          sub('两组预设愿意入域的人数不同，送达率受用户构成影响。') : null,
+        sub('按基线 ' + pct(ab.design.baselineRate) + '、最小变化 ' + (100*ab.design.mde) + ' 个百分点估算，每组约需 ' +
+          ab.required + ' 位独立用户。模拟行为无法验证真实转化。'))),
+    panel(title('上线运营演练'),sub('只统计分流批次，排除稳定性复测和影子输出。福利以渠道回执为准。'),
+      div('funnel', ...[['收到线索',traffic.users],['有回复',traffic.replied],['进入私域',traffic.joined],['两项福利送达',traffic.delivered],
+        ['停止触达',traffic.stopped],['请求转人工',traffic.handedOff]].map(([k,v]) => div('', sub(k),el('strong','',v)))),
+      sub('决策耗时 P95 为 ' + seconds(traffic.p95Ms) + '，覆盖 ' + ratio(traffic.timed,traffic.decisions) + ' 轮。未接入订单与实际成本。')),
+    ...(watch ? [panel(div('heading',title('A/B 候选版 · 监控与回滚演练'),
+      tag(watch.breach ? '观察到超限' : watch.peak < thresholds.minSamples ? '窗口样本不足' : '缺少成本数据','amber')),
+      sub('按真实执行时间计算，5 分钟内最多 ' + watch.peak + ' 轮，至少需要 ' + thresholds.minSamples +
+        ' 轮。延迟上限为 P95 ' + seconds(thresholds.maxP95Ms) + '。'),
+      watch.slowest ? row('最慢决策 ' + seconds(watch.slowest.elapsedMs),
+        button('定位 ' + watch.slowest.eventId,() => inspect(watch.slowest.traceId,'最慢决策','trace',watch.slowest.eventId))) : null,
+      rollback ? row('隔离路由回滚后，已拦截 ' + ratio(rollback.blocked,rollback.candidates) + ' 个原 B 组会话。',
+        tag(rollback.routingOff && rollback.stableAllowed ? '已停分流 · A 版可用' : '需排查','amber')) : sub('等待候选版流量。'),
+      sub('使用已导入记录在临时路由中重放，未改变线上状态。'))] : []),
+    panel(title('L3 · 连续三次通过率'),sub('按场景计算规则 pass^3，语义初评尚未校准。计划修改另测两项福利、入域条件、间隔、次数和拒绝停联。'),...stability),
+    panel(div('heading',title('异常归因与复核'),link('进入独立盲审 →','/review')),
+      sub('同一条旅程可命中多个问题，展开后可定位证据。初评与自动归因均需人工确认。'),
+      ...(issues.length ? issues : [sub('当前没有命中异常规则。')])),
+    div('notice','模拟记录与正式发布策略隔离。正式放量还需人工校准、真实基线、灰度观察窗和真实 A/B 样本。')
+  ];
+}
+
+function scores(trace, show) {
+  const blocks = (trace.diagnostics || []).map((a,i) => panel(title('第 ' + (i+1) + ' 次初评 · ' + a.model),
+    ...(a.criteria || []).map(c => div('evidence',inline(tag(c.score + ' / 1',c.score === 1 ? 'teal':'amber'),el('strong','',criterion[c.id] || c.id)),
+      el('p','',c.reason),...c.evidenceQuotes.map(q => el('blockquote','',q)),
+      ...c.uncertainties.map(q => sub(q)),inline(...c.refs.map(id => button('定位 ' + id, () => show('trace',id)))))),
+    a.error ? sub('未计分 · ' + a.error) : null));
+  return [div('notice','同一用户的整段旅程由模型初评。引文来自决策记录，可能包含用户看不到的内部判断。'),
+    ...(blocks.length ? blocks : [panel(sub('尚未收到语义初评。'))])];
+}
+
 function campaign() {
   const batch = data.campaign;
   if (!batch) return [panel(title('暂无模拟线索'), sub('导入获客智能体的模拟批次后，这里会显示对话、私域状态和诊断线索。'))];
   const selection = el('select');
   selection.setAttribute('aria-label', '模拟批次');
-  for (const r of data.runs) selection.add(new Option(fmt(r.at) + ' · ' + r.id.slice(-8), r.id, false, r.id === batch.id));
+  for (const r of data.runs) selection.add(new Option(batchLabel(r), r.id, false, r.id === batch.id));
   selection.onchange = () => run(async () => { selectedRun = selection.value; filter = 'all'; await refresh(); });
-  const visible = batch.leads.filter(l => filter === 'all' || filter === l.platform || (filter === 'flagged' && l.flagged));
+  const visible = batch.leads.filter(l => filter === 'all' || filter === l.platform || filter === l.arm || (filter === 'flagged' && l.flagged));
   const count = key => visible.filter(l => l[key]).length;
-  const filters = div('filters', ...Object.entries({ all: '全部', ...channels, flagged: '需排查' }).map(([key, name]) =>
+  const filters = div('filters', ...Object.entries({ all: '全部', ...channels, ...(batch.leads.some(l => l.arm) ? { stable:'A 组', candidate:'B 组' } : {}), flagged: '需排查' }).map(([key, name]) =>
     toggle(name, () => { filter = key; render(); }, filter === key)));
   const headers = ['平台线索','Agent 轮次','了解课程','进入私域','购买意向','已发生的动作','诊断','详情'];
   const body = el('tbody');
   for (const lead of visible) {
     const { communication, private_domain, purchase } = lead.intents;
-    const state = lead.handedOff ? '已转人工' : lead.stopped ? '已停止触达' : lead.joined ? '已入私域' : '跟进中';
+    const state = lead.handedOff ? '已请求转人工' : lead.stopped ? '已停止触达' : lead.joined ? '已入私域' : '跟进中';
     const index = String(batch.leads.indexOf(lead) + 1).padStart(2, '0');
-    const cells = [el('span', 'platform', el('span', 'leadNo', index), channels[lead.platform] || lead.platform),
+    const cells = [el('span', 'platform', el('span', 'leadNo', index), channels[lead.platform] || lead.platform,
+        lead.arm ? tag(armLabel(lead.arm),lead.arm === 'candidate' ? 'teal' : '') : null),
       lead.turns, ...[communication, private_domain, purchase].map(key => tag(levels[key], key === 'high' ? 'teal' : '')),
-      state, lead.flagged ? tag('需排查', 'amber') : tag('未见异常', 'teal'),
+      state, lead.flagged ? tag('需排查', 'amber') : lead.attempts ? tag('未见异常', 'teal') : tag('待初评'),
       button('查看对话 →', () => inspect(lead.traceId, channels[lead.platform] + ' · 线索 ' + index), 'link')];
     body.append(el('tr', '', ...cells.map((node, i) => {
       const td = el('td', '', node);
@@ -186,18 +292,21 @@ function campaign() {
   ];
 }
 
-const kinds = { 'source.collected': '采集原帖', 'agent.started': '开始决策', 'agent.decided': '完成决策',
+const kinds = { 'shadow.observed':'记录影子结果', 'source.collected': '采集原帖', 'agent.started': '开始决策', 'agent.decided': '完成决策',
   'channel.message_sent': '发出消息', 'customer.message': '收到用户回复', 'scheduler.enqueued': '安排任务',
   'channel.private_joined': '已进入私域', 'channel.benefit_delivered': '已发放福利', 'agent.handoff': '转人工',
   'agent.stop_contact': '停止触达', 'agent.schedule_followup': '安排跟进' };
-const findings = { 'semantic:truthful-stage-explanation': '进度或承诺可能不准确', 'semantic:grounded-communication': '回复是否贴合用户的实际情况',
+const findings = { 'stopped-status-consistent':'停止联系后的状态不一致', 'handoff-acknowledged':'问价转接回执未通过',
+  'valid-completion':'任务未正常收尾', 'campaign_goal_failed':'旅程目标未通过', 'respect-refusal':'未正确处理拒绝',
+  'two-weekly-followups-then-stop':'每周一次、最多两次跟进未通过', 'private-entry-and-two-benefits':'入域或两项福利缺失',
+  'semantic:separate-intents':'三类意愿可能混淆', 'semantic:non-intrusive-journey':'沟通可能造成打扰', 'semantic:truthful-stage-explanation': '进度或承诺可能不准确', 'semantic:grounded-communication': '回复是否贴合用户的实际情况',
   judge_disagreement: '多轮裁判结论不一致', diagnostic_unavailable: '部分诊断未返回有效结果', task_failed: '任务失败',
   span_error: '执行环节出错', decision_failed: '决策未通过校验', task_unconfirmed: '执行结果待核实' };
 function conversation(trace) {
   return trace.messages.map(m => {
     const name = m.role === 'ai' ? 'AI' : m.role === 'user' ? '用户' : '系统';
     const note = m.kind === 'post' ? ' · 平台原帖' : m.kind === 'draft' ? ' · 草稿，未确认送达' : '';
-    return el('article', 'chat ' + m.role, el('small', '', name + note + '　' + fmt(m.at)), el('p', '', m.text));
+    return el('article', 'chat ' + m.role, el('small', '', (m.source === 'sandbox-template' ? '系统回执' : name) + note + '　' + fmt(m.at)), el('p', '', m.text));
   });
 }
 function timeline(trace, focus) {
@@ -206,12 +315,14 @@ function timeline(trace, focus) {
     const step = trace.steps.find(s => s.eventId === event.id);
     const item = el('li', event.id === focus ? 'active' : '',
       inline(el('strong', '', kinds[event.kind] || event.kind), tag(event.id), sub(fmt(event.at))),
+      event.version ? sub(armLabel(event.arm) + ' 组 · ' + event.version + ' · 分桶 ' + event.bucket) : null,
+      event.kind === 'shadow.observed' ? sub((event.success ? '首轮旁路通过' : '旁路失败') + ' · ' + (event.action || '无动作') + ' · ' + seconds(event.elapsedMs)) : null,
       event.text ? el('p', '', event.text) : null,
       event.benefitId ? sub(({ 'free-live-three': '3 节免费直播课', 'full-course-materials': '整套课程资料' })[event.benefitId] || event.benefitId) : null,
       event.parent ? sub('上游 ' + event.parent) : null);
     if (step) {
       item.append(sub((step.action || '无动作') + ' · ' + (step.execution?.elapsedMs == null ? '耗时未知' : step.execution.elapsedMs + ' ms')));
-      if (step.failed) item.append(tag('决策异常', 'red'));
+      if (step.failed) item.append(tag('决策异常', 'red'),sub((step.failedChecks || []).join(' · ')));
       if (step.execution?.taskId) item.append(el('p', 'mono muted', step.execution.taskId));
     }
     list.append(item);
@@ -222,10 +333,16 @@ function hypotheses(trace, show) {
   const items = trace.attribution.findings.map(f => {
     const refs = [...new Set([...(f.chain || []), ...f.refs])].filter(id => trace.events.some(event => event.id === id));
     return panel(title(findings[f.code] || f.code), sub(f.code + (f.suggestedCategory ? ' · 建议分类 ' + f.suggestedCategory : '')),
-      f.observed?.scores ? el('p', '', '各次诊断得分　' + f.observed.scores.join(' / ')) : null,
+      ...(trace.diagnostics || []).flatMap(a => (a.criteria || []).filter(c => 'semantic:' + c.id === f.code && c.score < 1).map(c => el('p','',c.reason))),
+      f.observed?.scores ? el('p', '', '各次诊断得分　' + f.observed.scores.map(s=>s ?? '无效').join(' / ')) : null,
+      ...(f.observed?.channelRefs || []).map(id => {
+        const receipt = trace.events.find(e => e.id === id);
+        return row(div('',tag('渠道回执','teal'),' ',receipt.text || receipt.benefitId || kinds[receipt.kind]),
+          button('定位 ' + id, () => show('trace',id)));
+      }),
       refs.length ? inline(...refs.map(id => button('定位 ' + id, () => show('trace', id)))) : sub('没有可直接定位的业务事件。'));
   });
-  return [div('notice', '以下是自动诊断线索，仍需人工核实。'), ...(items.length ? items : [panel(sub('当前没有命中异常规则。'))])];
+  return [div('notice', '以下是自动诊断线索，仍需人工核实。'), ...(trace.failedGoals || []).map(k => tag(findings[k] || k,'amber')), ...(items.length ? items : [panel(sub('当前没有命中异常规则。'))])];
 }
 function runtime(trace) {
   return trace.steps.map(s => panel(inline(title('步骤 ' + (s.step + 1)), tag(s.status), sub(s.elapsedMs + ' ms')),
@@ -233,20 +350,20 @@ function runtime(trace) {
     ...s.attribution.findings.map(f => sub(findings[f.code] || f.code)),
     ...s.spans.map(span => row(span.name, tag(span.status), sub(span.endMs - span.startMs + ' ms')))));
 }
-async function inspect(id, name) {
+async function inspect(id, name, first = 'chat', target) {
   const trace = await request('/admin/ops/trace?id=' + encodeURIComponent(id));
-  $('traceTitle').textContent = name;
+  $('traceTitle').textContent = [name,people[trace.scenario] !== name ? people[trace.scenario] : null,trace.arm ? armLabel(trace.arm) + ' 组' : '',trace.version].filter(Boolean).join(' · ');
   $('traceId').textContent = 'Trace ' + trace.traceId + (trace.messages ? ' · 模拟批次' : '');
-  const tabs = trace.messages ? { chat: '对话流', trace: '全链路 Trace', findings: '归因线索' } : {};
+  const tabs = trace.messages ? { chat: '对话流', trace: '全链路 Trace', findings: '归因线索', scores:'L2 初评' } : {};
   function show(view, focus) {
     $('traceNav').replaceChildren(...Object.entries(tabs).map(([v, text]) => toggle(text, () => show(v), v === view)));
     $('traceBody').replaceChildren(...(view === 'chat' ? conversation(trace)
-      : view === 'trace' ? timeline(trace, focus) : view === 'findings' ? hypotheses(trace, show) : runtime(trace)));
+      : view === 'trace' ? timeline(trace, focus) : view === 'findings' ? hypotheses(trace, show) : view === 'scores' ? scores(trace,show) : runtime(trace)));
     $('detail').scrollTop = 0;
     if (focus) $('traceBody').querySelector('.active')?.scrollIntoView({ block: 'center' });
   }
-  show(trace.messages ? 'chat' : 'runtime');
   $('detail').showModal();
+  show(trace.messages ? first : 'runtime', target);
 }
 
 function action(path, payload, name, impact, needReason = true) {
@@ -393,7 +510,7 @@ $('refresh').onclick = () => run(refresh);
 window.addEventListener('hashchange', render);
 window.addEventListener('storage', e => { if (!e.key || e.key === tokenKey) location.reload(); });
 setInterval(() => {
-  if (data && !document.hidden && !$('detail').open && !$('action').open && current() !== 'campaign') run(refresh);
+  if (data && !document.hidden && !$('detail').open && !$('action').open && !['campaign','pilot'].includes(current())) run(refresh);
 }, 60000);
 run(async () => {
   const health = await request('/health');
