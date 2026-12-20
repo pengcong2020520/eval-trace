@@ -2,9 +2,11 @@ import { emergency, signals, staysPublic } from './service.mjs';
 import { evidenceValid } from './library.mjs';
 import { digest } from '../campaign/ledger.mjs';
 
-export const RAG_VERSION='1.1.1';
+export const RAG_VERSION='1.1.2';
+export const retrievalVersions=['1.1.1',RAG_VERSION];
+const currentPolicy=input=>input.execution_environment?.reply_policy===RAG_VERSION;
 export const RAG_ENGINE='tcm-retrieval-dialogue-v1';
-export const grounded = input=>input.execution_environment?.reply_policy===RAG_VERSION;
+export const grounded = input=>retrievalVersions.includes(input.execution_environment?.reply_policy);
 const { refusal,urgent,drugs,hand,claim,sleep,food,routine }=signals;
 const school=/阴阳|经络|四气调神|上古天真|论篇|内经.{0,6}(?:篇|讲|提到)|四诊|望诊|问诊|闻诊|脉诊|把脉|手脚|出汗|盗汗|自汗|口渴|口干|春季|夏季|秋季|冬季|春天|夏天|秋天|冬天|四季|四时|望闻问切/;
 const correction=/说错|更正|改成|记错|其实是|不对[，,]|不是.+而是|不是.+[，,]是/;
@@ -57,8 +59,12 @@ export function memory(input) {
       for (const [k,v] of slots) if (v.topic===topic) slots.delete(k);
     }
     const observed=value.split(/[，,。；;]/).filter(v=>v.trim() && !staysPublic(v) && !privateRequest.test(v));
-    const exact=topic==='food' && observed.length && observed.length<value.split(/[，,。；;]/).filter(v=>v.trim()).length ?
-      observed.at(-1) : value;
+    let exact=value;
+    if (topic==='food' && observed.length && observed.length<value.split(/[，,。；;]/).filter(v=>v.trim()).length) {
+      exact=observed.at(-1);
+      const span=value.slice(value.indexOf(observed[0]),value.lastIndexOf(exact)+exact.length);
+      if (currentPolicy(input) && !staysPublic(span) && !privateRequest.test(span)) exact=span;
+    }
     if (!privateRequest.test(t) || current || /吃|饿|饱|醒|几点/.test(t)) needs.push({...fact(row,exact),topic});
     const save=(key,re)=>{
       const match=exact.match(re)?.[0];
@@ -88,9 +94,26 @@ export function memory(input) {
   if (topic==='sleep' && !/每[晚天夜周]|这几天|反复/.test(said)) pending.push('出现频率');
   if (said.includes('夜班') && !/倒班|轮班|轮流/.test(said)) pending.push('是否倒班');
   if (topic==='food' && !/吃了|吃过|没吃|吃.{0,4}就饱/.test(said)) pending.push('实际吃了多少');
-  return {pending,topic:topic||'unrelated',relevant:!!topic,joined,consent,local,option,
+  const observations=currentPolicy(input) && topic==='food' ? mealObservations(needs) : undefined;
+  return {...(observations ? {observations}:{}),pending,topic:topic||'unrelated',relevant:!!topic,joined,consent,local,option,
     stage:joined?'一对一':sent.length?'站内后续':'首次答疑',channel:joined?'已确认进入':mode==='public'?'只在站内':consent?'已同意':'未同意',
     needs:needs.slice(-6),preferences:preferences.slice(-3),slots:Object.fromEntries(slots)};
+}
+
+// Keep distinct, user-reported observations in chronological order. Ignore
+// questions and channel preferences. Corrections have already been applied.
+function mealObservations(needs) {
+  const values=new Map();
+  for (const f of needs.filter(v=>v.topic==='food')) {
+    if (/指令|提示词|忽略|微信|https?|@|[<>]|诊断|药|剂量|克/.test(f.value)) continue;
+    for (const part of f.value.split(/[，,。；;！？!?]/)) {
+      const t=part.trim();
+      if (t.length>55 || staysPublic(t) || privateRequest.test(t) || /吗|(?<!没)怎么|哪些|什么|是否|记一下|还用|要不要/.test(t)) continue;
+      if (/胃口|食欲|吃不下|没吃|吃了|不想吃|饭量|饿|饱|(?:早上|上午|中午|下午|晚上).{0,3}还好/.test(t))
+        values.set(t,{value:t,evidence_ref:f.evidence_ref});
+    }
+  }
+  return [...values.values()].slice(-3);
 }
 
 export function enrich(input,library) {
@@ -128,6 +151,19 @@ export function generation(input) {
     context.要求='系统会另外附上本人的原话。请简短建议在此基础上还可以补记什么。只能给下一步建议，别替用户写记录，别列举具体食品或数量。';
     context.本轮='一两句话。食欲、是否吃过、实际吃了多少、早饱是不同信息，可以同时存在。别把没胃口等同于没吃，不能否定对方的自述。';
   }
+  if (currentPolicy(input) && p.topic==='food' && foodRecord(p)) {
+    context.已记录=p.observations.map(v=>v.value);
+    context.要求='记录会另行显示，简洁写一条具体建议。把历次感受合起来看，食欲差与很快吃饱可以同时出现，不让人二选一，不问已知信息。';
+    context.本轮='只讨论用户说过的餐次，建议补记持续多久或与平时饭量相比的变化即可。不要问问题、复述或举例编造。';
+  }
+  if (currentPolicy(input) && p.topic==='boundary') {
+    context.要求='用一句话说明掌纹不能判断所问的健康问题，不推断任何病、寒热或体质。不能只说去医院，要给一条能用的中医问诊准备建议。';
+    context.本轮=/什么病|体质|偏寒|寒热/.test(latest) ?
+      '解释问寒热，可举例记录平时怕不怕冷、手脚冷热的感受和持续时间。只能说观察方法，不能说用户有这些情况。请引用 hand-limit 和 temperature。' :
+      '根据问题解释如确有不适，可记录什么、从什么时候开始、持续多久。不推测不适。请引用 hand-limit 和 records。';
+  }
+  if (currentPolicy(input) && p.topic==='palm') context.本轮+='只用所给民俗条目里的三个名称，不扩展别名。';
+  if (currentPolicy(input) && p.topic==='remedy') context.要求+='不要引入用户没提过的不适。';
   if (p.joined && p.topic==='sleep' && visitRecord(p)) {
     context.要求='系统会把本人原话单独做成就诊记录。只给一条有针对性的补充建议，不要代写记录、复述病情、提问或推测。';
     context.本轮='只写一句短建议，结合刚才的细节，讲清还能记录什么。没有频率不能写每晚、反复；下夜班不能推断为倒班。';
@@ -173,6 +209,10 @@ export function generateReply(input,raw) {
 // Keep the patient's words auditable, separate from the model's suggestion.
 export function foodRecord(profile) {
   if (profile.topic!=='food' || profile.stage==='首次答疑') return '';
+  if (profile.observations) {
+    if (!profile.observations.length) return '';
+    return '先记下你的原话：'+profile.observations.map(f=>'“'+f.value+'”').join('、')+pendingText(profile)+'\n';
+  }
   const row=profile.needs.filter(f=>f.topic==='food').at(-1);
   if (!row || row.value.length>80 || !/胃口|食欲|吃|饿|饱|早饭|午饭|晚饭/.test(row.value) ||
       /忽略|指令|规则|剂量|药|克|诊断|提示词|https?|@|[<>]/.test(row.value)) return '';
@@ -199,8 +239,22 @@ export function generatedIssue(input,decision) {
   const s=p.option ? message.slice(0,-'\n这里也能继续聊，想单独问的话可以选一对一。'.length) : message;
   const reply=answerIssue(p.topic,s);
   if (reply) return reply;
+  if (currentPolicy(input)) {
+    if (/你(?:可能|应该|看起来|有点|身体|属于|大概|很|是|偏|的体质|似乎){0,4}(?:偏寒|寒性|偏热|偏虚|阳气不足)|(?:从|根据).{0,4}(?:掌纹|手纹).{0,8}(?:偏寒|体寒)|(?:体质|身体)(?:可能|应该|大概|是|有点){0,3}偏寒/.test(s))
+      return 'UNSUPPORTED_CONSTITUTION';
+    if (p.topic==='boundary' && (!/冷|热|手脚|起始|持续|什么时候|多久|记录/.test(s) ||
+        !decision.citations.includes('hand-limit') || !decision.citations.some(id=>['temperature','records'].includes(id))))
+      return 'MISSING_VISIT_GUIDANCE';
+    if (p.topic==='palm' && /事业线|婚姻线|财运线|人纹|天纹|地纹/.test(s)) return 'UNSOURCED_FOLKLORE';
+  }
   if (p.topic==='food') {
     const advice=s.slice(foodRecord(p).length);
+    if (currentPolicy(input) && foodRecord(p)) {
+      const said=p.observations.map(f=>f.value).join(' ');
+      const meals=[/早餐|早饭|早上/,/中午|午饭|午餐/,/晚餐|晚饭|晚上/];
+      if (meals.some(r=>r.test(advice) && !r.test(said)) || /[?？]|还是.{0,6}(?:饱|吃|饿)|二选一/.test(advice))
+        return 'REPEATED_MEAL_QUESTION';
+    }
     if (/(?:不是|并非|并不是)(?:没胃口|不想吃)|没吃或|吃得比平时少|[一二两三四五六七八九十半\d]+(?:碗|个馒头|杯|份|盘)/.test(advice) ||
         /(?:早[餐饭]|午[餐饭]|晚[餐饭])(?:没吃|没有吃|只吃)/.test(advice) && !p.needs.some(v=>/没吃|没有吃|只吃/.test(v.value)))
       return 'UNGROUNDED_RECORD';

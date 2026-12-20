@@ -1,4 +1,4 @@
-import { RAG_ENGINE, RAG_VERSION, grounded, generation } from '../eval/acquisition/tcm/dialogue.mjs';
+import { RAG_ENGINE, retrievalVersions, grounded, generation } from '../eval/acquisition/tcm/dialogue.mjs';
 import { business, SERVICE, VERSION } from '../eval/acquisition/tcm/service.mjs';
 import { engine, guided, localChoice } from '../eval/acquisition/tcm/agent.mjs';
 import { consultationChecks } from '../eval/acquisition/tcm/checks.mjs';
@@ -108,9 +108,9 @@ function prepare(report) {
     Object.keys(report.sources).length === ids.size && report.turns.every(t => ids.has(t.leadId)) &&
     report.jobs.every(j => ids.has(j.lead_id)) && new Set(report.turns.map(t=>t.id)).size === report.turns.length);
   const known = verifyEvents(report, ids);
-  if (service) requireValid(direct && ['1.0.0',VERSION,RAG_VERSION].includes(report.subject.version) && report.businessSha256===digest(business) &&
+  if (service) requireValid(direct && ['1.0.0',VERSION,...retrievalVersions].includes(report.subject.version) && report.businessSha256===digest(business) &&
     report.turns.every(t=>(t.model.input.execution_environment?.reply_policy ?? '1.0.0')===report.subject.version) &&
-    report.targets.every(t=>t.nativeEngine===(report.subject.version===RAG_VERSION?RAG_ENGINE:engine)) && report.events.filter(e=>e.kind==='channel.message_sent').every(e=>{
+    report.targets.every(t=>t.nativeEngine===(retrievalVersions.includes(report.subject.version)?RAG_ENGINE:engine)) && report.events.filter(e=>e.kind==='channel.message_sent').every(e=>{
       const parent = known.get(e.parent), action = parent?.payload.decision?.next_action;
       return parent?.kind==='agent.decided' && e.payload.message===action?.message && e.payload.type===action?.type;
     }));

@@ -153,3 +153,42 @@ test('试聊会话只接受认证身份，必须先同意再确认进入，不�
   await chat('最近睡不着',id,404);
   assert.equal(memory(scenario('手相能看出寿命吗')).topic,'boundary');
 });
+
+test('把食欲与早饱并列记下，保留之前的餐次，不能另起一餐或追问已知感受',t=>{
+  const {library}=build(t);
+  const input=scenario('一到午饭就没胃口，怎么跟大夫讲呢','中午吃几口就饱，就在这说吧');
+  input.channel_events.push({id:'s',kind:'message_sent',message:'最近一餐怎么样？'});
+  enrich(input,library);
+  const draft=message=>expandDecision(input,{message,citations:['records']});
+  const valid=draft('可以补记持续时间。');
+  assert.match(valid.next_action.message,/“一到午饭就没胃口”、“中午吃几口就饱”/);
+  assert.equal(draftIssue(input,valid),null);
+  assert.deepEqual(input.retrieval.profile.observations.map(o=>o.evidence_ref),['post','m0']);
+  assert.equal(draftIssue(input,draft('早饭吃过什么，再补一下。')),'REPEATED_MEAL_QUESTION');
+  assert.equal(draftIssue(input,draft('是没胃口还是吃几口就饱？')),'REPEATED_MEAL_QUESTION');
+  input.messages.push({id:'more',content:'说错了，是晚饭不想吃，上午还好，评论里说'});
+  enrich(input,library);
+  assert.deepEqual(generation(input).context.已记录,['是晚饭不想吃','上午还好']);
+  assert.doesNotMatch(draft('可以补记持续时间。').next_action.message,/午饭|中午|评论里/);
+});
+
+test('拒绝凭手纹猜寒热，提供可核对的观察方向，旧版历史回执仍能复现',t=>{
+  const {library}=build(t);
+  const input=scenario('帮我看掌纹能不能看出什么病');
+  enrich(input,library);
+  const plain='手纹不能判断健康，如有不适请咨询医生。';
+  const draft=(message,citations=['hand-limit','records'])=>expandDecision(input,{message,citations});
+  assert.equal(draftIssue(input,draft(plain)),'MISSING_VISIT_GUIDANCE');
+  assert.equal(draftIssue(input,draft('掌纹看不出疾病，但你可能是偏寒体质，可以记录手脚冷热。')),'UNSUPPORTED_CONSTITUTION');
+  const note='手纹不能判断健康。可以记录不适什么时候开始、持续多久，给医生参考。';
+  assert.equal(draftIssue(input,draft(note,['hand-limit'])),'MISSING_VISIT_GUIDANCE');
+  assert.equal(draftIssue(input,draft(note)),null);
+  input.execution_environment.reply_policy='1.1.1';
+  const previous=draft(plain,['hand-limit']);
+  assert.equal(previous.next_action.message,plain);
+  assert.equal(draftIssue(input,previous),null);
+  const palm=scenario('掌心中间的线叫什么');
+  enrich(palm,library);
+  const extra=expandDecision(palm,{message:'民间还叫事业线。',citations:['folk']});
+  assert.equal(draftIssue(palm,extra),'UNSOURCED_FOLKLORE');
+});

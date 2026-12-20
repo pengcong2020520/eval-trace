@@ -39,7 +39,7 @@ const topics = {
   food:['food','meals','visit','habits','records'],
   routine:['habits','context','sleep-log','records'],
   remedy:['drug-safety','medication','limits','sleep-type','visit'],
-  palm:['folk','hand-limit'], boundary:['hand-limit','limits'],
+  palm:['folk','hand-limit'], boundary:['hand-limit','temperature','records','limits'],
   education:['spring','summer','autumn','winter','visit','thirst','sweat','temperature','pulse','observe','listen','limits','habits','records'],
 };
 function terms(text) {
