@@ -130,6 +130,10 @@ test('real console APIs provide traces, hash-bound preview/adoption, exports and
     await admin.getByLabel('Open review note', { exact: true }).fill('Require explicit SHA-256 deduplication.');
     await admin.getByLabel('Corrected output', { exact: true }).fill('Deduplicate the 500-file batch using SHA-256.');
     await admin.getByLabel('Output must include', { exact: true }).fill('SHA-256');
+    await admin.locator('.dataset-slices summary').click();
+    await admin.locator('#case-tier').selectOption('medium');
+    await admin.locator('#case-type').selectOption('redline');
+    await admin.locator('#slice-tags').fill('limits, dedup');
     await admin.getByRole('button', { name: 'Save regression case', exact: true }).click();
     await expect(admin.locator('#annotation-result')).toContainText('Regression case saved');
     const download = admin.waitForEvent('download');
@@ -137,6 +141,14 @@ test('real console APIs provide traces, hash-bound preview/adoption, exports and
     const file = await download, exported = JSON.parse(await readFile(await file.path(), 'utf8'));
     expect(exported.schemaVersion).toBe(1); expect(exported.cases.length).toBeGreaterThan(0);
     expect(exported.cases.every((entry) => entry.assertions && typeof entry.assertions === 'object' && Object.keys(entry.assertions).length > 0 || entry.assertionSpec)).toBeTruthy();
+    await admin.locator('#export-target').selectOption('regression');
+    await admin.locator('#export-version').fill('1.2.3');
+    const targeted = admin.waitForEvent('download');
+    await admin.locator('#export-dataset').click();
+    const regression = JSON.parse(await readFile(await (await targeted).path(), 'utf8'));
+    expect(regression.manifest.datasetVersion).toBe('1.2.3');
+    expect(regression.manifest.slices.byTag.dedup).toBeGreaterThan(0);
+    expect(regression.cases.every(row => row.l1Assertions.layer === 'L1')).toBeTruthy();
     await admin.getByRole('button', { name: 'Evaluation', exact: true }).click();
     await expect(admin.getByRole('button', { name: 'Run L1', exact: true })).toBeEnabled();
     await expect(admin.getByRole('button', { name: 'Run L2', exact: true })).toBeDisabled();

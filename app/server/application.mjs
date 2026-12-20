@@ -2,6 +2,9 @@ import http from 'node:http';
 import { claimApplicationLock } from './application-lock.mjs';
 import { createEvaluationJobs } from './evaluation-jobs.mjs';
 import { createControlPlane } from './control-plane.mjs';
+import { validateSliceMetadata } from '../eval/dataset.mjs';
+import { validateRubric } from '../eval/calibration.mjs';
+import { exportDatasetTarget } from '../eval/dataset-export.mjs';
 import { validateDocChecks } from '../eval/doc-checks.mjs';
 import { createArtifactCapabilities, boundedEditDistance } from './artifact-capabilities.mjs';
 import { openDatabase } from '../data/sqlite-store.mjs';
@@ -79,7 +82,12 @@ function annotationSpec(spec, targetDataset, defaultSkill) {
     const rubric = spec.rubric;
     if (spec.layer !== 'L2' || Object.keys(spec).some(key => !['layer', 'rubric'].includes(key)) ||
         !rubric || Array.isArray(rubric) || typeof rubric !== 'object' || Object.keys(rubric).some(key => !['id', 'version', 'instruction'].includes(key))) fail(400, 'CALIBRATION_RUBRIC_REQUIRED');
-    return { layer: 'L2', rubric: { id: string(rubric.id, 'rubric.id', 160).trim(), version: string(rubric.version, 'rubric.version', 80).trim(), instruction: string(rubric.instruction, 'rubric.instruction', 4000).trim() } };
+    try {
+      return { layer: 'L2', rubric: validateRubric({
+        id: string(rubric.id, 'rubric.id', 160).trim(), version: string(rubric.version, 'rubric.version', 80).trim(),
+        instruction: string(rubric.instruction, 'rubric.instruction', 4000).trim(),
+      }) };
+    } catch { fail(400, 'CALIBRATION_RUBRIC_REQUIRED'); }
   }
   if (spec.layer !== 'L1' || !['completed', 'waiting', 'failed'].includes(spec.expectedStatus) ||
       Object.keys(spec).some(key => !['layer', 'expectedStatus', 'mustReadSkill', 'mustInclude', 'mustExclude', 'checks'].includes(key)) ||
@@ -492,12 +500,13 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     } finally { platform.services.capacity.primaryQueueDepth=q("SELECT COUNT(*) AS n FROM tasks WHERE status='queued'").n;pumping = false; }
   }
 
-  async function body(req, raw = false, maxBytes=MAX_BODY) {
+  async function body(req, raw = false, maxBytes=MAX_BODY, allowEmpty = false) {
     const chunks = [];
     let size = 0;
     for await (const chunk of req) { size += chunk.length; if (size > maxBytes) fail(413, 'BODY_TOO_LARGE'); chunks.push(chunk); }
     const bytes = Buffer.concat(chunks);
     if (raw) return bytes;
+    if (allowEmpty && !bytes.length) return {};
     try { const value = JSON.parse(bytes.toString('utf8')); if (!value || Array.isArray(value) || typeof value !== 'object') fail(400, 'INVALID_JSON'); return value; }
     catch (error) { if (error instanceof HttpError) throw error; fail(400, 'INVALID_JSON'); }
   }
@@ -827,8 +836,11 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const modifiedCategoryBoundary = input.modifiedCategoryBoundary === true;
       const defaultSkill = provider.catalogue?.variants?.[provider.catalogue.stable]?.skills?.[0]?.id || provider.requiredSkills?.[0];
       const assertionSpec = annotationSpec(input.assertionSpec, targetDataset, defaultSkill);
+      let slices;
+      try { slices = validateSliceMetadata(input); }
+      catch { fail(400, 'EVAL_DATASET_SLICE_INVALID'); }
       const review={mode:reviewMode,primaryFailure:input.primaryFailure || null,secondaryTags:input.secondaryTags || [],targetDataset};
-      const contentHash = hash(json({ verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review, addedNewCategory, modifiedCategoryBoundary }));
+      const contentHash = hash(json({ verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review, ...slices, addedNewCategory, modifiedCategoryBoundary }));
       const existing = q('SELECT * FROM cases WHERE queue_id=?', item.id);
       if (existing) { if (existing.content_hash !== contentHash) fail(409, 'ALREADY_ANNOTATED'); return send(res, 200, { case: parse(existing.case_json), duplicate: true }); }
       const task = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', item.owner_id, item.task_id);
@@ -839,7 +851,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const createdAt = Date.now();
       const reviewedCase = { id: `${targetDataset}-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
         sourceBucket: item.source_bucket, ...(item.sampling_json ? { sampling: parse(item.sampling_json) } : {}),
-        candidateOutput: sourceTurnResult.reply || sourceTurnResult.rejectedOutput || comparisonContext?.candidateOutput || comparisonContext?.baselineOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date(createdAt).toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review,
+        candidateOutput: sourceTurnResult.reply || sourceTurnResult.rejectedOutput || comparisonContext?.candidateOutput || comparisonContext?.baselineOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date(createdAt).toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review, ...slices,
         ...(reviewMode === 'convergent' ? { addedNewCategory, modifiedCategoryBoundary } : {}),
         tddStatus: 'unverified', annotatorId:user.id, input: capturedInput, createdAt, evidence: providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':providerMode==='external'?'authenticated-annotation-on-external-agent':'authenticated-annotation-on-live-model' };
       transaction(() => {
@@ -906,18 +918,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'POST /admin/triage/sample-green') {
       requireAdmin(user);
-      const raw = await body(req, true);
-      let input = {};
-      if (raw.length) {
-        try {
-          const parsed = JSON.parse(raw.toString('utf8'));
-          if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') fail(400, 'INVALID_JSON');
-          input = parsed;
-        } catch (error) {
-          if (error instanceof HttpError) throw error;
-          fail(400, 'INVALID_JSON');
-        }
-      }
+      const input = await body(req, false, MAX_BODY, true);
       const count = input.count === undefined ? 5 : input.count;
       if (!Number.isSafeInteger(count) || count < 1 || count > MAX_GREEN_AUDIT_SAMPLE_COUNT) {
         fail(400, 'INVALID_REQUEST', `count must be an integer between 1 and ${MAX_GREEN_AUDIT_SAMPLE_COUNT}.`);
@@ -977,8 +978,26 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       });
       return send(res, 200, { caseId, tddStatus, ...receipt });
     }
-    if(route==='POST /admin/dataset/export'){requireAdmin(user);const cases=all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json));if(!cases.length)fail(409,'REVIEWED_DATASET_EMPTY');
-      const dataset={schemaVersion:1,source:'reviewed-application-cases',cases};const bytes=json(dataset);platform.audit(user.id,'dataset_exported',{sampleCount:cases.length,sha256:hash(bytes)});return send(res,200,{...dataset,sha256:hash(bytes)});}
+    if (route === 'POST /admin/dataset/export') {
+      requireAdmin(user);
+      const input = await body(req, false, MAX_BODY, true);
+      const query = url.searchParams.getAll('target');
+      if (query.length > 1 || (query.length && input.target !== undefined && input.target !== query[0])) fail(400, 'INVALID_EXPORT_TARGET');
+      if (Object.keys(input).some(key => !['target', 'datasetVersion', 'ratios', 'minPerSplit', 'seed'].includes(key))) fail(400, 'INVALID_EXPORT_OPTIONS');
+      const cases = all('SELECT case_json FROM cases ORDER BY rowid').map(row => parse(row.case_json));
+      let exported;
+      try {
+        exported = exportDatasetTarget(cases, { ...input, target: query.length ? query[0] : input.target }, platform.redactor);
+      } catch (error) {
+        if (/^[A-Z][A-Z0-9_]{1,80}$/.test(error.code || '')) fail(error.status || 400, error.code);
+        throw error;
+      }
+      platform.audit(user.id, 'dataset_exported', {
+        target: exported.target ?? 'all', sampleCount: exported.manifest?.total ?? cases.length, sha256: exported.sha256,
+        ...(exported.manifest ? { datasetVersion: exported.datasetVersion, manifestSha256: exported.manifest.sha256 } : {}),
+      });
+      return send(res, 200, exported);
+    }
     if(route==='GET /admin/flywheel'){requireAdmin(user);return send(res,200,await platform.flywheel());}
     if(route==='GET /admin/evals'){requireAdmin(user);return send(res,200,evaluationJobs?.list() || {runs:[],capabilities:{L1:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},security:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},L2:{available:false,reasonCodes:['HUMAN_CALIBRATION_REQUIRED']},L3:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}},pareto:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}});}
     if(route==='POST /admin/evals'){requireAdmin(user);const input=await body(req);if(!evaluationJobs)fail(409,'EVALUATION_DRIVER_NOT_CONFIGURED');const result=await evaluationJobs.start(input.stage);platform.audit(user.id,'evaluation_started',{id:result.id,stage:input.stage});return send(res,202,{...result,run:result.run || result});}

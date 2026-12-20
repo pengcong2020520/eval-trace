@@ -32,7 +32,24 @@ Automatic samples (10% per stratum by default) have `sourceBucket:"stratified_po
 
 `POST /admin/cases/verify-tdd` accepts `{caseId,candidateOutput?}` for a saved L1 regression case (`409 TDD_REQUIRES_REGRESSION_CASE` for calibration cases). It runs `verifyCaseRedGreen` (`app/eval/tdd-verify.mjs`) against the originating failed turn snapshot (Red light: must fail, otherwise returns `reasonCode:"ASSERTION_TOO_WEAK_PASSED_ON_BADCASE"`) and against `candidateOutput` or `correctedOutput` (Green light: must pass, otherwise returns `reasonCode:"ASSERTION_REJECTED_CORRECTED_OUTPUT"`), persists `tdd_status` (`verified_red_green` or `failed_tdd`) on the case row, and returns `{caseId,tddStatus,passed,redLightCaughtFailure,greenLightPassedFix,reasonCode,red,green}`.
 
-`GET /admin/dataset` returns reviewed cases (including `tddStatus`). `POST /admin/dataset/export` creates an authenticated downloadable dataset with executable assertions and provenance. Exported cases must be evaluated by the regression run; they are not a decorative counter.
+## Reviewed datasets
+
+As admin, open Diagnostics, select a queue item and record the verdict, review note and corrected answer. Choose a destination and add optional slices. The server binds each review to the authenticated reviewer. Repeating an identical annotation reuses its case. Changing an existing annotation returns 409.
+
+`POST /admin/annotations` supports `tier` (`simple`, `medium`, `complex`), `caseType` (`requirement_acceptance`, `redline`) and `tags` (up to 20 unique nonempty strings of up to 64 characters). These optional dataset slices are separate from failure taxonomy tags.
+
+`GET /admin/dataset` returns the reviewed cases, including `tddStatus`. In Reviewed datasets, choose the export content and version. The admin-only `POST /admin/dataset/export` accepts a JSON body or a single `target` query parameter. Conflicting or unknown targets return 400.
+
+| Target | Download | Use |
+| --- | --- | --- |
+| `all` or empty request | Original mixed `cases` archive and SHA-256 | Retain review history and build typed datasets locally |
+| `regression` | L1 `cases` with executable checks | Replay matching fixtures and review failures |
+| `calibration` | L2 `records` with rubric, input and candidate hashes, labels and review receipts | Prepare independent human review. Live calibration remains blocked |
+| `optimization` | Disjoint `splits.train`, `splits.val`, `splits.holdout` from regression cases | Materialize the three JSON files for the Node.js optimizer |
+
+A targeted body may set `datasetVersion` (default `0.1.0`). Optimization also accepts `ratios`, `minPerSplit` and `seed`. The aliases `optimizer` and `dspy` produce the same Node.js format. See [dataset commands](cli-commands.md#export-and-verify-reviewed-data) for the split rules and file verification.
+
+The exporter rejects empty targets, detectable secrets, contact information and personal home paths. Review the content before sharing because these checks cover known patterns only. The audit log records the target, version where applicable, counts and hashes. All targeted files retain `eligibleForLive: false`. A successful export alone grants no live evaluation admission.
 
 ## Lightweight rollout and A/B adoption
 

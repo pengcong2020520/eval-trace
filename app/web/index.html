@@ -216,6 +216,24 @@
               <option value="regression" data-i18n="review.destRegression">Executable regression dataset</option>
               <option value="calibration" data-i18n="review.destCalibration">Human-reviewed judge calibration</option>
             </select>
+            <details class="dataset-slices">
+              <summary data-i18n="review.sliceOptions">Optional dataset slices</summary>
+              <label for="case-tier" data-i18n="review.caseTier">Difficulty</label>
+              <select id="case-tier">
+                <option value="" data-i18n="review.unspecified">Unspecified</option>
+                <option value="simple" data-i18n="review.simple">Simple</option>
+                <option value="medium" data-i18n="review.medium">Medium</option>
+                <option value="complex" data-i18n="review.complex">Complex</option>
+              </select>
+              <label for="case-type" data-i18n="review.caseType">Case type</label>
+              <select id="case-type">
+                <option value="" data-i18n="review.unspecified">Unspecified</option>
+                <option value="requirement_acceptance" data-i18n="review.acceptance">Requirement acceptance</option>
+                <option value="redline" data-i18n="review.redline">Red line</option>
+              </select>
+              <label for="slice-tags" data-i18n="review.sliceTags">Slice tags, separated by commas</label>
+              <input id="slice-tags">
+            </details>
             <section id="calibration-rubric" class="assertion-box" hidden>
               <h3 data-i18n="review.rubricHeading">Binary judge rubric</h3>
               <label for="rubric-id" data-i18n="review.rubricId">Rubric ID</label><input id="rubric-id">
@@ -244,11 +262,26 @@
           <div class="section-heading">
             <h2 data-i18n="review.datasetsHeading">Reviewed datasets</h2>
             <span id="dataset-count" class="pill subtle">Unavailable</span>
-            <button id="export-dataset" class="button secondary" type="button" data-i18n="review.exportDataset">Export reviewed dataset</button>
           </div>
           <p class="small muted" data-i18n="review.datasetsDesc">Saved cases and committed repository assertions are different evidence.</p>
-          <div id="dataset-list"></div>
+          <div class="dataset-export">
+            <div>
+              <label for="export-target" data-i18n="review.exportTarget">Export content</label>
+              <select id="export-target">
+                <option value="all" data-i18n="review.exportAll">All reviewed cases</option>
+                <option value="regression" data-i18n="review.destRegression">Executable regression dataset</option>
+                <option value="calibration" data-i18n="review.exportCalibration">Calibration candidates for independent review</option>
+                <option value="optimization" data-i18n="review.exportOptimization">Optimization splits</option>
+              </select>
+            </div>
+            <div id="version-control" hidden>
+              <label for="export-version" data-i18n="review.exportVersion">Dataset version</label>
+              <input id="export-version" value="0.1.0" maxlength="80">
+            </div>
+            <button id="export-dataset" class="button secondary" type="button" data-i18n="review.exportDataset">Export reviewed dataset</button>
+          </div>
           <p id="export-result" class="small" role="status"></p>
+          <div id="dataset-list"></div>
         </section>
       </section>
     </main>

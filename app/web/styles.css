@@ -2036,6 +2036,34 @@ legend {
   border-top: 1px solid var(--line);
 }
 
+.dataset-slices, .dataset-export {
+  margin: 14px 0;
+}
+
+.dataset-export {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.dataset-export > div {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.dataset-export > div:first-child {
+  flex-basis: 290px;
+}
+
+.dataset-export :is(select, input) {
+  width: 100%;
+}
+
+#export-result[data-failed] {
+  color: var(--danger);
+}
+
 .dataset-item {
   border-top: 1px solid var(--line-subtle);
   margin-top: 12px;

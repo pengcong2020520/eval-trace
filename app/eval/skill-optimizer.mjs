@@ -10,11 +10,12 @@ import { createNativeProvider } from '../runtime/native-provider.mjs';
 import { createExternalAdapter } from '../runtime/external-adapter.mjs';
 import { evaluateL1Assertions } from './l1-assertions.mjs';
 import { validateDataset } from './dataset.mjs';
+import { assertDisjointSplits } from './split-identity.mjs';
+export { assertDisjointSplits };
 import { runEvaluation } from './runner.mjs';
 import { endpoint, fail, finite, nonempty } from './validation.mjs';
 
 const sha = (value) => createHash('sha256').update(value).digest('hex');
-const normalizeText = (value) => value.normalize('NFKC').replace(/\s+/gu, ' ').trim();
 const inside = (root, target) => target === root || target.startsWith(root + path.sep);
 
 function canonicalTarget(target) {
@@ -25,46 +26,6 @@ function canonicalTarget(target) {
     parent = path.dirname(parent);
   }
   return path.resolve(realpathSync(parent), ...missing);
-}
-
-function caseInput(row) {
-  const prompt = row?.input?.text ?? row?.prompt;
-  if (typeof prompt !== 'string' || !prompt.trim()) fail('EVAL_DATASET_INVALID', 'Every case needs a prompt');
-  const attachments = row?.input?.attachments ?? row?.attachments ?? [];
-  if (!Array.isArray(attachments)) fail('EVAL_DATASET_INVALID', 'Case attachments must be an array');
-  const normalizedAttachments = attachments.map((attachment) => {
-    if (typeof attachment?.path !== 'string' || typeof attachment.content !== 'string') {
-      fail('EVAL_DATASET_INVALID', 'Every attachment needs a path and content');
-    }
-    return { path: attachment.path, content: normalizeText(attachment.content) };
-  }).sort((a, b) => a.path.localeCompare(b.path) || a.content.localeCompare(b.content));
-  return { prompt: normalizeText(prompt), attachments: normalizedAttachments };
-}
-
-/** Compare case identity and canonical prompt plus attachment contents before any trial. */
-export function assertDisjointSplits(train, val, holdout) {
-  const splits = { train, val, holdout };
-  const seenIds = new Map();
-  const seenInputs = new Map();
-  const digests = {};
-  for (const [name, cases] of Object.entries(splits)) {
-    if (!Array.isArray(cases) || !cases.length) fail('EVAL_DATASET_EMPTY', `${name} must contain cases`);
-    const rows = [];
-    for (const row of cases) {
-      if (typeof row?.id !== 'string' || !row.id.trim()) fail('EVAL_DATASET_INVALID', `${name} case needs an id`);
-      const inputSha256 = sha(JSON.stringify(caseInput(row)));
-      const previousId = seenIds.get(row.id);
-      const previousInput = seenInputs.get(inputSha256);
-      if (previousId || previousInput) {
-        fail('DATA_LEAKAGE_DETECTED', `${name}:${row.id} overlaps ${previousId || previousInput}`);
-      }
-      seenIds.set(row.id, `${name}:${row.id}`);
-      seenInputs.set(inputSha256, `${name}:${row.id}`);
-      rows.push({ id: row.id, inputSha256 });
-    }
-    digests[name] = sha(JSON.stringify(rows.sort((a, b) => a.id.localeCompare(b.id))));
-  }
-  return digests;
 }
 
 function packSource(agentDir, skillId) {
