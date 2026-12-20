@@ -1,3 +1,4 @@
+import { dimensions, rubricSha, validRatings } from './acquisition-calibration.mjs';
 import { randomUUID } from 'node:crypto';
 import { digest } from '../eval/validation.mjs';
 import { assertSafeExport, calibrationProjection, calibrationRecord, exportDatasetTarget } from '../eval/dataset-export.mjs';
@@ -20,11 +21,13 @@ function requireText(s, n) {
   if (typeof s !== 'string' || !s.trim() || s.length > n) fail(400,'REVIEW_TEXT_REQUIRED');
   return s;
 }
-function validateFields(fields, final, independent) {
+function validateFields(fields, final, independent, withRatings) {
   const limits = { openNote:4000, correctedOutput:10000, phrase:2000, primaryFailure:2, check:20 };
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) fail(400,'INVALID_REVIEW');
   for (const [k,v] of Object.entries(fields)) {
-    if (k === 'verdict') {
+    if (k === 'ratings') {
+      if (!withRatings || !validRatings(v)) fail(400,'INVALID_REVIEW_RATING');
+    } else if (k === 'verdict') {
       if (![null,0,1].includes(v)) fail(400,'BINARY_VERDICT_REQUIRED');
     } else if (!Object.hasOwn(limits,k) || typeof v !== 'string' || v.length > limits[k]) fail(400,'INVALID_REVIEW');
   }
@@ -71,7 +74,9 @@ export function createBlindReview({db,platform,providerMode,transaction,allowDem
     const acq = acquisitionContext(db,item);
     if (acq) {
       const messages = acq.messages || [];
-      return { input:{text:acq.input,revision:'',attachments:[]},output:acq.output,messages,
+      const assessment = acq.reviewVersion===2 ? {ratingRubric:rubricSha,dimensions,
+        intents:acq.steps.map(step=>['communication','private_domain','purchase'].map(k=>step.intents?.[k]?.level || 'unknown'))} : null;
+      return { ...(assessment ? {assessment} : {}), input:{text:acq.input,revision:'',attachments:[]},output:acq.output,messages,
         scope:sentText(messages),
         evidence:acq.source,acquisition:{runId:acq.runId,leadId:acq.leadId,traceId:item.trace_id,scenario:acq.scenario,execution:acq.execution},
         rubric:course };
@@ -113,14 +118,14 @@ export function createBlindReview({db,platform,providerMode,transaction,allowDem
     }
     const raw = JSON.parse(json(material(item)));
     const source = JSON.parse(json(platform.redactor.object(raw)));
-    const {input,output,rubric,messages} = source;
+    const {input,output,rubric,messages,assessment} = source;
     const independent = !!record;
-    const evidenceSha256 = digest({input,output,rubric,messages:messages || null});
+    const evidenceSha256 = digest({input,output,rubric,messages:messages || null,...(assessment ? {assessment} : {})});
     if (record && evidenceSha256!==record.blindReview.evidenceSha256) fail(409,'REVIEW_SOURCE_CHANGED');
     const binding = digest([id,user.id,evidenceSha256,record?.id || null]);
     const d = draft(id,user);
     const payload = {id,input,output,rubric,independent,binding,
-      ...(messages ? {messages} : {}),revision:d?.revision || 0,
+      ...(messages ? {messages} : {}),...(assessment ? {assessment} : {}),revision:d?.revision || 0,
       draft:d?.binding===binding ? JSON.parse(d.fields) : null};
     return {payload,item,source,evidenceSha256,record,redacted:digest(raw)!==digest(source)};
   }
@@ -139,7 +144,8 @@ export function createBlindReview({db,platform,providerMode,transaction,allowDem
       }
       const {payload,item,source,evidenceSha256,record,redacted} = load(user,id);
       if (binding!==payload.binding || revision!==payload.revision) fail(409,'STALE_REVIEW');
-      validateFields(checked(fields),final,!!record);
+      validateFields(checked(fields),final,!!record,!!source.assessment);
+      const scored = fields.ratings ? {ratingRubric:rubricSha,ratings:fields.ratings} : {};
       if (!final) {
         run('INSERT INTO review_drafts VALUES(?,?,?,?,?) ON CONFLICT(queue_id,reviewer) DO UPDATE SET '+
           'binding=excluded.binding,revision=excluded.revision,fields=excluded.fields',id,user.id,binding,revision+1,json(fields));
@@ -151,7 +157,7 @@ export function createBlindReview({db,platform,providerMode,transaction,allowDem
       if (source.acquisition && !source.messages.length) fail(422,'REVIEW_EVIDENCE_INCOMPLETE');
       const caseId = record?.id || 'blind-'+randomUUID();
       if (record) {
-        const receipt = {reviewerId:user.id,reviewedAt,evidenceSha256,verdict,openNote};
+        const receipt = {reviewerId:user.id,reviewedAt,evidenceSha256,verdict,openNote,...scored};
         run('INSERT INTO independent_reviews VALUES(?,?,?,?)',caseId,user.id,contentHash,json(receipt));
       } else {
         const bad = verdict===0;
@@ -166,7 +172,7 @@ export function createBlindReview({db,platform,providerMode,transaction,allowDem
           targetDataset:bad?'regression':'calibration',assertionSpec,tddStatus,
           ...(bad ? {tddVerifiedAt:reviewedAt} : {}),
           reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt},
-          blindReview:{version:1,contentHash,rubric:source.rubric,evidenceSha256,redacted,
+          blindReview:{version:1,contentHash,rubric:source.rubric,evidenceSha256,redacted,...scored,
             independentEligible:!allowDemoAccounts && !redacted && ['live-model','external-agent'].includes(source.evidence)}};
         // Check both projections before consuming the queue item. No orphaned labels on failure.
         try {

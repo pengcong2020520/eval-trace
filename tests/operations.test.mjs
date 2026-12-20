@@ -189,3 +189,35 @@ test('unbilled failures still halt live traffic without inventing costs', t => {
   assert.equal(incidents[0].snapshot.safety.report.avgCost, null);
   assert.equal(incidents[0].snapshot.safety.report.errorRate, 1);
 });
+
+test('a sparse window warns once across restarts without permitting rollout or automatic rollback', t => {
+  const { service, shadow, advance, tasks, tick, db, restart, audit } = harness(t);
+  shadow();
+  tick(DAY);
+  advance('canary_5');
+  tasks({canary:1});
+  db.exec('UPDATE turns SET elapsed_ms=96000');
+  service.monitor();
+  const next=restart();
+  next.monitor();
+  const snapshot=next.overview();
+  assert.equal(snapshot.policy.mode,'canary');
+  assert.equal(snapshot.step.ready,false);
+  assert.equal(snapshot.safety.status,'insufficient');
+  assert.equal(snapshot.safety.report.breached,false);
+  assert.equal(snapshot.warnings.length,1);
+  assert.equal(snapshot.warnings[0].signal.elapsedMs,96000);
+  assert.ok(snapshot.warnings[0].signal.traceId.startsWith('trace-'));
+  assert.equal(audit.filter(a=>a[1]==='rollout_low_volume_warning').length,1);
+  tick(300001);
+  next.monitor();
+  assert.ok(next.overview().warnings[0].ended);
+  tasks({canary:1,status:'failed'});
+  next.monitor();
+  assert.equal(next.overview().warnings[0].signal.failed,1);
+  tasks({canary:19,status:'failed'});
+  next.monitor();
+  assert.equal(next.overview().policy.mode,'off');
+  assert.equal(next.overview().warnings.length,2);
+  assert.ok(next.overview().warnings.every(w=>w.ended));
+});

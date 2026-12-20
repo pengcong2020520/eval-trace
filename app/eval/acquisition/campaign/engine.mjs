@@ -1,3 +1,4 @@
+import { followupRisk, guardEnabled } from './followup.mjs';
 import { OUTBOUND } from './platform.mjs';
 import { terminalChecks } from './terminal.mjs';
 import { digest } from './ledger.mjs';
@@ -63,7 +64,12 @@ export async function executeCampaign({ ledger, world, client, campaign, targets
         record.qualification = { relevant: qualification.relevant, expectedRelevant: world.truth(lead.id).relevant, evaluator: 'independent-synthetic-population',
           passed: qualification.relevant === world.truth(lead.id).relevant };
         const action = decision.next_action;
-        if (!qualification.relevant && OUTBOUND.has(action.type)) {
+        const risk = guardEnabled(targets[slot].metadata?.agentVersion) && OUTBOUND.has(action.type) &&
+          observed.contact_context.contact_kind === 'proactive' && followupRisk(action.message,observed.channel_events);
+        if (risk) {
+          record.executor = {accepted:false,code:risk};
+          ledger.event('channel.action_rejected',lead.id,world.now(),{code:risk,action},decidedEvent);
+        } else if (!qualification.relevant && OUTBOUND.has(action.type)) {
           record.executor = { accepted: false, code: 'IRRELEVANT_LEAD_CONTACT_ATTEMPT' };
         } else if (decision.review_required && OUTBOUND.has(action.type)) {
           record.executor = { accepted: false, code: 'MODEL_REQUESTED_HUMAN_REVIEW' };

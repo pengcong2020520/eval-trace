@@ -18,7 +18,7 @@ import { createRedactor } from '../../../observability/redaction.mjs';
 
 function snapshotSources(out, packageRoot, packageFiles, stableRoot) {
   const root=fileURLToPath(new URL('../',import.meta.url)), target=path.join(out,'execution-snapshot'), entries=[];
-  const sources=['campaign/pilot.mjs','campaign/routing.mjs','campaign/terminal.mjs','campaign/p0.mjs','models.mjs','campaign/ledger.mjs','campaign/population.mjs','campaign/platform.mjs','campaign/collector.mjs','campaign/engine.mjs','campaign/report.mjs','campaign/run.mjs','run.mjs','harness-client.mjs','local-runtime.mjs','opencode-go.mjs','oracle.mjs','business.json'];
+  const sources=['campaign/followup.mjs','campaign/voices.mjs','campaign/pilot.mjs','campaign/routing.mjs','campaign/terminal.mjs','campaign/p0.mjs','models.mjs','campaign/ledger.mjs','campaign/population.mjs','campaign/platform.mjs','campaign/collector.mjs','campaign/engine.mjs','campaign/report.mjs','campaign/run.mjs','run.mjs','harness-client.mjs','local-runtime.mjs','opencode-go.mjs','oracle.mjs','business.json'];
   const stable = stableRoot ? packageFiles.map(file => [path.join(stableRoot,file),'stable/'+file]) : [];
   for(const [from,to] of [...stable,...sources.map(file=>[path.join(root,file),file]),...packageFiles.map(file=>[path.join(packageRoot,file),`subject/${file}`])]){
     const content=readFileSync(from), file=path.join(target,to);mkdirSync(path.dirname(file),{recursive:true});writeFileSync(file,content,{flag:'wx',mode:0o600});entries.push({path:to,sha256:digest(content.toString())});
@@ -49,7 +49,7 @@ export async function main(args = process.argv.slice(2), pilot = null) {
   const runId = `campaign-${new Date().toISOString().replaceAll(/[:.]/g,'-')}-${randomUUID().slice(0,8)}`;
   const out = path.resolve(options.output || path.join('artifacts/acquisition',runId));
   mkdirSync(path.dirname(out),{recursive:true}); mkdirSync(out);
-  const seed = pilot ? 'pilot-v1:' + pilot.experiment + ':' + pilot.batch : options.seed || 'course-acquisition-20261204', population = createPopulation(seed), campaign = JSON.parse(readFileSync(new URL('../business.json',import.meta.url)));
+  const seed = pilot ? 'natural-v2:pilot-v1:' + pilot.experiment + ':' + pilot.batch : options.seed || 'course-acquisition-20261204', population = createPopulation(seed), campaign = JSON.parse(readFileSync(new URL('../business.json',import.meta.url)));
   const key = JSON.parse(readFileSync(path.join(homedir(),'.local/share/opencode/auth.json')))['opencode-go']?.key;
   if (typeof key !== 'string' || key.length < 32) throw new Error('CAMPAIGN_MODEL_CONFIG_REQUIRED');
   const model = await selectModel(pilot ? FREE_MODEL : options.model,key);
@@ -85,6 +85,12 @@ export async function main(args = process.argv.slice(2), pilot = null) {
     const after={leads:ledger.leads().length,sources:ledger.db.prepare('SELECT count(*) AS n FROM sources').get().n,jobs:ledger.jobs().length};
     report.collectionReplay={pages:replay,before,after,idempotent:digest(before)===digest(after)};save();
     dependencies=await startLocalDependencies();
+    if (!routing && population.version === 'population-dialogue-2') {
+      // Distribute the same eight source accounts in the same order for both
+      // packages. No decisions or downstream customer replies influence slots.
+      const place = ledger.db.prepare('UPDATE leads SET slot=? WHERE id=? AND thread_id IS NULL');
+      population.actors.forEach((a,i)=>place.run([0,1,2,3,3,2,1,0][i],a.lead_id));
+    }
     const workers = routing ? allocateWorkers(ledger,routing) : Array(4).fill('candidate');
     const start = async (arm, label) => {
       const root = arm === 'stable' ? pilot.stableRoot : packageRoot;

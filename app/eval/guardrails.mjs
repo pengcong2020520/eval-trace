@@ -21,3 +21,16 @@ export function summarizeGuardrails(tasks, { minSamples = 20, maxErrorRate = 0.0
   report.breached = report.errorRate > maxErrorRate || report.reviewRate > maxReviewRate || report.p95Ms > maxP95Ms || (priced && report.avgCost > maxAvgCost);
   return report;
 }
+
+// A single late or failed call is actionable even when no percentile can
+// support promotion or automatic rollback. Never classify it as a breach.
+export function lowVolumeWarning(tasks, {minSamples=20,maxP95Ms=12000} = {}) {
+  const rows = tasks.filter(t=>!t.isShadow && !t.isEval && !t.isSeed);
+  if (!rows.length || rows.length >= minSamples) return null;
+  const slow = rows.filter(t=>Number.isFinite(t.elapsedMs) && t.elapsedMs>maxP95Ms);
+  const failures = rows.filter(t=>t.status==='failed');
+  if (!slow.length && !failures.length) return null;
+  const worst = slow.reduce((a,b)=>a?.elapsedMs >= b.elapsedMs ? a : b,null) || failures[0];
+  return {samples:rows.length,slow:slow.length,failed:failures.length,limitMs:maxP95Ms,
+    elapsedMs:worst.elapsedMs ?? null,traceId:worst.traceId ?? null,eventId:worst.eventId ?? null};
+}

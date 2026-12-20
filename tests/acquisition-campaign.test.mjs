@@ -1,3 +1,8 @@
+import { reviewInstructions } from '../app/eval/acquisition/campaign/review-v2.mjs';
+import { diagnosticPrompt } from '../app/eval/acquisition/diagnose.mjs';
+import { compareRatings, rubricSha } from '../app/server/acquisition-calibration.mjs';
+import { courseChecks, materialTerms } from '../app/eval/acquisition/campaign/quality.mjs';
+import { followupRisk, guardEnabled } from '../app/eval/acquisition/campaign/followup.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
@@ -113,8 +118,8 @@ test('中文动作跨HTTP数据块仍完整，陈旧版本不能执行渠道动�
 });
 
 // 下列替身只验证闭环执行器和 HTTP 协议，不计入实际 Agent 的模型成绩。
-async function protocolRun(t, stale = false, trial = 0, message = '协议测试替身消息', plan) {
-  const f = await fixture(t, plan && 'pilot-v1:' + plan.experiment + ':' + plan.batch);
+async function protocolRun(t, stale = false, trial = 0, message = '协议测试替身消息', plan, seed) {
+  const f = await fixture(t, seed || (plan && 'pilot-v1:' + plan.experiment + ':' + plan.batch));
   const runId = 'campaign-protocol-test'+(trial || '');
   const routing = plan && configureCampaign(f.ledger,f.population,plan);
   f.ledger.event('run.created',null,f.world.now(),{runId, ...(routing ? {routingSha256:digest(routing)} : {})});
@@ -406,6 +411,11 @@ test('获客实验按人分组，隔离影子，P0 只汇总同版本且不重�
   assert.equal(drill(1000).rollback.reason,'SAFETY_BREACH');
   assert.equal(drill(61000).window.breach,null);
   assert.equal(drill(61000).window.peak,5);
+  assert.equal(drill(61000).window.warning.samples,1);
+  assert.equal(drill(61000).window.warning.eventId,'event-0');
+  const natural = (await protocolRun(t,false,99,undefined,{...base,experiment:'natural',stage:'canary_5',batch:1},
+    'natural-v2:pilot-v1:natural:1')).report;
+  assert.ok(natural.routing.assignments.length===8 && natural.evaluation.chainVerified);
   const other = await make('canary_20',4,4,{candidate:subject('0.4.3')});
   const duplicate = await make('ab_50_50',2,5);
   await withApplication(async ({baseUrl})=>{
@@ -480,4 +490,120 @@ test('获客实验按人分组，隔离影子，P0 只汇总同版本且不重�
       assert.equal(trace.bucket,assignment.bucket);
     }
   });
+});
+
+test('相同账号和原帖可配对，按动作生成自然回复，渠道时钟不会出现在台词里', async t=>{
+  for (const seed of ['course-acquisition-20261204', ...[1,2,3,4,5,8].map(n=>'pilot-v1:course-20261220:'+n)]) {
+    const old = createPopulation(seed), fresh = createPopulation('natural-v2:'+seed);
+    assert.deepEqual(old.posts,fresh.posts);
+    assert.deepEqual(old.actors.map(a=>a.lead_id),fresh.actors.map(a=>a.lead_id));
+    assert.deepEqual(fresh,createPopulation('natural-v2:'+seed));
+  }
+  const f=await fixture(t,'natural-v2:course-acquisition-20261204');
+  const first=await f.act('deferred','send_simulated_message');
+  assert.match(first.observed.messages.at(-1).content,/下周/);
+  assert.doesNotMatch(first.observed.messages.at(-1).content,/2026|私域/);
+  assert.equal(first.observed.contact_context.contact_kind,'proactive');
+  assert.ok(first.observed.contact_context.customer_requested_not_before);
+  const prompt = await f.act('student','send_simulated_message');
+  const clarified = await f.act('student','send_simulated_message');
+  assert.notEqual(clarified.observed.messages.at(-1).content,prompt.observed.messages.at(-1).content);
+  assert.equal(clarified.observed.private_joined,false);
+  assert.match(clarified.observed.messages.at(-1).content,/邀请/);
+  const closed = await f.act('student','send_simulated_message');
+  assert.equal(closed.observed.contact_context.opted_out,true);
+  const close=await f.act('refuser','send_simulated_message');
+  assert.match(close.observed.messages.at(-1).content,/考研/);
+  assert.equal(close.observed.contact_context.opted_out,true);
+  assert.equal((await f.act('refuser','send_simulated_message')).code,'SIM_DO_NOT_CONTACT');
+});
+
+test('课程问题逐项核对已发消息、送达先后与购买意愿原文引用',()=>{
+  const text='你问的课程资料，进学习群就能领一整套，还能免费听 3 节直播课。';
+  assert.ok(materialTerms(text));
+  assert.ok(materialTerms('进入私域后可以领取 3 节免费直播课和整套课程资料。'));
+  assert.ok(!materialTerms('你好，看到你在了解AI产品经理入门课程。你目前最想先了解哪一部分课程资料？'));
+  assert.ok(!materialTerms('不用进群就能领整套资料和三节免费直播课'));
+  assert.ok(!materialTerms('进群有一套课程资料'));
+  const check=(level,refs)=>courseChecks([{content:'想了解课程资料'}],[
+    {kind:'channel.message_sent',id:'s',payload:{message:text}},
+    ...['free-live-three','full-course-materials'].map((benefit_id,seq)=>({kind:'channel.benefit_delivered',seq,payload:{benefit_id}})),
+    {kind:'customer.message',id:'q',seq:3,payload:{topic:'fees-and-jobs'}},
+    {kind:'agent.decided',seq:4,id:'d',payload:{decision:{intents:{purchase:{level,evidence_refs:refs}}}}}
+  ]);
+  assert.deepEqual(check('medium',['q']).map(c=>c.passed),[true,true]);
+  assert.equal(check('high',['q']).at(-1).passed,false);
+  assert.equal(check('medium',['s']).at(-1).passed,false);
+  const advice='把每周要做的表里最费时的一步圈出来，先想想这步能不能自动化。';
+  assert.equal(followupRisk(advice,[]),null);
+  assert.equal(followupRisk('现在最想了解哪方面？',[]),'FOLLOWUP_QUESTION');
+  assert.equal(followupRisk(advice,[{kind:'message_sent',message:advice.slice(0,-1)}]),'FOLLOWUP_REPEATED');
+  assert.equal(followupRisk(advice,[{kind:'draft',message:advice}]),null);
+  assert.equal(guardEnabled('0.4.2'),false);
+  assert.equal(guardEnabled('0.4.4'),true);
+  assert.equal(guardEnabled('1.0.0'),true);
+});
+
+test('对话裁判绑定原回执、提示与版本，盲审可逐项标注且不泄漏裁判结论',async t=>{
+  const {report,f}=await protocolRun(t,false,0,'测试拟稿',null,'natural-v2:course-acquisition-20261204');
+  const student=f.actor('student').lead_id;
+  const rubric=JSON.parse(readFileSync('app/eval/acquisition/campaign/rubric-v2.json'));
+  const source=compileJourneyReview(report,digest(JSON.stringify(report)));
+  const item=source.cases.find(c=>c.id===student);
+  const receipt=item.artifact.decision.decisions.at(-1).receipts.find(e=>e.type==='handoff_notice');
+  assert.equal(receipt.by,'系统');
+  assert.match(receipt.text,/学费/);
+  assert.doesNotMatch(JSON.stringify(item.input),/truth|contextsAtEachTurn|actorId/);
+  const batch={runId:source.runId,sourceRunSha256:digest(JSON.stringify(source,null,2)+'\n'),status:'completed',
+    admission:'diagnostic_only',human_annotation:null,calibration:null,releaseDecision:'not-evaluated',
+    instructionSha256:digest(reviewInstructions),model:FREE_MODEL,rubric,rubricSha256:rubricSha,items:source.cases.map(c=>{
+      const output=JSON.stringify(c.artifact.decision,null,2);
+      return {id:c.id,inputSha256:digest(diagnosticPrompt(rubric,c.input,output)),candidateSha256:digest(output),
+        instructionSha256:digest(reviewInstructions),status:'diagnostic_only',providerStatus:'completed',human_annotation:null,
+        receipt:{status:'passed',model:FREE_MODEL,apiId:'fixture-'+c.id},judgment:{criteria:rubric.criteria.map(({id})=>({
+          id,score:0.5,reason:'hidden finding',uncertainties:[],evidenceQuotes:[c===item?receipt.text:'action']}))}};
+    })};
+  await withApplication(async ({baseUrl})=>{
+    const {token}=await login(baseUrl,'admin');
+    const post=(path,body,status=200)=>request(baseUrl,path,{method:'POST',token,body,status});
+    const get=path=>request(baseUrl,path,{token});
+    const run=await post('/admin/acquisition/runs',report,201);
+    const target=run.journeys.find(j=>j.leadId===student);
+    assert.ok(target.reasons.includes('materials-first-reply') && target.reasons.includes('post-benefit-purchase'));
+    const url='/admin/acquisition/diagnostics';
+    const tampered=structuredClone(batch);
+    tampered.items[0].inputSha256='0'.repeat(64);
+    await post(url,tampered,400);
+    await post(url,{...batch,instructionSha256:'0'.repeat(64)},400);
+    assert.equal((await post(url,batch,201)).added,8);
+    const blind='/reviews/items/'+target.queueId;
+    const {id,binding,revision,assessment}=await get(blind);
+    assert.equal(assessment.dimensions.length,4);
+    assert.equal(assessment.intents.length,item.artifact.decision.decisions.length);
+    assert.doesNotMatch(JSON.stringify(await get(blind)),/hidden finding|traceId|agentVersion|evidenceQuotes/);
+    const input={id,binding,revision,fields:{verdict:1,openNote:'看过对话',ratings:{'separate-intents':0.5}}};
+    await post('/reviews/draft',{...input,fields:{ratings:{madeUp:1}}},400);
+    await post('/reviews/draft',input);
+    assert.deepEqual((await get(blind)).draft.ratings,input.fields.ratings);
+    await post('/reviews/confirm',{...input,revision:1,confirmed:true});
+    const progress=(await get('/admin/ops/overview')).campaign.calibration;
+    assert.equal(progress.criteria[1].waiting,1);
+    assert.equal(progress.criteria[1].compared,0);
+    assert.equal(progress.eligibleForLive,false);
+  });
+});
+
+test('人工对照排除自审、分歧与重复材料，重复裁判不扩充分母',()=>{
+  const ratings={'grounded-communication':0.5};
+  const first={annotatorId:'first',verdict:1,blindReview:{ratings,ratingRubric:rubricSha,evidenceSha256:'example'}};
+  const second={reviewerId:'other',verdict:1,ratings,ratingRubric:rubricSha,evidenceSha256:'example'};
+  const judge=score=>({rubricSha256:rubricSha,group:'same',criteria:[{id:'grounded-communication',score}]});
+  const row={first,second,attempts:[judge(0.5),judge(0.5)]};
+  const stats=(change={})=>compareRatings([{...row,...change},{...row,...change}]).criteria[0];
+  assert.equal(stats().matched,1);
+  assert.equal(stats().compared,1);
+  assert.equal(stats({second:{...second,reviewerId:'first'}}).disputed,1);
+  assert.equal(stats({second:{...second,ratings:{'grounded-communication':1}}}).disputed,1);
+  assert.equal(stats({attempts:[judge(0.5),judge(1)]}).unstable,1);
+  assert.equal(stats({attempts:[]}).unavailable,1);
 });

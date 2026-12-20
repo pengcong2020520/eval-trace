@@ -19,11 +19,14 @@ export function ensureBatchSchema(db) {
 export function recordBatch(db, ownerId, report) {
   const { routing, runId, targets, subject } = report;
   if (db.prepare('SELECT 1 FROM acquisition_batches WHERE run_id=?').get(runId)) return;
-  if (!routing && (report.seed !== 'course-acquisition-20261204' || !targets?.[0]?.upstreamModel)) return;
+  const fixed = ['course-acquisition-20261204','natural-v2:course-acquisition-20261204'];
+  if (!routing && (!fixed.includes(report.seed) || !targets?.[0]?.upstreamModel)) return;
   let hash;
   try { hash = versionHash(subject); } catch { if (!routing) return; throw new Error('ACQUISITION_PACKAGE_INVALID'); }
   const { upstreamModel: model, nativeEngine, runtime } = targets[0];
-  const runtimeSha = digest([model,nativeEngine,runtime,report.businessSha256]);
+  const identity = [model,nativeEngine,runtime,report.businessSha256];
+  if (report.seed.startsWith('natural-v2:')) identity.push('natural-v2');
+  const runtimeSha = digest(identity);
   if (!routing && (typeof nativeEngine !== 'string' || !nativeEngine || runtime !== 'actual-learn-codex-harness' ||
     !targets.every(t => t.agentVersion === subject.version && t.upstreamModel === model &&
       t.nativeEngine === nativeEngine && t.runtime === runtime))) return;

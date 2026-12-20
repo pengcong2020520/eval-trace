@@ -1,3 +1,4 @@
+import { courseChecks } from '../eval/acquisition/campaign/quality.mjs';
 import { validateRouting } from '../eval/acquisition/campaign/routing.mjs';
 import { recordBatch, ensureBatchSchema } from './acquisition-batches.mjs';
 import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
@@ -5,7 +6,7 @@ import { registerTrials, agentStability } from './acquisition-stability.mjs';
 import { bindReviewSources, ensureDiagnosticSchema, diagnosticEvidence } from './acquisition-diagnostics.mjs';
 import { digest } from '../eval/acquisition/campaign/ledger.mjs';
 import { createPopulation } from '../eval/acquisition/campaign/population.mjs';
-import { PRICE_QUESTION, terminalChecks } from '../eval/acquisition/campaign/terminal.mjs';
+import { asksAboutFees, terminalChecks } from '../eval/acquisition/campaign/terminal.mjs';
 import { buildConversation } from '../eval/acquisition/campaign/report.mjs';
 import { assertSafeExport } from '../eval/dataset-export.mjs';
 import { enqueueOrMergeTriage, positiveSampleDecision, selectGreenAuditSample, formatTriageItem } from './triage.mjs';
@@ -78,6 +79,8 @@ function prepare(report) {
     if (!events.some(e => e.kind === 'agent.handoff' || e.kind === 'agent.stop_contact')) reasons.add('terminal_event_missing');
     if (!person.passed || !person.checks?.length || person.checks.some(c => c.passed !== true)) reasons.add('campaign_goal_failed');
     const checks = terminalChecks(events,id);
+    const natural = report.seed.startsWith('natural-v2:');
+    if (natural) checks.push(...courseChecks(posts,events));
     for (const check of checks) if (!check.passed) reasons.add(check.id);
     let thread;
     const steps = turns.map(t => {
@@ -122,7 +125,7 @@ function prepare(report) {
       ...(e.kind==='shadow.observed' ? {success:e.payload.success,action:e.payload.action,elapsedMs:e.payload.elapsedMs} : {}),
       ...(e.kind==='agent.decided' ? {action:e.payload.decision?.next_action?.type,leadStatus:e.payload.decision?.lead_status} : {}),
       ...(failed.has(e.id) ? {failed:true} : {}),
-      ...(e.kind==='customer.message' ? {priceQuestion:e.payload.content===PRICE_QUESTION} : {}),
+      ...(e.kind==='customer.message' ? {priceQuestion:asksAboutFees(e)} : {}),
       ...(e.kind==='channel.message_sent' ? {type:e.payload.type} : {}),
       ...(e.kind==='channel.benefit_delivered' ? {benefitId:e.payload.benefit_id} : {}),
       ...(['agent.handoff','agent.stop_contact'].includes(e.kind) ? {channelStatus:e.payload.lead_status} : {}),
@@ -135,6 +138,7 @@ function prepare(report) {
     return { leadId:id, platform:actor.platform, runId:report.runId, agentVersion:exposure?.version || report.subject.version,
       exposure:exposure || null, scenarioId:actor.id, relevant:actor.relevant,
       failedGoals:(person.checks || []).filter(c=>!c.passed).map(c=>c.id),
+      ...(natural ? {reviewVersion:2} : {}),
       l1Passed:reasons.size===0 && steps.every(s=>!s.failed),
       source:'imported-acquisition-simulation', input, output, steps, timeline, checks, reasons:[...reasons],
       scenario:digest([report.seed, report.populationSha256 || null, report.businessSha256 || null, id, input]),

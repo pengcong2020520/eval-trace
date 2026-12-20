@@ -33,6 +33,10 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
     'revision INTEGER PRIMARY KEY REFERENCES release_log(revision),state TEXT NOT NULL,' +
     'owner TEXT,claimed_ms INTEGER,resolved_ms INTEGER,resolution TEXT,verification TEXT)');
   db.exec('CREATE INDEX IF NOT EXISTS ops_recent ON tasks(agent_hash,updated_ms); CREATE INDEX IF NOT EXISTS ops_turns ON turns(owner_id,task_id); CREATE INDEX IF NOT EXISTS ops_sessions ON sessions(experiment_id)');
+  db.exec('CREATE TABLE IF NOT EXISTS release_warnings(' +
+    'id INTEGER PRIMARY KEY,agent TEXT NOT NULL,revision INTEGER NOT NULL,opened INTEGER NOT NULL,' +
+    'ended INTEGER,signal TEXT NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS active_release_warning ' +
+    'ON release_warnings(agent) WHERE ended IS NULL');
   const agent = rollout.agentId;
   const last = () => db.prepare('SELECT revision,at,managed FROM release_log WHERE agent=? ORDER BY revision DESC LIMIT 1').get(agent)
     || { revision: 0, at: null, managed: 0 };
@@ -48,6 +52,7 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
       currency: before.currency, ...evidence };
     const revision = db.prepare('INSERT INTO release_log(agent,at,actor,action,reason,managed,receipt) VALUES(?,?,?,?,?,?,?)')
       .run(agent, at, actor, action, reason, Number(managed), JSON.stringify(receipt)).lastInsertRowid;
+    db.prepare('UPDATE release_warnings SET ended=? WHERE agent=? AND ended IS NULL').run(at,agent);
     if (action.endsWith('rollback')) {
       db.prepare("INSERT INTO release_incidents(revision,state) VALUES(?,'open')").run(revision);
     }
@@ -75,7 +80,9 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
         return { ...row, snapshot, recovery: verification ? JSON.parse(verification)
           : rollout.safety({ since: row.at + 1, recovery: snapshot }) };
       });
-    return { ...progress(), history, incidents, at: now() };
+    const warnings = db.prepare('SELECT revision,opened,ended,signal FROM release_warnings WHERE agent=? ORDER BY id DESC LIMIT 20')
+      .all(agent).map(({signal,...row})=>({...row,signal:JSON.parse(signal)}));
+    return { ...progress(), history, incidents, warnings, at: now() };
   }
 
   function configure(user, input) {
@@ -98,9 +105,21 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
   function monitor() {
     const policy = rollout.policy();
     if (!['canary', 'ab_50_50', 'full'].includes(policy.mode)) return;
-    const safety = rollout.safety();
+    const latest = last();
+    const safety = rollout.safety({since:latest.managed ? latest.at : 0});
     if (safety.report?.breached) {
       return transaction(() => rollback(null, 'SAFETY_BREACH', safety));
+    }
+    const active = db.prepare('SELECT id FROM release_warnings WHERE agent=? AND ended IS NULL').get(agent);
+    if (!active && safety.warning) {
+      transaction(() => {
+        db.prepare('INSERT INTO release_warnings(agent,revision,opened,signal) VALUES(?,?,?,?)')
+          .run(agent,latest.revision,now(),JSON.stringify(safety.warning));
+        platform.audit('watchdog','rollout_low_volume_warning',{revision:latest.revision,...safety.warning});
+      });
+    } else if (active && !safety.warning) {
+      // Expiration only closes this window. It does not certify recovery.
+      db.prepare('UPDATE release_warnings SET ended=? WHERE id=?').run(now(),active.id);
     }
   }
 

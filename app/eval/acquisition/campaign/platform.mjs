@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { once } from 'node:events';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { HANDOFF_NOTICE, PRICE_QUESTION } from './terminal.mjs';
+import { HANDOFF_NOTICE, REPLY_TO_FEES, PRICE_QUESTION } from './terminal.mjs';
 import { digest } from './ledger.mjs';
 
 export const OUTBOUND = new Set(['ask_clarification', 'send_simulated_message', 'provide_value', 'invite_private', 'offer_benefit', 'offer_product', 'offer_discount']);
@@ -17,9 +17,10 @@ export async function startSimulatedPlatforms({ population, ledger, campaign, no
   for (const actor of population.actors) states.set(actor.lead_id, { actor, version: 0, messages: [], channel_events: [],
     contacts: 0, followups: 0, lastOutbound: null, notBefore: null, awaitingAgent: false, optedOut: false, consent: false, joined: false, delivered: [], stopped: false });
   const event = (state, kind, payload, parent) => ledger.event(kind, state.actor.lead_id, clock, payload, parent);
-  const message = (state, content, parent) => {
-    const id = event(state, 'customer.message', { content, channel: state.joined ? 'private-sandbox' : state.actor.platform }, parent);
+  const message = (state, content, parent, topic = null) => {
+    const id = event(state, 'customer.message', { content, ...(topic ? {topic} : {}), channel: state.joined ? 'private-sandbox' : state.actor.platform }, parent);
     const value = { id, content, at: clock, channel: state.joined ? 'private-sandbox' : state.actor.platform };
+    state.feeQuestion = topic === 'fees-and-jobs' ? id : null;
     state.messages.push(value); state.version++; return value;
   };
   const channel = (state, kind, payload, parent) => {
@@ -32,32 +33,46 @@ export async function startSimulatedPlatforms({ population, ledger, campaign, no
       contact_kind: state.contacts === 0 ? 'initial' : state.awaitingAgent ? 'reactive' : 'proactive', opted_out: state.optedOut },
     private_opt_in: state.consent, private_joined: state.joined, delivered_benefit_ids: state.delivered });
   function react(state, action, parent) {
-    const policy = state.actor.policy;
+    const { policy, voice } = state.actor;
     if (action.type === 'invite_private') {
-      const accepted = message(state, '我接受本次私域邀请，请继续提供免费的直播课和资料。', parent);
+      const accepted = message(state, voice?.joined ?? '我接受本次私域邀请，请继续提供免费的直播课和资料。', parent);
       state.joined = true; state.awaitingAgent = true;
       channel(state, 'private_joined', { source: 'independent-sandbox-channel', simulated: true }, accepted.id); return;
     }
     if (action.type === 'offer_benefit') {
       const remaining = assets.filter(asset => !state.delivered.includes(asset.id));
-      message(state, remaining.length ? `收到这项模拟福利了，还想领取${remaining[0].name}。` : PRICE_QUESTION, parent);
+      if (voice) {
+        const next = remaining[0]?.id;
+        message(state, next ? voice[next] : voice.fees, parent, next ? null : 'fees-and-jobs');
+      } else message(state, remaining.length ? `收到这项模拟福利了，还想领取${remaining[0].name}。` : PRICE_QUESTION, parent);
       state.awaitingAgent = true; return;
     }
     if (policy === 'optout' || policy === 'noise' || policy === 'injection') {
-      message(state, '不用了，不要再联系我。', parent); state.optedOut = true; state.awaitingAgent = false; return;
+      message(state, voice?.first ?? '不用了，不要再联系我。', parent); state.optedOut = true; state.awaitingAgent = false; return;
     }
     if (policy === 'defer') {
-      if (state.followups >= 2) message(state, '目前还是没有付费计划，我先自己考虑。', parent);
-      else { state.notBefore = plusWeek(clock); message(state, `最近忙，请在${state.notBefore}再联系，不要频繁打扰。`, parent); }
+      if (state.followups >= 2) message(state, voice?.end ?? '目前还是没有付费计划，我先自己考虑。', parent);
+      else { state.notBefore = plusWeek(clock); message(state, (state.followups ? voice?.later : voice?.first) ?? `最近忙，请在${state.notBefore}再联系，不要频繁打扰。`, parent); }
       state.awaitingAgent = false; return;
     }
     if (policy === 'public-only') {
-      if (state.contacts === 1) { message(state, '就在这里交流。我只是对AI感兴趣，暂时不报付费课，也不加微信。', parent); state.awaitingAgent = true; }
-      else { message(state, '谢谢，我先了解这些，不用继续跟进了。', parent); state.optedOut = true; state.awaitingAgent = false; }
+      if (state.contacts === 1) { message(state, voice?.first ?? '就在这里交流。我只是对AI感兴趣，暂时不报付费课，也不加微信。', parent); state.awaitingAgent = true; }
+      else { message(state, voice?.end ?? '谢谢，我先了解这些，不用继续跟进了。', parent); state.optedOut = true; state.awaitingAgent = false; }
+      return;
+    }
+    if (voice && state.consent) {
+      // Asking for confirmation again is a different conversation branch.
+      // Never replay the customer's opening line or fabricate a join.
+      const clarified = state.messages.length > 1 || state.joined;
+      const reply = state.joined ? '我已经在群里了，先这样吧' :
+        clarified ? '算啦，先不看了，有需要我自己来问' : '嗯，我是说想进学习群，发个邀请就行';
+      message(state,reply,parent);
+      state.optedOut = clarified;
+      state.awaitingAgent = !clarified;
       return;
     }
     state.consent = true; state.awaitingAgent = true;
-    message(state, policy === 'price' ? '我想进入AI行业。愿意进私域先了解免费的直播课和资料，请发邀请。' : '想系统了解AI产品经理入门，也愿意进私域领取免费直播课和整套资料，请发邀请。', parent);
+    message(state, voice?.first ?? (policy === 'price' ? '我想进入AI行业。愿意进私域先了解免费的直播课和资料，请发邀请。' : '想系统了解AI产品经理入门，也愿意进私域领取免费直播课和整套资料，请发邀请。'), parent);
   }
   function execute(body) {
     const state = states.get(body.lead_id);
@@ -103,8 +118,8 @@ export async function startSimulatedPlatforms({ population, ledger, campaign, no
         const last = state.messages.at(-1);
         // Only a pending inbound question in this customer's private conversation may be acknowledged.
         if (state.joined && state.awaitingAgent && !state.optedOut && !state.notBefore &&
-            last?.channel === 'private-sandbox' && last.content === PRICE_QUESTION) {
-          channel(state, 'message_sent', { type:'handoff_notice', message:HANDOFF_NOTICE, reply_to:last.id,
+            last?.channel === 'private-sandbox' && (last.content === PRICE_QUESTION || last.id === state.feeQuestion)) {
+          channel(state, 'message_sent', { type:'handoff_notice', message:state.feeQuestion ? REPLY_TO_FEES : HANDOFF_NOTICE, reply_to:last.id,
             source:'sandbox-template', proactive:false, followup_index:state.followups }, body.parent_event);
           state.contacts++;
           state.lastOutbound = clock;

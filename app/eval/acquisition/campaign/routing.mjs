@@ -24,11 +24,16 @@ export function assignmentPolicy({ experiment, stage, batch, stable, candidate }
     stableVersion: stable.version, stableHash, canaryVersion: candidate.version, canaryHash };
 }
 
+function matchesPilot(seed,{experiment,batch}) {
+  const legacy = 'pilot-v1:' + experiment + ':' + batch;
+  return seed===legacy || seed==='natural-v2:'+legacy;
+}
+
 // Use the application's actual rollout engine, with a policy local to this
 // campaign ledger. No production session or task is created by a simulation.
 export function configureCampaign(ledger, population, plan) {
   const policy = assignmentPolicy(plan);
-  if (population.seed !== 'pilot-v1:' + plan.experiment + ':' + plan.batch) throw new Error('ACQUISITION_BATCH_MISMATCH');
+  if (!matchesPilot(population.seed,plan)) throw new Error('ACQUISITION_BATCH_MISMATCH');
   ensureRolloutPolicy(ledger.db);
   const engine = createRolloutEngine({ db: ledger.db, provider: { agentId: AGENT }, instanceId: AGENT });
   engine.configure(policy);
@@ -77,7 +82,7 @@ export function validateRouting(report, population) {
   if (routing.candidate === '[CIRCULAR]') routing.candidate = structuredClone(report.subject);
   const policy = assignmentPolicy(routing);
   match(typeof routing.experiment === 'string' && routing.admission === 'simulation_only' &&
-    report.seed === 'pilot-v1:' + routing.experiment + ':' + routing.batch &&
+    matchesPilot(report.seed,routing) &&
     report.events[0].payload.routingSha256 === digest(routing) && digest(policy) === digest(routing.policy) &&
     digest(report.subject) === digest(routing.candidate) && routing.assignments.length === population.actors.length);
   match(report.targets.length === (routing.stage === 'shadow' ? 5 : 4) &&
