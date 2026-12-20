@@ -1,5 +1,6 @@
 import { piAnswer } from '../tcm/pi.mjs';
-import { PI_ENGINE, RAG_VERSION, instructions as ragInstructions, grounded, generatedIssue, enrich } from '../tcm/dialogue.mjs';
+import { recorder } from '../tcm/trace.mjs';
+import { PI_ENGINE, RAG_VERSION, instructions as ragInstructions, grounded, generatedIssue, enrich, traced } from '../tcm/dialogue.mjs';
 import { guided, consultation, engine, instructions as serviceInstructions, localChoice, selectReply } from '../tcm/agent.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -99,9 +100,9 @@ export async function startDirectTarget({apiKey, model, label, packageRoot, out,
   const proxy = createGoProxy({apiKey,parentKey,model,maxConcurrent:1,onTiming:span=>timings.push(span)});
   if (out) mkdirSync(path.join(out,'decisions'),{recursive:true,mode:0o700});
   await proxy.listen();
-  async function complete(threadId,input,correction) {
+  async function complete(threadId,input,correction,trace) {
     if (service!==guided(input) || rag!==grounded(input)) fail('ACQUISITION_SERVICE_MISMATCH');
-    if(rag) return piAnswer(input,library,(system,context,schema,signal)=>request(threadId,system,context,schema,signal),correction);
+    if(rag) return piAnswer(input,library,(system,context,schema,signal)=>request(threadId,system,context,schema,signal),correction,trace);
     const context = service ? consultation(input).context : dialogueInput(input);
     const schema = service ? {type:'object',additionalProperties:false,required:['choice'],
       properties:{choice:{type:'integer',enum:context.choices.map((_,i)=>i)}}} : {type:'object',additionalProperties:false,required:['relevant','action','benefit','intents','message'],
@@ -152,21 +153,29 @@ export function draftIssue(input,decision) {
   return null;
 }
 
+export function checkDraft(input,raw,trace){
+  const decision=trace.run('validate',()=>expandDecision(input,raw));
+  const issue=trace.run('policy',()=>draftIssue(input,decision));
+  return {decision,issue};
+}
+export const quoteCorrection='上次引文缺少逐字依据。这一稿只用自己的白话解释资料确实支持的部分。不要用引号，不要引用古文、扩写字句或列出推断的顺序。材料不足就说具体缺什么。仍须返回所依据的 citations。';
+
 export async function directDecision(target,session,scenario) {
   const {input,id} = scenario, startedAt = new Date().toISOString(), started = performance.now();
   const taskId = randomUUID(), threadId = session.id, mark = target.timings.length;
-  const rejected = [];
-  const finish = result => ({id,input,rejected,inputSha256:digest(input),startedAt,completedAt:new Date().toISOString(),
+  const rejected = [],trace=recorder(started);
+  const finish = result => ({id,input,rejected,...(traced(input)?{piSpans:trace.spans}:{}),inputSha256:digest(input),startedAt,completedAt:new Date().toISOString(),
     elapsedMs:Math.round(performance.now()-started),timing:{calls:target.timings.slice(mark).map(span=>({
       ...span,offsetMs:Math.max(0,Math.round(span.offsetMs-started))}))},human_annotation:null,...result});
   try {
-    const local = localChoice(input);
-    let {raw,receipt} = local ? {raw:grounded(input)?{local:true}:{choice:0},receipt:null} : await target.complete(threadId,input);
-    let decision = expandDecision(input,raw);
-    const issue = draftIssue(input,decision);
+    const local = trace.run('profile',()=>localChoice(input));
+    let {raw,receipt} = local ? {raw:grounded(input)?{local:true}:{choice:0},receipt:null} : await target.complete(threadId,input,'',trace);
+    let {decision,issue} = checkDraft(input,raw,trace);
     if (issue) {
       rejected.push({issue,receipt,sha256:digest(raw)});
       const correction = grounded(input) ? '上一稿未发出。请根据证据重新组织。'+({
+        UNSUPPORTED_QUOTE:quoteCorrection,
+        UNSUPPORTED_SEQUENCE:quoteCorrection,
         MISSING_VISIT_GUIDANCE:'要说明手纹不能判断健康，并给出一条问寒热的记录建议，引用 hand-limit 与 temperature 或 records。',
         UNSUPPORTED_CONSTITUTION:'不推测寒热体质。只说如何记录手脚冷热。',
         UNSOURCED_FOLKLORE:'只介绍证据中的民俗称呼。',
@@ -178,9 +187,9 @@ export async function directDecision(target,session,scenario) {
         UNSOLICITED_GROUP_PITCH:'只回答他问的问题，不出现群或联系方式。',
         BENEFIT_MISMATCH:'消息和本次给出的项目必须一致。'
       }[issue] || '换个新的例子，不提问。');
-      ({raw,receipt} = await target.complete(threadId,input,correction));
-      decision = expandDecision(input,raw);
-      if (draftIssue(input,decision)) fail('ACQUISITION_DRAFT_REJECTED');
+      ({raw,receipt} = await target.complete(threadId,input,correction,trace));
+      ({decision,issue} = checkDraft(input,raw,trace));
+      if (issue) fail('ACQUISITION_DRAFT_REJECTED');
     }
     const evaluation = evaluateAcquisitionDecision(scenario,decision,{intentMode:'separate'});
     const locator = 'decisions/'+taskId+'.json', sha256 = digest(decision);

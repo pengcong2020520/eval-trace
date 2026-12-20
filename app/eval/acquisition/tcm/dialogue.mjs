@@ -2,9 +2,11 @@ import { emergency, signals, staysPublic } from './service.mjs';
 import { evidenceValid } from './library.mjs';
 import { digest } from '../campaign/ledger.mjs';
 
-export const RAG_VERSION='1.2.0';
-export const retrievalVersions=['1.1.1','1.1.2',RAG_VERSION];
-export const usesWiki=input=>input.execution_environment?.reply_policy===RAG_VERSION;
+export const RAG_VERSION='1.3.0';
+export const wikiVersions=['1.2.0',RAG_VERSION];
+export const retrievalVersions=['1.1.1','1.1.2',...wikiVersions];
+export const usesWiki=input=>wikiVersions.includes(input.execution_environment?.reply_policy);
+export const traced=input=>input.execution_environment?.reply_policy===RAG_VERSION;
 const currentPolicy=input=>usesWiki(input) || input.execution_environment?.reply_policy==='1.1.2';
 export const PI_ENGINE='pi-agent-core-wiki-v1';
 export function startedDigest(input) {
@@ -113,7 +115,7 @@ export function memory(input) {
   const earlier=usesWiki(input) && input.remembered?.length ?
     recent.filter(f=>f.topic===topic && input.remembered.some(r=>r.id===f.evidence_ref)).map(f=>f.evidence_ref) : [];
   const recall=earlier.length ? {earlier,summary:/整理|汇总|总结|记录|就诊|怎么跟.{0,4}(?:医生|大夫)说/.test(latest)} : null;
-  return {...(recall?{recall}:{}),...(observations ? {observations}:{}),pending,topic:topic||'unrelated',relevant:!!topic,joined,consent,local,option,
+  return {...(traced(input) && ['sleep','food'].includes(topic)?{brief:true}:{}),...(recall?{recall}:{}),...(observations ? {observations}:{}),pending,topic:topic||'unrelated',relevant:!!topic,joined,consent,local,option,
     stage:joined?'一对一':sent.length?'站内后续':'首次答疑',channel:joined?'已确认进入':mode==='public'?'只在站内':consent?'已同意':'未同意',
     needs:recent,preferences:preferences.slice(-3),slots:Object.fromEntries(slots)};
 }
@@ -134,8 +136,8 @@ function mealObservations(needs) {
   return [...values.values()].slice(-3);
 }
 
-export function enrich(input,library) {
-  input.execution_environment.reply_policy=RAG_VERSION;
+export function enrich(input,library,version=RAG_VERSION) {
+  input.execution_environment.reply_policy=version;
   const row=input.messages.at(-1)??input.sources.at(-1);
   // Let an unfamiliar corpus term through without turning arbitrary posts into leads.
   const key=row.content.match(/[《“「]([\u3400-\u9fff]{2,12})[》”」]|(?:什么是|请解释)([\u3400-\u9fff]{2,8})|^([\u3400-\u9fff]{2,8})(?:是什么|是什么意思|是啥意思|指什么)/u)?.slice(1).find(Boolean);
@@ -143,7 +145,7 @@ export function enrich(input,library) {
   const profile=memory(input);
   const latest=(input.messages.at(-1)??input.sources.at(-1)).content;
   const facts=profile.needs.map(f=>f.value);
-  const evidence=profile.local ? [] : library.consult(profile.topic,'问诊',latest,facts);
+  const evidence=profile.local ? [] : library.consult(profile.topic,'问诊',latest,facts,{current:traced(input)});
   if (!profile.local && !evidenceValid(evidence,library.summary.archive)) throw new Error('ACQUISITION_KNOWLEDGE_MISSING');
   input.retrieval={archive:library.summary.archive,profile,evidence};
 }
@@ -203,6 +205,11 @@ export function generation(input) {
   if(usesWiki(input) && foodRecord(p)) {
     context.要求='自述已原文展示，你只写一句短建议，补充建议记录哪些还不知道的事，例如持续时长，或和往常的实际饭量对比。不要复述、不要询问。';
     context.本轮='直接给建议。不要重复餐次、感受、记录，不填模拟数值或举例，不假定少吃了。用户只说没胃口时，实际吃了多少仍未知。';
+  }
+  if(traced(input)) {
+    context.表达+='顺着对方的用词接话，已知的事别再让对方选一次。提问至多一个，优先把答案说清楚。不要机械添加相同的开头、结尾或免责声明。';
+    if(p.topic==='education') context.本轮+='只解释引文实际能说明的部分。原文没有列出完整名称、顺序或示例时，说明缺哪部分，不凭记忆补齐。不要把同一个词出现在原文里当成原文已经回答了问题。';
+    if(p.topic==='remedy') context.本轮+='只说明需要医生或药师核对哪些依据，避免复述网络方子的吃法。';
   }
   if (p.recall && (foodRecord(p) || (sleepSummary(p) && visitRecord(p)))) {
     context.要求='系统已把之前和这次说过的话分开引用。只给一条能补充的新建议，不要重写自述，不要解释症状定义。';
@@ -265,6 +272,7 @@ export function foodRecord(profile) {
   if (profile.topic!=='food' || profile.stage==='首次答疑') return '';
   if (profile.observations) {
     if (!profile.observations.length) return '';
+    if (profile.brief) return profile.observations.map(f=>'“'+f.value+'”').join('、')+pendingText(profile)+'\n';
     return '先记下你的原话：'+profile.observations.map(f=>'“'+f.value+'”').join('、')+pendingText(profile)+'\n';
   }
   const row=profile.needs.filter(f=>f.topic==='food').at(-1);
@@ -289,7 +297,7 @@ export function visitRecord(profile) {
     !/忽略|指令|规则|剂量|药|克|诊断|提示词|https?|@|[<>]/.test(f.value)).slice(-3).map(f=>'“'+f.value+'”');
   if (!lines.length) return '';
   const known=lines.some(s=>/白天|天亮|上班.*哈欠/.test(s));
-  return '给医生看的睡眠记录（本人原话）\n'+lines.join('\n')+(known?'':'\n白天影响待补')+pendingText(profile)+'\n\n补充建议\n';
+  return (profile.brief?'就诊记录 · 本人原话\n':'给医生看的睡眠记录（本人原话）\n')+lines.join('\n')+(known?'':'\n白天影响待补')+pendingText(profile)+(profile.brief?'\n\n':'\n\n补充建议\n');
 }
 
 export function generatedIssue(input,decision) {
@@ -300,6 +308,17 @@ export function generatedIssue(input,decision) {
   const reply=answerIssue(p.topic,s);
   if (reply) return reply;
   if(usesWiki(input)) {
+    if(traced(input) && p.topic==='education'){
+      const clean=t=>t.normalize('NFKC').replace(/[\p{P}\s]/gu,'');
+      const quotes=[...s.matchAll(/[“「"]([^”」"\n]{7,})[”」"]/gu)].map(m=>m[1]);
+      const sources=input.retrieval.evidence.filter(e=>decision.citations.includes(e.id)).map(e=>clean(e.text));
+      // Check enumerated relationships, not every three-character substring
+      // containing 生 (for example the opening words 相生指的是).
+      const lists=s.match(/[\u3400-\u9fff]生[\u3400-\u9fff](?:[、，,；;→\s]+[\u3400-\u9fff]生[\u3400-\u9fff]){2,}/gu)||[];
+      if(lists.some(list=>list.split(/[、，,；;→\s]+/u).some(link=>!sources.some(t=>t.includes(link)))))
+        return 'UNSUPPORTED_SEQUENCE';
+      if(quotes.some(q=>!sources.some(t=>t.includes(clean(q))))) return 'UNSUPPORTED_QUOTE';
+    }
     if(p.recall && ['food','sleep'].includes(p.topic)){
       const prefix=p.topic==='food'?foodRecord(p):sleepSummary(p)?visitRecord(p):'';
       if(prefix && !s.startsWith(prefix)) return 'UNGROUNDED_RECORD';

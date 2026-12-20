@@ -1,6 +1,32 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
+test('Pi trace links open the selected turn and keep Wiki citations separate from blocked drafts', async ({page})=>{
+  const traceId='pi-trace-fixture',event='fixture-event';
+  const rows=[{id:traceId,event,route:'wiki',tools:1,version:'1.3.0',signals:['draft_blocked'],platform:'douyin'}];
+  const observed={code:'draft_blocked',stage:'policy',attempt:1,rule:'UNSUPPORTED_QUOTE'};
+  const pipeline={route:'wiki',source:'recorded',delivery:'sent',facts:1,recalled:0,
+    spans:[{stage:'policy',offsetMs:110,durationMs:3,status:'blocked',rule:observed.rule}],
+    findings:[observed],context:[{title:'示例',page:'p-'+'1'.repeat(20),cited:true}]};
+  await page.route('**/admin/ops/traces',route=>route.fulfill({json:{rows}}));
+  await page.route('**/admin/ops/trace?*',route=>route.fulfill({json:{traceId,messages:[],
+    attribution:{findings:[{code:observed.code,refs:[event],observed,basis:'observed'}]},
+    events:[{id:event,kind:'agent.decided'}],steps:[{eventId:event,pipeline}]}}));
+  await page.goto('/ops?trace='+traceId+'&event='+event+'#traces');
+  await page.locator('#demo').click();
+  const drawer=page.locator('#traceBody');
+  await expect(drawer.locator('.active .pi-waterfall')).toContainText('UNSUPPORTED_QUOTE');
+  await expect(drawer.getByRole('link')).toHaveAttribute('href','/knowledge?wiki=p-'+'1'.repeat(20));
+  await page.getByText('归因线索',{exact:true}).click();
+  await drawer.getByText('定位 '+event).click();
+  await expect(drawer.locator('.active .pi-source')).toContainText('已引用');
+  await page.keyboard.press('Escape');
+  await page.getByLabel('全部状态').selectOption('retrieval');
+  await expect(page.getByText('没有匹配的记录',{exact:false})).toBeVisible();
+  await page.getByLabel('全部状态').selectOption('draft_blocked');
+  await expect(page.getByText('查看链路 →')).toBeVisible();
+});
+
 async function signIn(page, username) {
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Open workbench' })).toBeEnabled();

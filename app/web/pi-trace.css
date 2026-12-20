@@ -1,0 +1,14 @@
+.pi-trace{border:1px solid #c8dcd4;background:#f8fbf9;border-radius:10px;padding:10px 12px;margin:10px 0;color:#233f39;font-size:13px;overflow-wrap:anywhere;line-height:1.55;min-width:0}
+.pi-trace summary{font-weight:600;cursor:pointer;color:#115e50}
+.pi-trace small{display:block;color:#546d68;letter-spacing:normal;font-weight:400;margin:4px 0;text-transform:none}
+.pi-trace p{font-size:13px;margin:7px 0}
+.pi-trace strong{display:block;margin-top:12px}
+.pi-trace .pi-waterfall{display:block;padding:0;margin:10px 0}
+.pi-trace .pi-waterfall li{display:grid;grid-template-columns:minmax(5em,1.3fr) minmax(30px,1fr) max-content;gap:7px;align-items:center;margin:0;padding:4px 0;border:0;background:transparent;list-style:none;font-variant-numeric:tabular-nums}
+.pi-trace .pi-waterfall li::before{display:none}
+.pi-trace .pi-waterfall small{grid-column:1/-1;color:inherit}
+.pi-trace progress{display:block;width:100%;height:8px;accent-color:#147565}
+.pi-trace .pi-issue,.pi-trace .pi-waterfall .pi-warn{background:#fff1dc;color:#81400f;padding:6px;border-radius:5px}
+.pi-source{margin:7px 0;padding:6px 0;border-top:1px solid #dfeae3}
+.pi-source a{color:#106353;text-decoration:underline}
+.pi-trace>span,.pi-trace>p{white-space:normal}

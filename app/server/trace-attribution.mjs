@@ -63,6 +63,13 @@ export function traceAttribution(item, {acquisition,diagnostics,snapshot}={}) {
   const events = acquisition?.timeline || [];
   const spans = (snapshot?.spans || []).filter(s=>s.traceId===item.traceId && s.spanId);
   const findings = [];
+  for (const step of acquisition?.steps||[]) {
+    for (const detail of step.pipeline?.findings||[]) {
+      const refs=[step.eventId,...(step.pipeline.receipt?[step.pipeline.receipt]:[])];
+      findings.push({code:detail.code,stage:detail.stage,observed:detail,refs,chain:causalChain(events,refs),
+        basis:step.pipeline.source==='replayed'?'replayed':'observed',suggestedCategory:null});
+    }
+  }
   const errors = spans.filter(s=>s.status==='ERROR');
   if (errors.length) findings.push({code:'span_error',stage:'execution',suggestedCategory:null,
     refs:errors.map(s=>s.spanId),basis:'observed'});

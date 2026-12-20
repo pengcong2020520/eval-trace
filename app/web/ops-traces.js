@@ -60,7 +60,15 @@ function traces() {
     const source = select('全部平台',Object.entries({...channels,runtime:'主应用'}));
     const versions = [...new Set(result.rows.map(r=>r.version).filter(Boolean))].sort();
     const version = select('全部版本',versions.map(v=>[v,v]));
-    const group = select('全部状态',[['failed','执行失败'],['flagged','L1 未通过'],['measured','已记录请求耗时']]);
+    const group = select('全部状态',[['failed','执行失败'],['flagged','L1 未通过'],['measured','已记录请求耗时'],
+      ['wiki','查过 Wiki'],['retrieval','召回或筛选需检查'],['wiki_uncited','有动态摘录未引用'],['draft_blocked','曾拦截草稿']]);
+    const matches=r=>{
+      if(!group.value) return true;
+      if(group.value==='measured') return r.calls>0;
+      if(group.value==='wiki') return r.route==='wiki' && r.tools>0;
+      if(group.value==='retrieval') return r.signals?.some(s=>['no_matches','all_filtered','anchors_only','rank_cutoff','focus_filtered','focus_not_recalled'].includes(s));
+      return r[group.value] || r.signals?.includes(group.value);
+    };
     const order = select('最慢优先',[['latest','最新优先']]);
     const action = {offer_benefit:'发放福利',invite_private:'邀请进入私域',schedule_followup:'预约跟进',stop_contact:'停止联系',
       provide_value:'回应需求',handoff:'转人工',send_simulated_message:'发送消息',ask_clarification:'澄清需求'};
@@ -69,7 +77,7 @@ function traces() {
     function draw() {
       const needle = search.value.trim().toLowerCase();
       const visible = result.rows.filter(r=>(!source.value || source.value===r.platform) && (!version.value || r.version===version.value) &&
-        (!group.value || (group.value==='measured'?r.calls>0:r[group.value])) &&
+        matches(r) &&
         (!needle || [r.id,r.lead,r.run,r.event].some(value=>value?.toLowerCase().includes(needle))));
       visible.sort((a,b)=>order.value==='latest'?b.at-a.at:(b.elapsedMs??-1)-(a.elapsedMs??-1));
       const times = visible.map(r=>r.elapsedMs).filter(Number.isFinite).sort((a,b)=>a-b);
@@ -84,6 +92,7 @@ function traces() {
           r.calls??'—',r.tools??'—',r.failed?tag('失败','red'):r.flagged?tag('旅程异常','amber'):tag(r.status || '完成','teal'),
           button('查看链路 →',()=>inspect(r.id,channels[r.platform] || name,'trace',r.event),'link')];
         cells[0].title = [r.id,r.run,r.lead].filter(Boolean).join('\n');
+        if(r.signals?.length) cells[0].append(sub(piTrace.issues[r.signals[0]]));
         body.append(el('tr','',...cells.map((node,i)=>{
           const cell = el('td','',node);
           if (i!==0 && i!==7) cell.dataset.title = headers[i];
@@ -102,7 +111,11 @@ function traces() {
     }
     root.replaceChildren(panel(div('trace-filters',search,source,version,group,order),
       sub('当前账号最近 50 个获客批次和 200 个主应用步骤。未记录的指标显示为横线。时间为北京时间。')),list);
+    const params=new URLSearchParams(location.search);
+    const target=result.rows.find(r=>r.id===params.get('trace') && r.event===params.get('event'));
+    if(target) search.value=target.id;
     draw();
+    if(target && !$('detail').open) await inspect(target.id,channels[target.platform]||'Trace','trace',target.event);
   });
   return [root];
 }

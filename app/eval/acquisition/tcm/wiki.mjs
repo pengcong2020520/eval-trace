@@ -99,7 +99,7 @@ export function compileWiki(db,summary) {
   const stats={version,pages:pages.size,eligible,localOnly:pages.size-eligible,excerpts:sentences.length,topics:topics.size};
   // Score only disclosable text. Neither arbitrary source scans nor unsanitised
   // cross-links are exposed through the model's read-only knowledge mount.
-  function lookup(query,question,facts=[],limit=4){
+  function lookup(query,question,facts=[],limit=4,audit){
     const scores=new Map();
     const tokens=[...new Set(terms(query+' '+question+' '+facts.slice(-3).join(' ')))].slice(0,32);
     if(!tokens.length) return [];
@@ -126,6 +126,7 @@ export function compileWiki(db,summary) {
       return {item,score:(v+bonus)*clarity*penalty/(1+Math.abs(item.text.length-30)/90)};
 
     }).sort((a,b)=>b.score-a.score || a.item.id.localeCompare(b.item.id,'en'));
+    if(audit) Object.assign(audit,{fulltext:direct.size,scored:scores.size});
     const out=[];
     for(const {item} of ranked){
       if(out.some(e=>e.page===item.page||e.text.includes(item.text)||item.text.includes(e.text))) continue;
@@ -134,5 +135,20 @@ export function compileWiki(db,summary) {
     }
     return out;
   }
-  return {stats,lookup,pages,topics};
+  // A list of names in one passage may be expanded as consecutive pairs
+  // elsewhere. Build links only from eligible excerpts. Require the same
+  // ordering and an explicit relationship in the question or its query.
+  const series=[];
+  for(const item of sentences){
+    const pieces=item.text.split(/[，、, ]+/u);
+    if(pieces.length<3 || !pieces.every(s=>/^[\u3400-\u9fff]{3}$/u.test(s) && s[1]===pieces[0][1]) ||
+       !pieces.slice(1).every((s,i)=>s[0]===pieces[i][2])) continue;
+    series.push({item,relation:pieces[0][1],list:pieces.map(s=>s[0]).join('')});
+  }
+  function linked(items,question) {
+    const found=series.find(s=>question.includes(s.relation) &&
+      items.some(e=>e.text.replace(/[，、,\s]/g,'').includes(s.list) && e.text.includes(s.relation)));
+    return found?{...found.item}:null;
+  }
+  return {stats,lookup,linked,pages,topics};
 }

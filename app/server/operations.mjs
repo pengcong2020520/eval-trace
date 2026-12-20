@@ -96,6 +96,7 @@ export function traceIndex(db, user) {
       return {id:j.trace_id,run:j.run_id,lead:j.lead_id,at:j.created_ms,platform:evidence.platform,
         scenario:evidence.scenarioId,version:evidence.agentVersion,event:step.eventId,step:i+1,
         action:step.action,failed:step.failed,flagged:evidence.l1Passed===false,runtime:x.runtime || 'native',
+        ...(step.pipeline?{route:step.pipeline.route,signals:step.pipeline.findings.map(f=>f.code)}:{}),
         elapsedMs:x.elapsedMs ?? null,calls:x.providerCalls?.length ?? null,tools:x.tools?.length ?? null};
     });
   });

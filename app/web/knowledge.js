@@ -26,7 +26,7 @@ async function request(path,body) {
   const data=await res.json();
   if (!res.ok) {
     if (res.status===401 && token) signOut();
-    throw Error(errors[data.code] || '无法完成请求，请检查本机服务。');
+    throw Object.assign(Error(errors[data.code] || '无法完成请求，请检查本机服务。'),{trace:data.trace});
   }
   return data;
 }
@@ -90,7 +90,8 @@ async function read(data,file=null) {
   } catch(e) { if (ticket===revision) target.textContent=e.message; }
 }
 $('search').onsubmit=e=>{e.preventDefault();read({text:$('query').value});};
-function inspect(profile,sources,search) {
+function inspect(profile,sources,search,trace) {
+  $('pipeline').replaceChildren(trace?piTrace.render(trace,true):node('p','发一条模拟消息即可查看检索、生成和校验步骤。'));
   const memory=$('memory'),quotes=$('quotes');
   memory.replaceChildren();
   quotes.replaceChildren();
@@ -190,17 +191,18 @@ async function act(type,invitation=false) {
         if(r.stored && ![...$('persona').options].some(o=>o.value===r.stored)) $('persona').append(new Option('模拟用户 '+r.stored.slice(0,6),r.stored));
         if(r.stored) $('persona').value=r.stored;
         const bubble=message(r.local?'AI · 本地规则':'AI · 基于资料生成',r.message);
-        bubble.append(button('查看依据 · '+r.sources.length,()=>{
-          inspect(r.profile,r.sources,r.search);
+        bubble.append(button('查看依据 · '+r.sources.length+'　Trace',()=>{
+          inspect(r.profile,r.sources,r.search,r.trace);
           if (innerWidth<=760) $('memory').scrollIntoView({block:'center'});
         }));
       } else $('flow').append(node('p','本轮没有发送消息，已停止触达。','system'));
       if (!invitation) $('question').value='';
     }
-    inspect(r.profile,r.sources||[],r.search);
+    inspect(r.profile,r.sources||[],r.search,r.trace);
     $('status').textContent=session?.stopped?'本次会话已结束。清空后可以重新开始。':'';
   } catch(e) {
     $('status').textContent=e.message;
+    if(e.trace) inspect(null,[],null,e.trace);
     if (type==='forget') location.reload();
   } finally {pending=false;update();}
 }
@@ -239,6 +241,8 @@ async function enter(credentials) {
     $('logout').hidden=$('studio').hidden=false;
     inspect();
     ready=true;
+    const wiki=new URLSearchParams(location.search).get('wiki');
+    if(/^p-[a-f0-9]{20}$/.test(wiki||'')) await wikiPage(wiki);
   } catch(e) { $('notice').textContent=e.message; }
 }
 $('login').onsubmit=e=>{e.preventDefault();enter(Object.fromEntries(new FormData(e.target)));};
