@@ -1,3 +1,4 @@
+import { business, VERSION } from '../tcm/service.mjs';
 import { directDecision, startDirectTarget, DIRECT_SOURCE } from './direct.mjs';
 import { readFileSync, writeFileSync, mkdirSync, chmodSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -20,6 +21,7 @@ import { createRedactor } from '../../../observability/redaction.mjs';
 function snapshotSources(out, packageRoot, packageFiles, stableRoot) {
   const root=fileURLToPath(new URL('../',import.meta.url)), target=path.join(out,'execution-snapshot'), entries=[];
   const sources=['campaign/direct.mjs','campaign/quality.mjs','campaign/followup.mjs','campaign/voices.mjs','campaign/pilot.mjs','campaign/routing.mjs','campaign/terminal.mjs','campaign/p0.mjs','models.mjs','campaign/ledger.mjs','campaign/population.mjs','campaign/platform.mjs','campaign/collector.mjs','campaign/engine.mjs','campaign/report.mjs','campaign/run.mjs','run.mjs','harness-client.mjs','local-runtime.mjs','opencode-go.mjs','oracle.mjs','business.json'];
+  sources.push('tcm/agent.mjs','tcm/service.mjs','tcm/checks.mjs','tcm/population.mjs');
   const stable = stableRoot ? packageFiles.map(file => [path.join(stableRoot,file),'stable/'+file]) : [];
   for(const [from,to] of [...stable,...sources.map(file=>[path.join(root,file),file]),...packageFiles.map(file=>[path.join(packageRoot,file),`subject/${file}`])]){
     const content=readFileSync(from), file=path.join(target,to);mkdirSync(path.dirname(file),{recursive:true});writeFileSync(file,content,{flag:'wx',mode:0o600});entries.push({path:to,sha256:digest(content.toString())});
@@ -28,7 +30,10 @@ function snapshotSources(out, packageRoot, packageFiles, stableRoot) {
   return {manifest:'execution-snapshot/manifest.json',sha256:digest(JSON.stringify(manifest))};
 }
 
-function readPackage(root) {
+function readPackage(root,service=false) {
+  if (service) return {version:VERSION,files:['service.mjs','agent.mjs'].map(file=>({
+    path:file,sha256:digest(readFileSync(path.join(root,file),'utf8'))
+  }))};
   const agent = JSON.parse(readFileSync(path.join(root,'agent.json'))).agent;
   if (agent.id !== AGENT) throw new Error('ACQUISITION_AGENT_REQUIRED');
   return { version: agent.version, files: PACKAGE_FILES.map(file => ({
@@ -54,14 +59,17 @@ export async function main(args = process.argv.slice(2), pilot = null) {
   const runId = `campaign-${new Date().toISOString().replaceAll(/[:.]/g,'-')}-${randomUUID().slice(0,8)}`;
   const out = path.resolve(options.output || path.join('artifacts/acquisition',runId));
   mkdirSync(path.dirname(out),{recursive:true}); mkdirSync(out);
-  const seed = pilot ? 'natural-v2:pilot-v1:' + pilot.experiment + ':' + pilot.batch : options.seed || 'course-acquisition-20261204', population = createPopulation(seed), campaign = JSON.parse(readFileSync(new URL('../business.json',import.meta.url)));
+  const seed = pilot ? 'natural-v2:pilot-v1:' + pilot.experiment + ':' + pilot.batch : options.seed || 'course-acquisition-20261204', population = createPopulation(seed);
+  const service = population.version==='population-tcm-1';
+  if (service && (!direct || options['agent-package'])) throw new Error('ACQUISITION_DIRECT_OPTIONS_INVALID');
+  const campaign = service ? business : JSON.parse(readFileSync(new URL('../business.json',import.meta.url)));
   const key = JSON.parse(readFileSync(path.join(homedir(),'.local/share/opencode/auth.json')))['opencode-go']?.key;
   if (typeof key !== 'string' || key.length < 32) throw new Error('CAMPAIGN_MODEL_CONFIG_REQUIRED');
   const model = await selectModel(pilot || direct ? FREE_MODEL : options.model,key);
   const redact = createRedactor({secrets:[key,token].filter(Boolean)}), targets=[], ledger = new CampaignLedger(path.join(out,'ledger.sqlite'),{runId,slots:4});
   chmodSync(path.join(out,'ledger.sqlite'),0o600);
-  const packageRoot=path.resolve(options['agent-package'] || fileURLToPath(new URL('../subject',import.meta.url)));
-  const subject = readPackage(packageRoot);
+  const packageRoot=path.resolve(options['agent-package'] || fileURLToPath(new URL(service?'../tcm':'../subject',import.meta.url)));
+  const subject = readPackage(packageRoot,service);
   const routing = pilot ? configureCampaign(ledger, population, {
     experiment:pilot.experiment, stage:pilot.stage, batch:pilot.batch,
     stable:readPackage(pilot.stableRoot), candidate:subject,
@@ -71,7 +79,7 @@ export async function main(args = process.argv.slice(2), pilot = null) {
     populationVersion:population.version,populationSha256:digest(population),businessSha256:digest(campaign),
     targets:[],collection:[],turns:[],cases:[],journeys:[],events:[],sources:{},releaseDecision:'not-evaluated',human_annotation:null,
     limits:{concurrentOperators:4,maxTurnsPerLead:8,maxTotalTurns:48,virtualDays:28},modelRequests:0};
-  report.executionSnapshot=snapshotSources(out,packageRoot,PACKAGE_FILES,pilot?.stableRoot);
+  report.executionSnapshot=snapshotSources(out,packageRoot,subject.files.map(f=>f.path),pilot?.stableRoot);
   let dependencies,world;
   const save=()=>{
     if(world){report.evaluation=evaluateCampaign(ledger,world,population,campaign);report.events=ledger.events();report.turns=ledger.turns();report.jobs=ledger.jobs();
@@ -99,7 +107,7 @@ export async function main(args = process.argv.slice(2), pilot = null) {
     const workers = routing ? allocateWorkers(ledger,routing) : Array(4).fill('candidate');
     const start = async (arm, label) => {
       const root = arm === 'stable' ? pilot.stableRoot : packageRoot;
-      const target = direct ? await startDirectTarget({apiKey:key,model,label,packageRoot:root,out,version:subject.version}) :
+      const target = direct ? await startDirectTarget({apiKey:key,model,label,packageRoot:root,out,version:subject.version,service}) :
         await startLocalTarget({ harnessRoot:path.resolve(options['harness-root']),
         agentPackageRoot:root, dependencies, apiKey:key, model, label });
       targets.push(target);

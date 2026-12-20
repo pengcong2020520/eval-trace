@@ -18,6 +18,7 @@
     "eval:dataset": "node app/scripts/eval-dataset.mjs",
     "eval:offline": "node app/scripts/offline-eval.mjs",
     "eval:meta": "node app/scripts/eval-meta.mjs",
+    "eval:acquisition:tcm": "node app/eval/acquisition/campaign/run.mjs --runtime direct --seed tcm-v1:1",
     "eval:acquisition:campaign": "node app/eval/acquisition/campaign/run.mjs",
     "eval:acquisition:review": "node app/eval/acquisition/campaign/compile-journeys.mjs",
     "docs:check": "node scripts/docs-check.mjs",

@@ -558,10 +558,11 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
-    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/review','/review.js','/review.css','/ops','/ops.js','/ops-traces.js','/ops.css'].includes(url.pathname)) {
-      const filename = url.pathname === '/' ? 'index.html' : url.pathname === '/review' ? 'review.html' : url.pathname === '/ops' ? 'ops.html' : url.pathname.slice(1);
+    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/review','/review.js','/review.css','/consult','/consult.js','/consult.css','/consult-policy.js','/ops','/ops.js','/ops-traces.js','/ops.css'].includes(url.pathname)) {
+      const filename = url.pathname === '/consult' ? 'consult.html' : url.pathname === '/' ? 'index.html' : url.pathname === '/review' ? 'review.html' : url.pathname === '/ops' ? 'ops.html' : url.pathname.slice(1);
       try {
-        const content = await readFile(path.join(WEB_DIR, filename));
+        const content = await readFile(filename==='consult-policy.js' ?
+          new URL('../eval/acquisition/tcm/service.mjs',import.meta.url) : path.join(WEB_DIR,filename));
         res.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
         res.writeHead(200, { 'content-type': filename.endsWith('.js') ? 'text/javascript; charset=utf-8' : filename.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/html; charset=utf-8', 'cache-control': 'no-store' });
         return res.end(content);

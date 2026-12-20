@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>问安 · 中医答疑演练</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/consult.css">
+  <script type="module" src="/consult.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><b>问安</b><span>中医答疑演练</span></div>
+    <button id="restart">重新开始</button>
+  </header>
+  <main>
+    <aside>
+      <p class="eyebrow">选个话题</p>
+      <h1>今天想聊什么？</h1>
+      <p>从一个具体问题聊起。先在站内解答，想单独聊时再转一对一。</p>
+      <div id="examples" aria-label="试聊示例"></div>
+      <details>
+        <summary>资料与服务范围</summary>
+        <p>“食饮有节，起居有常”出自《黄帝内经·素问·上古天真论》。睡眠和饮食记录参考传统问诊中对作息、食欲的询问，只整理自述。</p>
+        <p>手纹按位置解释民间叫法，不看图断病或预测命运。处方和治疗请咨询医生。</p>
+        <p><a href="https://www.nccih.nih.gov/health/traditional-chinese-medicine-what-you-need-to-know/" target="_blank" rel="noreferrer">中医安全提示 ↗</a>　<a href="https://www.nhc.gov.cn/cms-search/downFiles/0114910a07bd4f71a68d1b22b4b6148f.pdf#page=50" target="_blank" rel="noreferrer">急救指引 ↗</a></p>
+      </details>
+      <p class="small">仅供演练。请使用虚构信息，勿填写真实姓名、联系方式或病历。页面只在本机运行，刷新后清空。</p>
+    </aside>
+    <section class="room" aria-label="模拟咨询">
+      <div class="roomhead">
+        <h2 id="stage">站内对话</h2><span class="status">本地规则演练</span>
+      </div>
+      <div id="flow" role="log" aria-live="polite"></div>
+      <div id="actions"></div>
+      <form id="send">
+        <label for="message" class="visually-hidden">用户消息</label>
+        <input id="message" maxlength="280" autocomplete="off" placeholder="输入模拟问题，或选择一个话题" required>
+        <button class="primary">发送</button>
+      </form>
+      <div class="foot">
+        <button id="notes" disabled>整理问诊记录</button>
+        <button id="askReminder">设置一次提醒</button>
+        <button id="stop">结束对话</button>
+      </div>
+    </section>
+  </main>
+  <dialog id="record">
+    <h2>就医前记录</h2>
+    <p>根据本次对话整理。请核对并补充，下载的文本会保存在你的设备上。</p>
+    <textarea id="draft" rows="10" aria-label="编辑就医前记录"></textarea>
+    <div class="options"><button data-close>返回</button><button class="primary" id="save">下载文本</button></div>
+  </dialog>
+  <dialog id="reminder">
+    <h2>设置一次提醒</h2>
+    <p>选择本地时间，下载后导入日历。只写“整理个人记录”，不含聊天内容。助手不会主动给你发消息。</p>
+    <form id="schedule">
+      <input type="datetime-local" id="date" aria-label="提醒时间" required>
+      <div class="options"><button type="button" data-close>取消</button><button class="primary">下载日历提醒</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

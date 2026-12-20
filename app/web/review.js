@@ -169,7 +169,7 @@ function showDimensions({assessment,draft}) {
   if (!assessment) return;
   const levels={high:'高',medium:'中',low:'低',unknown:'未知'};
   const values=assessment.intents.map((r,i)=>'第 '+(i+1)+' 轮　'+r.map(k=>levels[k] || '未知').join(' / '));
-  box.append(node('summary','逐项标注 · 可选'),node('p','AI 当时记录的意愿，依次为沟通、进群、购买。'),
+  box.append(node('summary','逐项标注 · 可选'),node('p','AI 当时记录的意愿，依次为沟通、进入私域、购买。'),
     node('pre',values.join('\n')));
   for (const {id,title,instruction} of assessment.dimensions) {
     const label=node('label',title);

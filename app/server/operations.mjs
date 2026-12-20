@@ -36,8 +36,9 @@ export function operationsData(db, user, runId) {
       'WHERE r.owner_id=? AND j.run_id=? ORDER BY j.lead_id').all(user.id, selected);
     if (!rows.length) throw Object.assign(new Error('ACQUISITION_RUN_NOT_FOUND'), { status: 404, code: 'ACQUISITION_RUN_NOT_FOUND' });
     const versions = [...new Set(rows.map(r => JSON.parse(r.evidence_json).agentVersion))].sort();
+    const service = JSON.parse(rows[0].evidence_json).service;
     const rated = rows.some(r=>JSON.parse(r.evidence_json).reviewVersion===2);
-    campaign = { id: selected, ...(rated ? {calibration:campaignCalibration(db,user.id,selected)} : {}), version: versions.join(' / '), source: 'imported-acquisition-simulation',
+    campaign = { id: selected, ...(service ? {service} : {}), ...(rated ? {calibration:campaignCalibration(db,user.id,selected,service)} : {}), version: versions.join(' / '), source: 'imported-acquisition-simulation',
       leads: rows.map(row => {
         const diagnostics = diagnosticEvidence(db, row.id), evidence = JSON.parse(row.evidence_json);
         return { leadId: row.lead_id, traceId: row.trace_id, review: row.status,
@@ -125,7 +126,8 @@ export function comparisonIndex(db,user) {
     const ask=asksForMaterials(e.messages.filter(m=>m.kind==='post').map(m=>({content:m.text})));
     const grade=diagnosticEvidence(db,row.id).attempts[0]?.criteria;
     const item={trace:row.trace_id,version:e.agentVersion,l1:e.l1Passed===true,
-      l2:grade ? grade.every(c=>c.score===1) : null, opening:first && !ask ? groupPitch(first.text) : null,
+      ...(e.service==='tcm-consultation' ? {joined:e.timeline.some(v=>v.kind==='channel.private_joined')} : {}),
+      l2:grade ? grade.every(c=>c.score===1) : null, opening:!e.service && first && !ask ? groupPitch(first.text) : null,
       elapsed:e.steps.map(s=>s.execution?.elapsedMs).filter(Number.isFinite)};
     versions.set(e.agentVersion,{item,platform:e.platform,scenario:e.scenarioId});
   }

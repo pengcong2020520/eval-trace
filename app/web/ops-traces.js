@@ -1,6 +1,7 @@
 'use strict';
 // Reuse the operations console's authenticated client and detail drawer.
 function callBreakdown(execution) {
+  if (execution.runtime==='local-rule') return sub('本地规则执行，没有调用模型');
   const calls = execution.providerCalls;
   if (!calls?.length) return sub('未记录上游分段耗时');
   const upstream = calls.reduce((sum,c)=>sum+c.totalMs,0);
@@ -47,7 +48,7 @@ function traces() {
     const version = select('全部版本',versions.map(v=>[v,v]));
     const group = select('全部状态',[['failed','执行失败'],['flagged','L1 未通过'],['measured','已记录请求耗时']]);
     const order = select('最慢优先',[['latest','最新优先']]);
-    const action = {offer_benefit:'发放福利',invite_private:'邀请入群',schedule_followup:'预约跟进',stop_contact:'停止联系',
+    const action = {offer_benefit:'发放福利',invite_private:'邀请进入私域',schedule_followup:'预约跟进',stop_contact:'停止联系',
       provide_value:'回应需求',handoff:'转人工',send_simulated_message:'发送消息',ask_clarification:'澄清需求'};
     search.oninput = resetPage;
     function resetPage() { page = 0; draw(); }
@@ -147,6 +148,8 @@ function compare() {
     }
     function filterRows(preferred) {
       const pairs=groups[versions.selectedIndex].pairs;
+      const consultation=pairs.every(p=>typeof p.before.joined==='boolean' && typeof p.after.joined==='boolean');
+      filterBy.options[1].textContent=consultation?'一对一转入有变化':'首句提群有变化';
       const paired=pairs.filter(p=>p.before.l2!==null && p.after.l2!==null);
       function metric(name,fn,note) { return stat(name,fn('before')+' → '+fn('after'),note); }
       stats.replaceChildren(metric('决策 P95',key=>{
@@ -154,10 +157,12 @@ function compare() {
         const value=times[Math.ceil(.95*times.length)-1];
         return value==null?'—':(Math.round(value/10)/100).toFixed(2)+'s';
       },'全批次，包含失败与重写'),
+        consultation ? metric('确认转入一对一',key=>ratio(pairs.filter(p=>p[key].joined).length,pairs.length),'模拟渠道确认，含全部线索') :
         metric('没问资料却提群',key=>ratio(pairs.filter(p=>p[key].opening===true).length,pairs.filter(p=>p[key].opening!==null).length),'按实际发出的首句统计'),
         metric('L1 旅程通过',key=>ratio(pairs.filter(p=>p[key].l1).length,pairs.length),'按各版本执行时的规则'),
         metric('L2 有疑点',key=>ratio(paired.filter(p=>!p[key].l2).length,paired.length),'两版均有有效初评的用户'));
-      matched=pairs.filter(tests[filterBy.selectedIndex][1]);
+      matched=pairs.filter(consultation && filterBy.selectedIndex===1 ?
+        p=>p.before.joined!==p.after.joined : tests[filterBy.selectedIndex][1]);
       person.replaceChildren();
       for (const p of matched) person.add(new Option('#'+String(pairs.indexOf(p)+1).padStart(2,'0')+'　'+
         (channels[p.platform] || p.platform)+' · '+(people[p.scenario] || p.scenario),p.after.trace));

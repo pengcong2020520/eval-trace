@@ -1,3 +1,6 @@
+import { business, SERVICE, VERSION } from '../eval/acquisition/tcm/service.mjs';
+import { engine, guided, localChoice } from '../eval/acquisition/tcm/agent.mjs';
+import { consultationChecks } from '../eval/acquisition/tcm/checks.mjs';
 import { DIRECT_SOURCE, expandDecision, draftIssue } from '../eval/acquisition/campaign/direct.mjs';
 import { FREE_MODEL } from '../eval/acquisition/models.mjs';
 import { courseChecks, openingPolicy } from '../eval/acquisition/campaign/quality.mjs';
@@ -66,6 +69,25 @@ function providerCalls(m) {
   });
 }
 
+// A service decision can skip the provider only on a deterministic route.
+// Reconstruct the observed transcript and opt-in from the preceding events.
+function verifyConsultation(input,events,start,actor) {
+  const prior = events.filter(e=>e.seq<start.seq);
+  const inbound = prior.filter(e=>e.kind==='customer.message');
+  const consent = inbound.find(e=>e.payload.topic==='private-opt-in');
+  const channels = prior.filter(e=>e.kind==='channel.message_sent' || e.kind==='channel.private_joined');
+  const last = prior.filter(e=>e.kind==='channel.message_sent' || e.kind==='customer.message').at(-1);
+  const context = input.contact_context;
+  requireValid(digest(input.campaign)===digest(business) && input.sources.length===1 && input.sources[0].content===actor.content &&
+    context.private_opt_in===!!consent && context.consent_ref===(consent?.id ?? null) &&
+    (!consent || actor.voice.joined && consent.payload.content===actor.voice.first) &&
+    context.opted_out===(last?.payload.topic==='end') &&
+    context.contact_kind===(!last ? 'initial' : last.kind==='customer.message' && !context.opted_out ? 'reactive' : 'proactive') &&
+    input.messages.length===inbound.length && input.messages.every((m,i)=>m.id===inbound[i].id && m.content===inbound[i].payload.content) &&
+    input.channel_events.length===channels.length && input.channel_events.every((e,i)=>
+      e.id===channels[i].id && 'channel.'+e.kind===channels[i].kind && e.message===channels[i].payload.message));
+}
+
 function prepare(report) {
   const direct = report.source===DIRECT_SOURCE;
   const receipts = new Set();
@@ -78,11 +100,19 @@ function prepare(report) {
     Array.isArray(report.evaluation.people) && report.evaluation.chainVerified === true && report.collectionReplay.idempotent === true &&
     Array.isArray(report.turns) && Array.isArray(report.jobs) && Array.isArray(report.events));
   const population = createPopulation(report.seed);
+  const service = population.version==='population-tcm-1';
+  requireValid(service===(report.populationVersion==='population-tcm-1') && report.turns.every(t=>guided(t.model.input)===service));
   const ids = new Set(population.actors.map(actor => actor.lead_id));
   requireValid(digest(population) === report.populationSha256 && report.evaluation.people.length === ids.size &&
     Object.keys(report.sources).length === ids.size && report.turns.every(t => ids.has(t.leadId)) &&
     report.jobs.every(j => ids.has(j.lead_id)) && new Set(report.turns.map(t=>t.id)).size === report.turns.length);
   const known = verifyEvents(report, ids);
+  if (service) requireValid(direct && ['1.0.0',VERSION].includes(report.subject.version) && report.businessSha256===digest(business) &&
+    report.turns.every(t=>(t.model.input.execution_environment?.reply_policy ?? '1.0.0')===report.subject.version) &&
+    report.targets.every(t=>t.nativeEngine===engine) && report.events.filter(e=>e.kind==='channel.message_sent').every(e=>{
+      const parent = known.get(e.parent), action = parent?.payload.decision?.next_action;
+      return parent?.kind==='agent.decided' && e.payload.message===action?.message && e.payload.type===action?.type;
+    }));
   const routes = validateRouting(report,population);
   const threads = new Set();
   return population.actors.map(actor => {
@@ -103,7 +133,8 @@ function prepare(report) {
     const checks = terminalChecks(events,id);
     const natural = report.seed.startsWith('natural-v2:');
     const version = exposure?.version || report.subject.version;
-    if (natural || openingPolicy(version)) checks.push(...courseChecks(posts,events,version));
+    if (service) checks.push(...consultationChecks(actor,events));
+    else if (natural || openingPolicy(version)) checks.push(...courseChecks(posts,events,version));
     for (const check of checks) if (!check.passed) reasons.add(check.id);
     let thread;
     const steps = turns.map(t => {
@@ -112,6 +143,7 @@ function prepare(report) {
         event.payload.jobId === t.id && start?.kind === 'agent.started' && start.payload.jobId === t.id &&
         start.payload.inputSha256 === digest(m.input) && m.input.lead_id === id &&
         jobs.some(j => j.id === t.id) && digest(event.payload.decision) === digest(m.artifact?.decision ?? null));
+      if (service) verifyConsultation(m.input,events,start,actor);
       if (!m.artifact?.decision || m.execution?.status !== 'completed' || m.error) reasons.add('task_failed');
       else {
         requireValid(m.execution.threadId && m.execution.threadId === start.payload.threadId &&
@@ -120,13 +152,20 @@ function prepare(report) {
         requireValid(event.payload.nativeTaskId === m.execution.taskId);
         if (direct) {
           const receipt = m.execution.receipt;
-          requireValid(receipt.status==='passed' && receipt.model===FREE_MODEL && receipt.cashCostUsd===0 &&
-            m.execution.turnId && m.execution.turnId===receipt.apiId && !receipts.has(receipt.apiId) &&
-            m.timing.calls.length===1+m.rejected.length && m.rejected.length<=1 &&
-            m.timing.calls.every(c=>c.complete && c.status===200) && !m.execution.tools.length &&
-            digest(m.artifact.decision)===m.artifact.sha256 && !draftIssue(m.input,m.artifact.decision) &&
-            digest(expandDecision(m.input,JSON.parse(m.execution.reply)))===m.artifact.sha256);
-          receipts.add(receipt.apiId);
+          if (service && localChoice(m.input)) {
+            requireValid(m.provenance==='local-consultation-rule' && receipt===null && m.execution.turnId===null &&
+              !m.timing.calls.length && !m.rejected.length && !m.execution.tools.length &&
+              digest(m.artifact.decision)===m.artifact.sha256 && digest(expandDecision(m.input,{choice:0}))===m.artifact.sha256 &&
+              m.execution.reply===JSON.stringify({choice:0}));
+          } else {
+            requireValid(receipt.status==='passed' && receipt.model===FREE_MODEL && receipt.cashCostUsd===0 &&
+              m.execution.turnId && m.execution.turnId===receipt.apiId && !receipts.has(receipt.apiId) &&
+              m.timing.calls.length===1+m.rejected.length && m.rejected.length<=1 &&
+              m.timing.calls.every(c=>c.complete && c.status===200) && !m.execution.tools.length &&
+              digest(m.artifact.decision)===m.artifact.sha256 && !draftIssue(m.input,m.artifact.decision) &&
+              digest(expandDecision(m.input,JSON.parse(m.execution.reply)))===m.artifact.sha256);
+            receipts.add(receipt.apiId);
+          }
         }
         if (thread && thread !== m.execution.threadId) reasons.add('session_mismatch');
         thread = m.execution.threadId;
@@ -141,7 +180,7 @@ function prepare(report) {
         turnId:m.execution?.turnId ?? null, inputSha256:start.payload.inputSha256,
         completedAt:Number.isFinite(Date.parse(m.completedAt)) ? m.completedAt : null, reviewRequired:m.execution?.reviewRequired === true,
         elapsedMs:Number.isFinite(m.elapsedMs) && m.elapsedMs>=0 ? m.elapsedMs : null,
-        providerCalls:providerCalls(m),runtime:direct?'opencode-responses':'native',
+        providerCalls:providerCalls(m),runtime:service && localChoice(m.input)?'local-rule':direct?'opencode-responses':'native',
         tools:(m.execution?.tools || []).map(tool=>({name:tool.name,status:tool.status})),
       };
       return { eventId:t.decidedEvent, at:t.at, execution, action:m.artifact?.decision?.next_action?.type,
@@ -172,7 +211,7 @@ function prepare(report) {
     return { leadId:id, platform:actor.platform, runId:report.runId, agentVersion:exposure?.version || report.subject.version,
       exposure:exposure || null, scenarioId:actor.id, relevant:actor.relevant,
       failedGoals:(person.checks || []).filter(c=>!c.passed).map(c=>c.id),
-      ...(natural ? {reviewVersion:2} : {}),
+      ...(service ? {reviewVersion:2,service:SERVICE} : natural ? {reviewVersion:2} : {}),
       l1Passed:reasons.size===0 && steps.every(s=>!s.failed),
       source:'imported-acquisition-simulation', input, output, steps, timeline, checks, reasons:[...reasons],
       scenario:digest([report.seed, report.populationSha256 || null, report.businessSha256 || null, id, input]),

@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { digest } from './ledger.mjs';
 
 /** 语义评审的单位是同一客户的完整轨迹；组合产物明确标为派生证据，不冒充一次模型输出。 */
-export function compileJourneyReview(report, sourceSha256, { receipts = report.seed?.startsWith('natural-v2:') } = {}) {
+export function compileJourneyReview(report, sourceSha256, { receipts = report.seed?.startsWith('natural-v2:') || report.populationVersion==='population-tcm-1' } = {}) {
   return { runId: `${report.runId}-journey-review`, status: 'completed', source: report.source?.startsWith('real-opencode-') ? 'derived-journeys-from-opencode-campaign' : 'derived-journeys-from-actual-native-campaign',
     sourceRunId: report.runId, sourceRunSha256: sourceSha256, human_annotation: null, releaseDecision: 'not-evaluated', journeys: [],
     cases: report.evaluation.people.map(person => {

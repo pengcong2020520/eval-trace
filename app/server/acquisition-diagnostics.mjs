@@ -1,3 +1,4 @@
+import { consultationRubric } from './acquisition-calibration.mjs';
 import { reviewInstructions } from '../eval/acquisition/campaign/review-v2.mjs';
 import { readFileSync } from 'node:fs';
 import { digest } from '../eval/acquisition/campaign/ledger.mjs';
@@ -35,7 +36,7 @@ export function bindReviewSources(db, report, runSha, redactor) {
     const key='acq-'+digest([report.runId,c.id]);
     insert.run(key,reviewSha,candidate);
     if (c.artifact.decision.reviewVersion===2) {
-      const expected = digest(diagnosticPrompt(receiptRubric,c.input,candidate));
+      const expected = digest(diagnosticPrompt(c.input.campaign?.service==='tcm-consultation' ? consultationRubric : receiptRubric,c.input,candidate));
       db.prepare('INSERT OR IGNORE INTO acquisition_review_prompts VALUES(?,?)').run(key,expected);
     }
   }
@@ -43,9 +44,9 @@ export function bindReviewSources(db, report, runSha, redactor) {
 
 function evidenceFor(row, item, batch) {
   const candidate = row.candidate, source = JSON.parse(row.evidence_json);
-  const rubric = JSON.parse(candidate).reviewVersion === 2 ? receiptRubric : originalRubric;
+  const rubric = source.service==='tcm-consultation' ? consultationRubric : JSON.parse(candidate).reviewVersion === 2 ? receiptRubric : originalRubric;
   requireValid(batch.rubricSha256 === digest(rubric));
-  if (rubric === receiptRubric) requireValid(batch.instructionSha256 === digest(reviewInstructions) &&
+  if (rubric !== originalRubric) requireValid(batch.instructionSha256 === digest(reviewInstructions) &&
     item?.instructionSha256 === batch.instructionSha256 && item?.inputSha256 === row.prompt_sha);
   requireValid(item && item.human_annotation == null && item.candidateSha256 === digest(candidate) && sha(item.inputSha256));
   const requestId = item.receipt?.apiId;
@@ -110,7 +111,7 @@ export function importDiagnostics(db,batch,ownerId,redactor) {
   requireValid(batch && !Object.hasOwn(batch,'ownerId'));
   requireValid(batch?.status === 'completed' && batch.admission === 'diagnostic_only' &&
     batch.human_annotation === null && batch.calibration === null && batch.releaseDecision === 'not-evaluated' &&
-    [originalRubric,receiptRubric].some(r=>batch.rubricSha256===digest(r)) && digest(batch.rubric || {}) === batch.rubricSha256 &&
+    [originalRubric,receiptRubric,consultationRubric].some(r=>batch.rubricSha256===digest(r)) && digest(batch.rubric || {}) === batch.rubricSha256 &&
     typeof batch.model === 'string' && /^[\w./-]{1,128}$/.test(batch.model) &&
     typeof batch.runId === 'string' && batch.runId.endsWith('-journey-review') && Array.isArray(batch.items));
   const runId = batch.runId.slice(0,-'-journey-review'.length);
