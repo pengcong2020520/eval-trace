@@ -23,6 +23,7 @@ Run `npm ci && npm start` with **zero environment variables**. The server listen
 | `APP_DATA_DIR` | `.data` | Local SQLite and owner workspaces; one serving process per directory |
 | `APP_HOST` | `127.0.0.1` | HTTP bind address |
 | `APP_PORT` | `4317` | HTTP port |
+| `APP_TCM_LIBRARY` | unset | Absolute path to a private SQLite library. Enables the [local consultation studio](acquisition-campaign.md) on loopback only. |
 | `APP_AGENT_DIR` | `app/agents/` | Standalone declarative pack or versioned catalogue root |
 | `APP_TOKEN_LIMIT` | `1000000` | Daily UTC dispatch token limit |
 | `APP_REVIEWER_PASSWORD` | unset | Optional reviewer-only login. Supply a distinct `APP_ADMIN_PASSWORD` too, each 16–512 characters. Use a fresh non-demo data directory. |

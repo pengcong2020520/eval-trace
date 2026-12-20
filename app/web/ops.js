@@ -297,7 +297,7 @@ function campaign() {
       stat('有回复', count('replied'), '按线索去重，原帖除外'),
       stat('已进入私域', count('joined'), '以入域事件为准'),
       consultation ? stat('已停止触达',count('stopped'),'无主动跟进') : stat('两项福利均已发放', bothUnknown ? '待核实' : count('both'), bothUnknown ? bothUnknown + ' 人缺少福利标识' : '3 节直播课及整套资料')),
-    panel(div('heading', title('按线索查看'), consultation ? link('试聊中医助手 →','/consult') : null, filters),
+    panel(div('heading', title('按线索查看'), consultation ? (data.knowledge ? link('试聊与查原文 →','/knowledge') : link('试聊中医助手 →','/consult')) : null, filters),
       sub(consultation ? '服务主题来自模拟用户设定，沟通与私域意愿取最后一轮。留在站内也可以完成服务。' : '三项意向取最后一轮判断。购买意向不代表成交，尚未接入订单。'),
       visible.length ? div('table', el('table', '', el('thead', '', el('tr', '', ...headers.map(h => el('th', '', h)))), body)) : sub('这个筛选条件下没有线索。')),
     panel(div('heading', div('', title('人工复核与回归'),
@@ -350,6 +350,7 @@ function timeline(trace, focus) {
     if (step) {
       item.append(sub((step.action || '无动作') + ' · ' + (step.execution?.elapsedMs == null ? '耗时未知' : step.execution.elapsedMs + ' ms')));
       if (step.execution) item.append(callBreakdown(step.execution));
+      if (step.retrieval) item.append(retrievalDetails(step.retrieval));
       if (step.failed) item.append(tag('决策异常', 'red'),sub((step.failedChecks || []).join(' · ')));
       if (step.execution?.taskId) item.append(el('p', 'mono muted', step.execution.taskId));
     }

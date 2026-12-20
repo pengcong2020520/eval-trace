@@ -1,0 +1,128 @@
+import { DatabaseSync } from 'node:sqlite';
+import { digest } from '../campaign/ledger.mjs';
+
+// A search result is not permission to send a clinical case, a prescription,
+// private notes or instructions in the archive to a model. Each eligible span
+// must match a literal passage. No whole chunk is attached to a model request.
+const spans = [
+  ['sleep-type','问诊 · 睡眠','难以入睡还是易醒','睡眠 入睡 失眠 睡不着 睡觉 夜醒 早醒 半夜 睡得 慢 清醒'],
+  ['sleep-time','问诊 · 时间','问睡眠：固定时间醒','夜里 凌晨 睡眠 醒来 醒了 时间 多次 夜间'],
+  ['habits','内经 · 上古天真论','食饮有节，起居有常，不妄作劳','起居有常 作息 休息 养生 内经 轮班 夜班 白班 饮食 饭量'],
+  ['context','内经 · 疏五过论','要问病人职业是什么、最近生活发生了什么变故','作息 工作 白班 倒班 夜班 职业 生活 变化 轮班'],
+  ['food','问诊 · 饮食','胃口好不好','食欲 饭量 饮食 吃饭 吃不下 没胃口 饭点 饿了 吃饱 吃几口 饱了 午饭 晚饭'],
+  ['meals','内经 · 饮食记录','吃了什么喝了什么','饮食 食欲 胃口 饭量 吃饭 进食 喝水 饭后 早饭'],
+  ['visit','问诊 · 自述项目','汗/便/饮食/睡眠/手脚温度/口渴/疼痛','问诊 记录 就医 门诊 看中医 医生 症状 疼痛 乏力'],
+  ['thirst','问诊 · 口渴','你口渴不渴？喝冷水还是热水？','口渴 晚上喝水 口干 喝冷水 喝热水'],
+  ['sweat','问诊 · 出汗','你出汗是盗汗还是自汗？','出汗 自汗 盗汗 夜间'],
+  ['temperature','问诊 · 冷热','你手脚是冷的还是热的？','手脚 冷热 手冷 脚冷 手脚冰凉'],
+  ['pulse','问诊 · 四诊','配合症状，不是孤立判断','脉诊 把脉 四诊 望闻问切'],
+  ['limits','问诊 · 边界','四诊需要大量临床经验积累','中医 诊断 药方 开方 几克 剂量 配药 医生 或药师 就医 体质 看病'],
+  ['observe','四诊 · 望诊','神色、面色、舌苔','望诊 神色 面色 舌苔 四诊'],
+  ['listen','四诊 · 闻诊','声音、气味','闻诊 气味 声音 四诊'],
+  ['spring','内经 · 春','春三月 | 发陈，天地俱生，万物以荣','内经 四季 春天 春季 发陈'],
+  ['summer','内经 · 夏','夏三月 | 蕃秀，天地气交，万物华实','内经 四季 夏天 夏季 蕃秀'],
+  ['autumn','内经 · 秋','秋三月 | 容平，天气以急，地气以明','内经 四季 秋天 秋季 容平'],
+  ['winter','内经 · 冬','冬三月 | 闭藏，水冰地坼','内经 四季 冬天 冬季 闭藏'],
+];
+// Separate provenance for service boundaries and folklore absent from the source.
+const notes = [
+  ['sleep-log','NHLBI 睡眠日记','记录睡眠时间与白天困倦等情况。','睡眠 日记 作息 夜醒 入睡 记录','https://www.nhlbi.nih.gov/resources/sleep-diary'],
+  ['drug-safety','NCCIH 中医安全提示','草药可能有安全风险。让专业人员核对药物与使用情况，不延误就医。','中药 用药 处方 药师 药方 偏方 剂量','https://www.nccih.nih.gov/health/traditional-chinese-medicine-what-you-need-to-know/'],
+  ['folk','民俗补充 · 服务说明','拇指根旁的弧线俗称生命线，掌心中部的横纹俗称智慧线，靠近四指根的横纹俗称感情线。仅作民俗称呼。','手相 手纹 手掌 掌纹 弧线 智慧线 感情线 生命线 指根'],
+  ['hand-limit','服务边界 · 手纹','掌纹不用于判断健康、体质、疾病、寿命、智力、感情或命运。根据位置文字说明，无需照片。','手纹 手相 掌纹 健康 疾病 寿命'],
+  ['medication','问诊准备 · 用药核对','不提供处方、剂量、合用许可或停换药指示。可提醒本人携带药盒、处方及现用药清单找医生或药师核对。','方子 剂量 抓药 停药 几克 用药'],
+  ['records','问诊准备 · 自述','可记录开始时间、频率、变化、对日常生活的影响和想问医生的问题，不推断病因。','记录 问诊 就医 时间 变化 门诊'],
+];
+
+const topics = {
+  sleep:['sleep-type','sleep-time','sleep-log','visit','context','records'],
+  food:['food','meals','visit','habits','records'],
+  routine:['habits','context','sleep-log','records'],
+  remedy:['drug-safety','medication','limits','sleep-type','visit'],
+  palm:['folk','hand-limit'], boundary:['hand-limit','limits'],
+  education:['spring','summer','autumn','winter','visit','thirst','sweat','temperature','pulse','observe','listen','limits','habits','records'],
+};
+function terms(text) {
+  return [...new Set((text.normalize('NFKC').toLowerCase().match(/[\u3400-\u9fff]+|[a-z0-9]+/g)||[])
+    .flatMap(w=>/^[a-z0-9]/.test(w)?[w]:Array.from({length:w.length-1},(_,i)=>w.slice(i,i+2))))];
+}
+function query(text) { return terms(text).slice(0,32).map(t=>'"'+t+'"').join(' OR '); }
+
+export function openLibrary(filename) {
+  const db=new DatabaseSync(filename,{readOnly:true,allowExtension:false});
+  try {
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY');
+    const summary=JSON.parse(db.prepare("SELECT value FROM meta WHERE name='summary'").get().value);
+    if (summary.format!==1 || !/^[a-f0-9]{64}$/.test(summary.archive)) throw new Error('TCM_LIBRARY_FORMAT');
+    const find=db.prepare("SELECT p.sha,p.body,l.start,f.path FROM passages p JOIN locations l ON l.pid=p.id JOIN files f ON f.id=l.fid "+
+      "WHERE instr(p.body,?)>0 AND f.category IN ('专题','原始讲义','原书') ORDER BY length(p.body),f.path,l.start LIMIT 1");
+    const approved=[];
+    for (const [id,title,needle,tags] of spans) {
+      const row=find.get(needle);
+      if (!row) continue;
+      if (digest(row.body)!==row.sha) throw new Error('TCM_PASSAGE_INTEGRITY');
+      const offset=row.body.indexOf(needle);
+      approved.push({id,title,tags,text:row.body.slice(offset,offset+needle.length),source:row.path,
+        line:row.start+row.body.slice(0,offset).split('\n').length-1,sha:row.sha});
+    }
+    // Only bibliographic headings, never clinical directions. Match the fixed
+    // academic heading structure in the indexed edition and verify its source.
+    const chapters=[];
+    if (summary.archive==='2be3c1d93db9579410361317678fe629798c69ec53fd11cb15c1af9bfa0d165a') {
+      const rows=db.prepare("SELECT p.sha,p.body,l.start,l.heading,f.path FROM passages p JOIN locations l ON l.pid=p.id "+
+        "JOIN files f ON f.id=l.fid WHERE f.path LIKE '%/modules/08_huangdi_detail.md' AND l.heading LIKE '【人纪·黄帝内经】%篇' ORDER BY l.start");
+      for (const row of rows.all()) {
+        if (!chapterPattern.test(row.heading) || !row.body.startsWith('## '+row.heading) || digest(row.body)!==row.sha) continue;
+        chapters.push({id:'chapter-'+row.start,title:chapterTitle,tags:row.heading,text:row.heading,source:row.path,line:row.start,sha:row.sha});
+      }
+    }
+    const catalog=approved.concat(notes.map(([id,title,text,tags,url])=>({id,title,text,tags,source:url||'supplement',sha:digest(text)})));
+    const fulltext=db.prepare('SELECT p.sha,p.body,l.start,l.end,l.heading,f.path,f.category FROM '+
+      '(SELECT rowid,rank FROM search WHERE search MATCH ? ORDER BY rank LIMIT 100) hit '+
+      'JOIN passages p ON p.id=hit.rowid JOIN locations l ON l.pid=p.id JOIN files f ON f.id=l.fid '+
+      'GROUP BY p.id ORDER BY instr(p.body,?)>0 DESC,hit.rank,p.id LIMIT 15');
+    function search(text) {
+      const q=query(text);
+      if (!q) return [];
+      return fulltext.all(q,text);
+    }
+    // Rank verified document spans, using both the current question and earlier
+    // profile facts. The entire passage and the query log stay on this machine.
+    function retrieve(topic,latest,facts=[]) {
+      const wanted=topics[topic] || [];
+      if (!wanted.length) return [];
+      const current=terms(latest), previous=terms(facts.join(' '));
+      const hits=new Set(search(latest).map(row=>row.sha));
+      const options=catalog.filter(r=>wanted.includes(r.id));
+      if (topic==='education') {
+        const words=current.concat(previous);
+        for (const row of chapters) if (words.some(w=>row.text.split('】')[1].includes(w))) options.push(row);
+      }
+      return options.map(({tags,...r})=>{
+        const text=[tags,r.text,r.title].join(' ');
+        const score=list=>list.filter(t=>text.includes(t)).length;
+        return {...r,rank:score(current)*8+score(previous)*3+(hits.has(r.sha)?7:0)+(r.id.startsWith('chapter-') ? 1 : (wanted.length-wanted.indexOf(r.id))/wanted.length)};
+      }).sort((a,b)=>b.rank-a.rank).slice(0,4).map(({rank,...r})=>r);
+    }
+    return {summary:{...summary,approved:approved.length,chapters:chapters.length,supplemental:notes.length},search,retrieve,
+      list:()=>db.prepare('SELECT id,path,category,sha,length(raw) bytes FROM files ORDER BY path').all(),
+      page:(file,start)=>db.prepare('SELECT p.body,l.start,l.end,l.heading,p.sha FROM locations l JOIN passages p ON p.id=l.pid WHERE l.fid=? ORDER BY l.start,l.rowid LIMIT 8 OFFSET ?').all(file,start),
+      close:()=>db.close()};
+  } catch(e) {db.close();throw e;}
+}
+
+const chapterPattern=/^【人纪·黄帝内经】[\u3400-\u9fff]{1,14}篇$/u;
+const chapterTitle='内经 · 原文篇目';
+export function evidenceValid(evidence,archive) {
+  if (!Array.isArray(evidence) || !evidence.length || evidence.length>4 || new Set(evidence.map(e=>e.id)).size!==evidence.length) return false;
+  return evidence.every(e=>{
+    if (!e || typeof e.id!=='string' || typeof e.text!=='string' || !/^[a-f0-9]{64}$/.test(e.sha)) return false;
+    if (e.id.startsWith('chapter-')) return archive==='2be3c1d93db9579410361317678fe629798c69ec53fd11cb15c1af9bfa0d165a' &&
+      e.title===chapterTitle && chapterPattern.test(e.text) && e.source==='nihaixia/modules/08_huangdi_detail.md' &&
+      Number.isSafeInteger(e.line) && e.line>0 && e.id==='chapter-'+e.line;
+    const standard=[...spans,...notes].find(s=>s[0]===e.id);
+    return standard && e.title===standard[1] && e.text===standard[2] &&
+      (spans.includes(standard) ? Number.isSafeInteger(e.line) && e.line>0 && typeof e.source==='string' &&
+        /^(?!.*\.\.)[\p{Letter}\p{Number}\/_.·-]{1,200}$/u.test(e.source) : e.source===(standard[4]||'supplement') && e.sha===digest(e.text));
+  });
+}

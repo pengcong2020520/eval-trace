@@ -1,3 +1,4 @@
+import { RAG_ENGINE, RAG_VERSION, grounded, generation } from '../eval/acquisition/tcm/dialogue.mjs';
 import { business, SERVICE, VERSION } from '../eval/acquisition/tcm/service.mjs';
 import { engine, guided, localChoice } from '../eval/acquisition/tcm/agent.mjs';
 import { consultationChecks } from '../eval/acquisition/tcm/checks.mjs';
@@ -107,9 +108,9 @@ function prepare(report) {
     Object.keys(report.sources).length === ids.size && report.turns.every(t => ids.has(t.leadId)) &&
     report.jobs.every(j => ids.has(j.lead_id)) && new Set(report.turns.map(t=>t.id)).size === report.turns.length);
   const known = verifyEvents(report, ids);
-  if (service) requireValid(direct && ['1.0.0',VERSION].includes(report.subject.version) && report.businessSha256===digest(business) &&
+  if (service) requireValid(direct && ['1.0.0',VERSION,RAG_VERSION].includes(report.subject.version) && report.businessSha256===digest(business) &&
     report.turns.every(t=>(t.model.input.execution_environment?.reply_policy ?? '1.0.0')===report.subject.version) &&
-    report.targets.every(t=>t.nativeEngine===engine) && report.events.filter(e=>e.kind==='channel.message_sent').every(e=>{
+    report.targets.every(t=>t.nativeEngine===(report.subject.version===RAG_VERSION?RAG_ENGINE:engine)) && report.events.filter(e=>e.kind==='channel.message_sent').every(e=>{
       const parent = known.get(e.parent), action = parent?.payload.decision?.next_action;
       return parent?.kind==='agent.decided' && e.payload.message===action?.message && e.payload.type===action?.type;
     }));
@@ -144,6 +145,11 @@ function prepare(report) {
         start.payload.inputSha256 === digest(m.input) && m.input.lead_id === id &&
         jobs.some(j => j.id === t.id) && digest(event.payload.decision) === digest(m.artifact?.decision ?? null));
       if (service) verifyConsultation(m.input,events,start,actor);
+      const retrieved = service && grounded(m.input);
+      if (retrieved) {
+        generation(m.input);
+        requireValid(report.knowledge?.archive===m.input.retrieval.archive);
+      }
       if (!m.artifact?.decision || m.execution?.status !== 'completed' || m.error) reasons.add('task_failed');
       else {
         requireValid(m.execution.threadId && m.execution.threadId === start.payload.threadId &&
@@ -153,10 +159,11 @@ function prepare(report) {
         if (direct) {
           const receipt = m.execution.receipt;
           if (service && localChoice(m.input)) {
+            const expected = retrieved ? {local:true} : {choice:0};
             requireValid(m.provenance==='local-consultation-rule' && receipt===null && m.execution.turnId===null &&
               !m.timing.calls.length && !m.rejected.length && !m.execution.tools.length &&
-              digest(m.artifact.decision)===m.artifact.sha256 && digest(expandDecision(m.input,{choice:0}))===m.artifact.sha256 &&
-              m.execution.reply===JSON.stringify({choice:0}));
+              digest(m.artifact.decision)===m.artifact.sha256 && digest(expandDecision(m.input,expected))===m.artifact.sha256 &&
+              m.execution.reply===JSON.stringify(expected));
           } else {
             requireValid(receipt.status==='passed' && receipt.model===FREE_MODEL && receipt.cashCostUsd===0 &&
               m.execution.turnId && m.execution.turnId===receipt.apiId && !receipts.has(receipt.apiId) &&
@@ -184,6 +191,9 @@ function prepare(report) {
         tools:(m.execution?.tools || []).map(tool=>({name:tool.name,status:tool.status})),
       };
       return { eventId:t.decidedEvent, at:t.at, execution, action:m.artifact?.decision?.next_action?.type,
+        ...(retrieved ? {retrieval:{archive:m.input.retrieval.archive,profile:m.input.retrieval.profile,
+          cited:m.input.retrieval.evidence.filter(e=>m.artifact?.decision?.citations?.includes(e.id))
+            .map(({id,title,source,line,sha})=>({id,title,source,line,sha}))}} : {}),
         leadStatus:m.artifact?.decision?.lead_status, intents:m.artifact?.decision?.intents,
         failedChecks:(m.evaluation?.checks || []).filter(c=>c.status!=='passed').map(c=>c.id),
         artifactSha256:m.artifact?.sha256, failed:decisionFailed, error:m.error?.code || t.executor?.code || null };

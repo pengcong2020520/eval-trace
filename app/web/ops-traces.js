@@ -1,5 +1,18 @@
 'use strict';
 // Reuse the operations console's authenticated client and detail drawer.
+function retrievalDetails({profile,cited,archive}) {
+  const box=el('details','spans',el('summary','','当轮画像与依据 · '+cited.length+' 条引用'));
+  box.append(sub(profile.stage+' · '+profile.channel));
+  for (const [k,v] of Object.entries(profile.slots)) box.append(sub(k+' · '+v.value+'　'+v.evidence_ref));
+  for (const k of profile.pending || []) box.append(sub('待确认 · '+k));
+  for (const fact of profile.needs) box.append(el('p','','用户自述 · '+fact.value),sub(fact.evidence_ref));
+  for (const fact of profile.preferences) box.append(el('p','','沟通偏好 · '+fact.value),sub(fact.evidence_ref));
+  for (const {title,source,line} of cited)
+    box.append(el('b','',title),sub(line ? source+' · 第 '+line+' 行' : source==='supplement' ? '服务说明' : source));
+  box.append(sub('资料包 '+archive.slice(0,12)));
+  return box;
+}
+
 function callBreakdown(execution) {
   if (execution.runtime==='local-rule') return sub('本地规则执行，没有调用模型');
   const calls = execution.providerCalls;

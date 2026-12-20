@@ -6,6 +6,8 @@ import { createLiveEvaluationRunner } from './live-evaluation.mjs';
 import { liveEvaluationConfig } from './live-evaluation-config.mjs';
 import { nativeToolSpecs, createParentToolHandler } from './native-tools.mjs';
 import { createLangfuseV4Transport } from '../flywheel/langfuse-v4.mjs';
+import { createStudio } from './tcm-studio.mjs';
+import { openLibrary } from '../eval/acquisition/tcm/library.mjs';
 import { createApplication } from './application.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
 import { createNativeProvider } from '../runtime/native-provider.mjs';
@@ -22,6 +24,8 @@ if (!['replay', 'native', 'external'].includes(mode)) throw new Error('APP_PROVI
 if (process.env.APP_STORAGE && process.env.APP_STORAGE !== 'sqlite') throw new Error('APP_STORAGE must be sqlite');
 const host = process.env.APP_HOST || '127.0.0.1';
 const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
+const localLibrary=process.env.APP_TCM_LIBRARY;
+if (localLibrary && !loopback) throw new Error('APP_TCM_LIBRARY requires a loopback host');
 const adminPassword = process.env.APP_ADMIN_PASSWORD || null;
 if (!loopback && (mode === 'native' || mode === 'external') && (!adminPassword || adminPassword.length < 16 || adminPassword.length > 512))
   throw new Error('Non-loopback APP_HOST requires APP_ADMIN_PASSWORD of 16..512 characters');
@@ -30,7 +34,7 @@ if (adminPassword && (adminPassword.length < 16 || adminPassword.length > 512 ||
 const reviewerPassword = process.env.APP_REVIEWER_PASSWORD || null;
 if (reviewerPassword && (!adminPassword || reviewerPassword===adminPassword))
   throw new Error('Review access requires separate APP_ADMIN_PASSWORD and APP_REVIEWER_PASSWORD');
-const accounts = adminPassword && (mode !== 'replay' || reviewerPassword) ? [{ username: 'admin', role: 'admin', password: adminPassword }] : null;
+const accounts = adminPassword && (mode !== 'replay' || reviewerPassword || localLibrary) ? [{ username: 'admin', role: 'admin', password: adminPassword }] : null;
 if (reviewerPassword) accounts.push({username:'reviewer',role:'reviewer',password:reviewerPassword});
 const allowDemoAccounts = !accounts;
 const applicationLock = acquireApplicationLock(dataDir);
@@ -66,7 +70,7 @@ try {
     annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID,
   }) : null;
   const liveRunner = mode === 'native' ? createLiveEvaluationRunner({ config: liveEvaluationConfig({ catalogue: provider.catalogue }) }) : null;
-  app = createApplication({ dataDir, applicationLock, provider, accounts, allowDemoAccounts, transport,
+  app = createApplication({ studio:localLibrary ? createStudio(openLibrary(path.resolve(localLibrary))) : null, dataDir, applicationLock, provider, accounts, allowDemoAccounts, transport,
     annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID || null, liveRunner,
     tokenLimit: Number(process.env.APP_TOKEN_LIMIT || 1000000) });
   const port = Number(process.env.APP_PORT || 4317);

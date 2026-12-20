@@ -29,13 +29,28 @@ flowchart LR
 
 启动应用后，在浏览器打开 `/consult`。选「睡眠记录」，说说半夜醒来后的感受，选择继续站内答疑或申请模拟一对一。确认进入后可以继续提问，编辑、下载就医前记录。页面用本地规则演练，刷新后清空。只有你主动选择时间并导入日历，才会生成一次个人提醒。请使用虚构信息。
 
-用 Node.js 24 安装依赖并登录 OpenCode Go 后，可在仓库根目录运行第一批模拟用户。
+### 用自己的资料试聊
+
+准备好 Node.js 24、带 SQLite FTS5 的 Python 3 和 OpenCode Go 登录状态。将压缩包路径换成自己的文件。构建脚本只读原文件，拒绝覆盖已有库。资料包和数据库都应留在本地。
 
 ```bash
-npm run eval:acquisition:tcm
+python3 scripts/build-tcm-library.py /path/to/notes.zip .project-inputs/library.sqlite
+APP_TCM_LIBRARY="$PWD/.project-inputs/library.sqlite" npm start
 ```
 
-[七批模拟用户](../../app/eval/acquisition/tcm/population.mjs)可用 `--seed tcm-v1:1` 至 `--seed tcm-v1:7` 选择，如 `npm run eval:acquisition:tcm -- --seed tcm-v1:2`。模型从受限的科普答复中选句。紧急提示、邀请、停止联系由本地规则决定，Trace 会单列这些步骤。不会连接真实平台或提供医疗诊断。手纹只解释民间叫法。
+用管理员账号登录[本机答疑页](http://127.0.0.1:4317/knowledge)。先搜索“起居有常”，再用虚构情境试聊。检索在本机完成。试聊须勾选同意，模拟问题、用户自述、相关历史和少量引文会发给 OpenCode 免费模型。模型不可用时会提示失败。请勿输入真实病历或个人信息。
+
+点气泡下的“查看依据”，可核对这一轮的画像、原文位置或补充说明。试着把“三点醒”改为“四点醒”，看记录怎样更新。申请邀请与确认进入分开操作。清空会话会删除本机内存中的这次记录，闲置 30 分钟后过期。
+
+索引保留原始文件、去重片段与对应行号。网页按可见文字收录，图像只检索说明或文件名。只有[可核验的摘录与篇名](../../app/eval/acquisition/tcm/library.mjs)进入答疑上下文，医案和处方供本地查阅。不同版本的资料包可能缺少可引用内容。手纹民俗和服务边界单列来源。
+
+另开终端运行第一批模拟用户。
+
+```bash
+npm run eval:acquisition:tcm -- --knowledge .project-inputs/library.sqlite --seed tcm-v1:1
+```
+
+[七批模拟用户](../../app/eval/acquisition/tcm/population.mjs)可用 `--seed tcm-v1:1` 至 `--seed tcm-v1:7` 选择。带 `--knowledge` 时，模型根据检索结果和用户画像生成回答，并返回引用。省略该参数可复现旧版选句流程。紧急提示、邀请、停止联系由本地规则决定，Trace 会单列这些步骤。不会连接真实平台或提供医疗诊断。手纹只解释民间叫法。
 
 在导入的批次里看实际发出的消息和渠道回执。答清问题后最多提一次可选的一对一，征得同意后才可发邀请，收到入场回执才算转入。留在站内解答也可通过。模型和盲审使用[中医答疑评分标准](../../app/eval/acquisition/tcm/rubric.json)，独立评估答疑价值、健康边界、转接意愿和前后衔接。模拟成绩不批准上线。
 

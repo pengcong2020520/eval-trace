@@ -1,3 +1,4 @@
+import { grounded, generateReply, memory } from './dialogue.mjs';
 import { plan, SERVICE } from './service.mjs';
 
 export const guided = input => input.campaign?.service === SERVICE;
@@ -14,12 +15,16 @@ export function consultation(input) {
   return { ...route, joined, consent, context:{ posts,messages,sent,choices:route.choices } };
 }
 export function localChoice(input) {
-  return guided(input) && consultation(input).choices.length===1;
+  return guided(input) && (grounded(input) ? !!memory(input).local : consultation(input).choices.length===1);
 }
 export function selectReply(input, raw) {
+  if (grounded(input)) return assemble(input,generateReply(input,raw));
   const { action, relevant, choices, joined, consent, topic } = consultation(input);
   if (!Number.isInteger(raw?.choice) || raw.choice<0 || raw.choice>=choices.length || Object.keys(raw).length!==1)
     throw Object.assign(new Error('ACQUISITION_SELECTION_INVALID'),{code:'ACQUISITION_SELECTION_INVALID'});
+  return assemble(input,{action,relevant,joined,consent,topic,message:choices[raw.choice]});
+}
+function assemble(input,{action,relevant,joined,consent,topic,message,profile,citations}) {
   const sources = input.sources.map(s=>s.id);
   const refs = input.messages.length ? [input.messages.at(-1).id] : sources;
   const entry = input.channel_events.find(e=>e.kind==='private_joined');
@@ -33,6 +38,6 @@ export function selectReply(input, raw) {
     intents:{communication:!relevant || topic==='urgent' ? unknown : {level:stopped?'low':'high',evidence_refs:refs},
       private_domain:joined || (consent && optIn) ? {level:'high',evidence_refs:[entry?.id ?? optIn.id]} :
         stay ? {level:'low',evidence_refs:[stay.id]} : unknown,purchase:unknown},
-    profile:{needs:[],preferences:[],budget:null,timeframe:null},review_required:false,
-    next_action:{type:action,message:choices[raw.choice],benefit_id:null,due_at:null}};
+    ...(citations ? {citations} : {}),profile:profile ?? {needs:[],preferences:[],budget:null,timeframe:null},review_required:false,
+    next_action:{type:action,message,benefit_id:null,due_at:null}};
 }

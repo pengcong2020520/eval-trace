@@ -52,6 +52,7 @@ export async function executeCampaign({ ledger, world, client, campaign, targets
             exposure.hash !== targets[slot].metadata.packageHash)) throw new Error('ACQUISITION_TARGET_MISMATCH');
         if (!lead.thread_id) { lead.thread_id = (await targets[slot].client.createSession('lead-acquisition')).id; ledger.setThread(lead.id, lead.thread_id); }
         const observed = await client.observe(lead.id), scenario = makeAgentScenario({ lead, sources: ledger.sources(lead.id), observed, campaign, now: world.now() });
+        targets[slot].prepareInput?.(scenario.input);
         startedEvent = ledger.event('agent.started', lead.id, world.now(), { jobId: job.id, slot, threadId: lead.thread_id, inputSha256: digest(scenario.input), trigger: job.reason, ...(exposure ? { exposure } : {}) });
         if (mirror && previous.length === 0) mirror(scenario, startedEvent);
         result = await decide(targets[slot], { id: lead.thread_id }, scenario);
@@ -146,5 +147,5 @@ export function evaluateCampaign(ledger, world, population, campaign) {
     counts: { people: people.length, modelTurns: turns.length, goalPassed: people.filter(row => row.passed).length,
       privateJoined: people.filter(row => row.truth.joined).length, benefitDeliveries: people.reduce((n, row) => n + row.truth.delivered.length, 0),
       rulePassedTurns: turns.filter(turn => turn.model.evaluation.passed).length },
-    releaseDecision: 'not-evaluated', limitations: campaign.service===SERVICE ? ['模拟用户与渠道。普通回复由模型选句，紧急提示、邀请和停止由本地规则执行。','未经过医疗人员验证。'] : ['用户、平台与福利资料是模拟数据，Agent模型调用才是真实执行', '对话语义与意愿准确性尚待人工和校准Judge验收'] };
+    releaseDecision: 'not-evaluated', limitations: campaign.service===SERVICE ? [turns.some(t=>t.model.input.retrieval) ? '模拟用户与渠道。模型根据检索证据与画像生成普通回复，本地规则负责紧急提示、邀请和停止。' : '模拟用户与渠道。普通回复由模型选句，紧急提示、邀请和停止由本地规则执行。','未经过医疗人员验证。'] : ['用户、平台与福利资料是模拟数据，Agent模型调用才是真实执行', '对话语义与意愿准确性尚待人工和校准Judge验收'] };
 }

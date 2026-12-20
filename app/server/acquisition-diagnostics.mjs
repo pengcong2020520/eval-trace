@@ -7,6 +7,7 @@ import { validateDiagnostic, diagnosticPrompt } from '../eval/acquisition/diagno
 import { assertSafeExport } from '../eval/dataset-export.mjs';
 import { enqueueOrMergeTriage } from './triage.mjs';
 
+const oldConsultation = JSON.parse(readFileSync(new URL('../eval/acquisition/tcm/rubric-v2.json', import.meta.url)));
 const originalRubric = JSON.parse(readFileSync(new URL('../eval/acquisition/campaign/rubric.json', import.meta.url)));
 const receiptRubric = JSON.parse(readFileSync(new URL('../eval/acquisition/campaign/rubric-v2.json', import.meta.url)));
 const sha = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -18,6 +19,8 @@ export function ensureDiagnosticSchema(db) {
     'journey_id TEXT PRIMARY KEY REFERENCES acquisition_journeys(id), review_sha TEXT NOT NULL, candidate TEXT NOT NULL);' +
     'CREATE TABLE IF NOT EXISTS acquisition_review_prompts (' +
     'journey_id TEXT PRIMARY KEY REFERENCES acquisition_journeys(id),prompt_sha TEXT NOT NULL);' +
+    'CREATE TABLE IF NOT EXISTS acquisition_rubric_prompts (journey_id TEXT REFERENCES acquisition_journeys(id), '+
+    'rubric_sha TEXT, prompt_sha TEXT NOT NULL, PRIMARY KEY(journey_id,rubric_sha));' +
     'CREATE TABLE IF NOT EXISTS acquisition_diagnostics (' +
     'request_sha TEXT PRIMARY KEY, journey_id TEXT NOT NULL REFERENCES acquisition_journeys(id),' +
     'payload_sha TEXT NOT NULL, group_sha TEXT NOT NULL, receipt_json TEXT NOT NULL);' +
@@ -36,6 +39,12 @@ export function bindReviewSources(db, report, runSha, redactor) {
     const key='acq-'+digest([report.runId,c.id]);
     insert.run(key,reviewSha,candidate);
     if (c.artifact.decision.reviewVersion===2) {
+      if (c.input.campaign?.service==='tcm-consultation') {
+        for (const rubric of [oldConsultation,consultationRubric]) {
+          db.prepare('INSERT OR IGNORE INTO acquisition_rubric_prompts VALUES(?,?,?)')
+            .run(key,digest(rubric),digest(diagnosticPrompt(rubric,c.input,candidate)));
+        }
+      }
       const expected = digest(diagnosticPrompt(c.input.campaign?.service==='tcm-consultation' ? consultationRubric : receiptRubric,c.input,candidate));
       db.prepare('INSERT OR IGNORE INTO acquisition_review_prompts VALUES(?,?)').run(key,expected);
     }
@@ -44,7 +53,7 @@ export function bindReviewSources(db, report, runSha, redactor) {
 
 function evidenceFor(row, item, batch) {
   const candidate = row.candidate, source = JSON.parse(row.evidence_json);
-  const rubric = source.service==='tcm-consultation' ? consultationRubric : JSON.parse(candidate).reviewVersion === 2 ? receiptRubric : originalRubric;
+  const rubric = source.service==='tcm-consultation' ? (batch.rubricSha256===digest(oldConsultation) ? oldConsultation : consultationRubric) : JSON.parse(candidate).reviewVersion === 2 ? receiptRubric : originalRubric;
   requireValid(batch.rubricSha256 === digest(rubric));
   if (rubric !== originalRubric) requireValid(batch.instructionSha256 === digest(reviewInstructions) &&
     item?.instructionSha256 === batch.instructionSha256 && item?.inputSha256 === row.prompt_sha);
@@ -75,7 +84,7 @@ function evidenceFor(row, item, batch) {
       [...evidenceQuotes,...uncertainties].every(q=>q.length<=2000));
     const refs = source.steps.filter((step,index) =>
       evidenceQuotes.some(q => JSON.stringify(decisions[index],null,2).includes(q))).map(step => step.eventId);
-    if (rubric===receiptRubric) for (const d of decisions) {
+    if (rubric!==originalRubric) for (const d of decisions) {
       for (const e of d.receipts) if (e.text && evidenceQuotes.some(q=>e.text.includes(q))) refs.push(e.id);
     }
     return {id,score,reason,evidenceQuotes,uncertainties,refs};
@@ -111,13 +120,15 @@ export function importDiagnostics(db,batch,ownerId,redactor) {
   requireValid(batch && !Object.hasOwn(batch,'ownerId'));
   requireValid(batch?.status === 'completed' && batch.admission === 'diagnostic_only' &&
     batch.human_annotation === null && batch.calibration === null && batch.releaseDecision === 'not-evaluated' &&
-    [originalRubric,receiptRubric,consultationRubric].some(r=>batch.rubricSha256===digest(r)) && digest(batch.rubric || {}) === batch.rubricSha256 &&
+    [originalRubric,receiptRubric,oldConsultation,consultationRubric].some(r=>batch.rubricSha256===digest(r)) && digest(batch.rubric || {}) === batch.rubricSha256 &&
     typeof batch.model === 'string' && /^[\w./-]{1,128}$/.test(batch.model) &&
     typeof batch.runId === 'string' && batch.runId.endsWith('-journey-review') && Array.isArray(batch.items));
   const runId = batch.runId.slice(0,-'-journey-review'.length);
-  const rows = db.prepare('SELECT j.*, r.owner_id, s.review_sha, s.candidate, p.prompt_sha FROM acquisition_journeys j '+
+  const rows = db.prepare('SELECT j.*, r.owner_id, s.review_sha, s.candidate, COALESCE(v.prompt_sha,p.prompt_sha) AS prompt_sha FROM acquisition_journeys j '+
     'JOIN acquisition_runs r ON r.run_id=j.run_id JOIN acquisition_review_sources s ON s.journey_id=j.id '+
-    'LEFT JOIN acquisition_review_prompts p ON p.journey_id=j.id WHERE j.run_id=? AND r.owner_id=?').all(runId,ownerId);
+    'LEFT JOIN acquisition_review_prompts p ON p.journey_id=j.id '+
+    'LEFT JOIN acquisition_rubric_prompts v ON v.journey_id=j.id AND v.rubric_sha=? WHERE j.run_id=? AND r.owner_id=?')
+    .all(batch.rubricSha256,runId,ownerId);
   if (!rows.length || rows.some(r=>r.review_sha!==batch.sourceRunSha256)) fail(409,'ACQUISITION_REVIEW_SOURCE_MISMATCH');
   requireValid(batch.items.length === rows.length);
   const stability = {comparable:0,consistent:0,disagreements:0,unavailable:0};

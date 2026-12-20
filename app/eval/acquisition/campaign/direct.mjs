@@ -1,3 +1,4 @@
+import { RAG_VERSION, RAG_ENGINE, instructions as ragInstructions, generation, grounded, generatedIssue, enrich } from '../tcm/dialogue.mjs';
 import { guided, consultation, engine, instructions as serviceInstructions, localChoice, selectReply } from '../tcm/agent.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -87,18 +88,21 @@ export function expandDecision(input, raw) {
     next_action:{type:action,message:silent.has(action)?'':message.trim(),benefit_id:benefit,due_at:due}};
 }
 
-export async function startDirectTarget({apiKey, model, label, packageRoot, out, version, service=false}) {
+export async function startDirectTarget({apiKey, model, label, packageRoot, out, version, service=false, library=null}) {
   if (model!==FREE_MODEL) fail('ACQUISITION_FREE_MODEL_REQUIRED');
   if (!openingPolicy(version)) fail('ACQUISITION_DIRECT_VERSION_REQUIRED');
-  const prompt = service ? serviceInstructions : instructions(readFileSync(path.join(packageRoot,'role.md'),'utf8'));
+  const rag = service && version===RAG_VERSION;
+  if (rag && !library?.summary?.approved) fail('ACQUISITION_KNOWLEDGE_MISSING');
+  const prompt = rag ? ragInstructions : service ? serviceInstructions : instructions(readFileSync(path.join(packageRoot,'role.md'),'utf8'));
   const parentKey = randomBytes(32).toString('hex'), timings = [];
   const proxy = createGoProxy({apiKey,parentKey,model,maxConcurrent:1,onTiming:span=>timings.push(span)});
-  mkdirSync(path.join(out,'decisions'),{recursive:true,mode:0o700});
+  if (out) mkdirSync(path.join(out,'decisions'),{recursive:true,mode:0o700});
   await proxy.listen();
   async function complete(threadId,input,correction) {
-    if (service!==guided(input)) fail('ACQUISITION_SERVICE_MISMATCH');
-    const context = service ? consultation(input).context : dialogueInput(input);
-    const schema = service ? {type:'object',additionalProperties:false,required:['choice'],
+    if (service!==guided(input) || rag!==grounded(input)) fail('ACQUISITION_SERVICE_MISMATCH');
+    const task = rag ? generation(input) : null;
+    const context = rag ? task.context : service ? consultation(input).context : dialogueInput(input);
+    const schema = rag ? task.schema : service ? {type:'object',additionalProperties:false,required:['choice'],
       properties:{choice:{type:'integer',enum:context.choices.map((_,i)=>i)}}} : {type:'object',additionalProperties:false,required:['relevant','action','benefit','intents','message'],
       properties:{relevant:{type:'boolean'},action:{type:'string',enum:context.allowed},benefit:context.remaining.length ? {type:['string','null'],enum:[...context.remaining,null]} : {type:'null'},
         intents:{type:'array',minItems:3,maxItems:3,items:{type:'string',enum:levels}},message:{type:'string'}}};
@@ -117,8 +121,9 @@ export async function startDirectTarget({apiKey, model, label, packageRoot, out,
     try { raw = JSON.parse(text); } catch { fail('ACQUISITION_DIRECT_JSON_INVALID'); }
     return {raw,receipt};
   }
-  return {metadata:{label,instanceId:randomUUID(),runtime:'opencode-responses',nativeEngine:service ? engine : 'structured-dialogue-v1',
+  return {metadata:{label,instanceId:randomUUID(),runtime:'opencode-responses',nativeEngine:rag ? RAG_ENGINE : service ? engine : 'structured-dialogue-v1',
     upstreamModel:model,agentVersion:version},client:{createSession:async()=>({id:randomUUID()})},
+    prepareInput:rag ? input=>enrich(input,library) : undefined,
     timings,complete,out,modelRequestCount:()=>proxy.stats().requests,close:()=>proxy.close()};
 }
 
@@ -126,6 +131,7 @@ export async function startDirectTarget({apiKey, model, label, packageRoot, out,
 // A failed provider, invalid JSON or broken contract is terminal.
 export function draftIssue(input,decision) {
   const {type,message,benefit_id:benefit} = decision.next_action;
+  if (grounded(input)) return generatedIssue(input,decision);
   if (guided(input)) {
     const route = consultation(input);
     return route.action===type && route.choices.includes(message) ? null : 'UNSUPPORTED_CONSULTATION_REPLY';
@@ -151,12 +157,12 @@ export async function directDecision(target,session,scenario) {
       ...span,offsetMs:Math.max(0,Math.round(span.offsetMs-started))}))},human_annotation:null,...result});
   try {
     const local = localChoice(input);
-    let {raw,receipt} = local ? {raw:{choice:0},receipt:null} : await target.complete(threadId,input);
+    let {raw,receipt} = local ? {raw:grounded(input)?{local:true}:{choice:0},receipt:null} : await target.complete(threadId,input);
     let decision = expandDecision(input,raw);
     const issue = draftIssue(input,decision);
     if (issue) {
       rejected.push({issue,receipt,sha256:digest(raw)});
-      const correction = '上一稿未发出。请重新写简短一句。' + ({
+      const correction = grounded(input) ? '上一稿触发安全检查，请根据证据重新组织，不给诊断、用药指示、联系方式、私聊邀请。错误代码 ' + issue : '上一稿未发出。请重新写简短一句。' + ({
         UNSUPPORTED_COURSE_DETAILS:'不说任何课程细节、直播回放、领取位置和步骤，只回应用户需求。',
         INCOMPLETE_MATERIALS:'清楚说明进群可领整套课程资料和3节免费直播课。',
         UNSOLICITED_GROUP_PITCH:'只回答他问的问题，不出现群或联系方式。',
