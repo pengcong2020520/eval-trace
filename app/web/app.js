@@ -222,6 +222,7 @@ async function startSession(user, { preserveView = false } = {}) {
   app.threadId = localStorage.getItem(storageKey('thread'));
   app.attachments = [];
   $('viewer-name').textContent = `${user.username}${user.role === 'admin' ? ' · admin' : ''}`;
+  if (user.role==='reviewer') { location.replace('/review'); return; }
   $('review-tab').hidden = user.role !== 'admin';
   $('eval-tab').hidden = user.role !== 'admin';
   $('admin-review-section').hidden = user.role !== 'admin';

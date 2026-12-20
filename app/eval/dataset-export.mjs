@@ -78,10 +78,21 @@ function regressionCase(row) {
     ...(row.rubricIds ? { rubricIds: row.rubricIds } : {}),
     ...(row.securityAssertions ? { securityAssertions: row.securityAssertions } : {}),
     ...(row.tddStatus ? { tddStatus: row.tddStatus } : {}),
+    ...(row.blindReview ? { traceId:row.traceId, primaryFailure:row.primaryFailure,
+      expectedBehavior:row.correctedOutput, evidenceSha256:row.blindReview.evidenceSha256,
+      assertionScope:row.acquisition ? 'sent-assistant-messages' : 'response' } : {}),
   };
 }
 
-function calibrationRecord(row) {
+// A confirmed blind failure has one case ID and two independent projections.
+export function calibrationProjection(row) {
+  if (row.targetDataset === 'calibration') return row;
+  if (row.blindReview?.rubric) return { ...row, targetDataset:'calibration',
+    assertionSpec:{ layer:'L2', rubric:row.blindReview.rubric } };
+  return null;
+}
+
+export function calibrationRecord(row) {
   if (row.assertionSpec?.layer !== 'L2') fail('CALIBRATION_RUBRIC_REQUIRED');
   if (![0, 1].includes(row.verdict)) fail('BINARY_VERDICT_REQUIRED');
   const rubric = validateRubric(row.assertionSpec.rubric);
@@ -174,7 +185,9 @@ export function exportDatasetTarget(cases, options = {}, redactor = redact) {
 
   const destination = target === 'calibration' ? 'calibration' : 'regression';
   if (cases.some(row => !['regression', 'calibration'].includes(row?.targetDataset))) fail('INVALID_DATASET_TARGET');
-  const selected = cases.filter(row => row.targetDataset === destination);
+  const selected = destination === 'calibration' ? cases.map(calibrationProjection).filter(Boolean)
+    : cases.filter(row => row.targetDataset === destination &&
+      !(target === 'optimization' && row.blindReview));
   if (!selected.length) conflict('REVIEWED_DATASET_EMPTY');
   assertSafeExport(selected, redactor);
   const base = { schemaVersion: 1, target, datasetVersion, source: 'authenticated-annotation', eligibleForLive: false };
@@ -203,7 +216,7 @@ export function exportDatasetTarget(cases, options = {}, redactor = redact) {
       for (const row of rows) validateDataset([row]);
       rows = deduplicate(rows, caseInputFingerprint,
         row => [row.l1Assertions, row.revision, row.securityAssertions ?? null, row.rubricIds ?? []]);
-      const reserved = new Set(cases.filter(row => row.targetDataset === 'calibration').map(caseInputFingerprint));
+      const reserved = new Set(cases.filter(calibrationProjection).map(caseInputFingerprint));
       if (rows.some(row => reserved.has(caseInputFingerprint(row)))) conflict('CALIBRATION_DATASET_OVERLAP');
       payload = { ...base, splits: partition(rows, splitPolicy) };
     }

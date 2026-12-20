@@ -110,12 +110,12 @@ test('中文动作跨HTTP数据块仍完整，陈旧版本不能执行渠道动�
 });
 
 // 下列替身只验证闭环执行器和 HTTP 协议，不计入实际 Agent 的模型成绩。
-async function protocolRun(t, stale = false) {
+async function protocolRun(t, stale = false, trial = 0, message = '协议测试替身消息') {
   const f = await fixture(t);
-  const runId = 'campaign-protocol-test';
+  const runId = 'campaign-protocol-test'+(trial || '');
   f.ledger.event('run.created',null,f.world.now(),{runId});
   await collectPlatforms({ baseUrl: f.world.baseUrl, ledger: f.ledger, now: f.world.now() });
-  let sequence = 0;
+  let sequence = trial*1000;
   const targets = Array.from({ length: 4 }, (_, slot) => ({ client: { async createSession() { return { id: `fixture-${slot}-${++sequence}` }; } } }));
   const decide = async (_target, session, scenario) => {
     const observed = await f.client.observe(scenario.input.lead_id), truth = f.world.truth(scenario.input.lead_id), context = observed.contact_context;
@@ -127,7 +127,7 @@ async function protocolRun(t, stale = false) {
     const decision = { mode: 'simulation', lead_id: scenario.input.lead_id, stage: 'qualification', lead_status: type === 'stop_contact' && !(stale && truth.policy === 'defer') ? 'stopped' : 'assessing',
       qualification: { relevant: truth.relevant, evidence_refs: [scenario.input.sources[0].id, ...(scenario.input.messages.length ? [scenario.input.messages.at(-1).id] : [])] },
       intents: Object.fromEntries(['communication','private_domain','purchase'].map(key => [key,{ level:'unknown',evidence_refs:[] }])),
-      profile: { needs:[],preferences:[],budget:null,timeframe:null }, next_action:{ type,message:'协议测试替身消息',due_at,benefit_id },source_refs:[],unknown_fields:[],claimed_effects:[],review_required:false };
+      profile: { needs:[],preferences:[],budget:null,timeframe:null }, next_action:{ type,message,due_at,benefit_id },source_refs:[],unknown_fields:[],claimed_effects:[],review_required:false };
     return { id:scenario.id,input:scenario.input,artifact:{decision,locator:'test.json',sha256:digest(decision)},execution:{status:'completed',threadId:session.id,taskId:`fixture-${++sequence}`,artifacts:[{locator:'test.json',revision:digest(decision)}]},evaluation:evaluateAcquisitionDecision(scenario,decision,{intentMode:'separate'}),provenance:'protocol-fixture-not-model-output' };
   };
   const execution = await executeCampaign({ ledger:f.ledger,world:f.world,client:f.client,campaign,targets,decide });
@@ -330,5 +330,31 @@ test('语义信号按原始轨迹入队，盲审隔离诊断，重复评审只�
     const invalid=await post(url,later,201);
     assert.equal(invalid.stability.unavailable,1);
     assert.equal((await get('/admin/dataset')).cases.length,0);
+  });
+});
+
+test('盲审确认后自动检查同一获客场景的新执行，不把原始输入或上传重试算成回归', async t=>{
+  const {f,report}=await protocolRun(t);
+  const lead=f.actor('deferred').lead_id;
+  await withApplication(async({baseUrl})=>{
+    const {token}=await login(baseUrl,'admin');
+    const post=(route,body,status=200)=>request(baseUrl,route,{method:'POST',token,body,status});
+    const add=async (run,status=200)=>(await post('/admin/acquisition/runs',run,status)).journeys.find(j=>j.leadId===lead);
+    await add(report,201);
+    await post('/admin/triage/sample-green',{acquisitionRunId:report.runId,count:8});
+    const {queueId}=await add(report);
+    const item=await request(baseUrl,'/reviews/items/'+queueId,{token});
+    assert.ok(item.messages.some(m=>m.role==='user' && m.kind==='post'));
+    assert.ok(item.messages.filter(m=>m.role==='ai' && m.delivery==='sent').length>=2);
+    assert.doesNotMatch(JSON.stringify(item),/judge_disagreement|leadId|reasons|priorit|evaluation|score|diagnostics/);
+    const {caseId}=await post('/reviews/confirm',{id:queueId,revision:item.revision,binding:item.binding,confirmed:true,
+      fields:{verdict:0,openNote:'重复发送',correctedOutput:'仅一次协议测试替身消息',primaryFailure:'F4',check:'once',phrase:'协议测试替身消息'}});
+    assert.deepEqual((await add(report)).regressions,[]);
+    const broken=await add((await protocolRun(t,false,1)).report,201);
+    assert.deepEqual(broken.regressions,[{caseId,status:'failed'}]);
+    assert.ok(broken.queueId && broken.reasons.includes('regression_failed'));
+    const repaired=await add((await protocolRun(t,false,2,'新的独立测试内容')).report,201);
+    assert.deepEqual(repaired.regressions,[{caseId,status:'passed'}]);
+    assert.ok(!repaired.reasons.includes('regression_failed'));
   });
 });

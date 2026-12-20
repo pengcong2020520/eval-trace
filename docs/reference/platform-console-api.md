@@ -22,6 +22,16 @@ Text uploads use `md`, `txt`, `json` or `csv`, remain at most 256 KiB each and p
 
 `GET /traces?threadId=` returns `{traces:[{turnId,taskId,stepIndex,traceId,spanId,links,elapsedMs,queueWaitMs,source,snapshot,truncated,reasoningMode}]}`. The owner can inspect only their session. Reasoning modes are raw, summary or unavailable; no summary is labeled raw. Generation and tool children retain payload/fed byte counts and redaction/truncation flags.
 
+The [standalone blind review page](../guides/prepare-human-review.md) at `/review` has its own restricted API. A reviewer can access these four routes and their own login, logout and account. Administrators can use both consoles.
+
+| Method and path | Contract |
+| --- | --- |
+| `GET /reviews/queue` | Returns opaque queue IDs, personal draft flags and the signed-in user's completed count. The ordering is independent of anomaly priority. |
+| `GET /reviews/items/<id>` | Returns redacted input, output, optional dialogue, versioned rubric, independent-review flag, binding and private draft revision. No prior verdict, trace attribution, model score or trigger. |
+| `POST /reviews/draft` | Send `id`, `binding`, `revision` and `fields`. Use the returned revision on the next save. A stale revision or changed material returns 409. |
+| `POST /reviews/confirm` | Add `confirmed: true` to the same envelope. Supply binary `verdict` and `openNote` in `fields`. First-pass failures also need `primaryFailure` (F1–F5), `correctedOutput`, a literal `phrase` and `check` (exclude, include or once). A failed red/green check returns 422 without consuming the item. Identical retries return the same case ID. |
+| `GET /admin/review-sets` | Lists counts and rubric fingerprints by version. Append `/<fingerprint>` to download independently agreed records for that rubric. Empty exports fail closed. |
+
 `GET /admin/queue` returns pending and annotated triage clusters (`id`, `queueId`, `taskId`, `threadId`, `stepIndex`, `traceId`, `text`, `reasons`, `sourceBucket`, `status`, `createdAt`, `updatedAt`); `?sort=priority` ranks unlabelled items first using multi-signal, novelty and uncertainty scoring (`rankUnlabelledQueue` in `app/server/triage.mjs`). Deterministic Tier 1 L1/engineering failures (`REPLAY_TAPE_MISSING`, `OUTPUT_FORMAT_INVALID`, `CHECK_FAILED`, `EXTERNAL_AGENT_*`, etc.) increment `knownL1Errors` counters and are never auto-enqueued into `triage`. Unclassified failures retain their trace and enter review as `task_failed` or `task_unconfirmed`. With the [default thresholds](env-and-config.md), Tier 2 implicit anomalies (`revise_gte_2`, `user_cancelled`, `length_truncated`, `context_bloat` for tool payloads > 16,384 bytes, `high_edit_distance` for adopted artifacts with `editDistance >= 0.30`) merge their reasons onto the existing cluster row alongside `explicit_negative_feedback` without duplicating queue items.
 
 Use `GET /admin/queue?view=blind` and `GET /admin/queue/:id?view=blind` for the console's initial read. The list returns identity and status. The detail projection contains just `id`, `status`, `input` and `output`. The presentation reduces anchoring. Administrators can still switch views and see their other authorized records. A blind view alone cannot establish independent gold labels.

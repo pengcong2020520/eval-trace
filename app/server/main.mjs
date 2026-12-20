@@ -27,7 +27,11 @@ if (!loopback && (mode === 'native' || mode === 'external') && (!adminPassword |
   throw new Error('Non-loopback APP_HOST requires APP_ADMIN_PASSWORD of 16..512 characters');
 if (adminPassword && (adminPassword.length < 16 || adminPassword.length > 512 || adminPassword === 'local-demo'))
   throw new Error('APP_ADMIN_PASSWORD must contain 16..512 characters and differ from local-demo');
-const accounts = adminPassword && mode !== 'replay' ? [{ username: 'admin', role: 'admin', password: adminPassword }] : null;
+const reviewerPassword = process.env.APP_REVIEWER_PASSWORD || null;
+if (reviewerPassword && (!adminPassword || reviewerPassword===adminPassword))
+  throw new Error('Review access requires separate APP_ADMIN_PASSWORD and APP_REVIEWER_PASSWORD');
+const accounts = adminPassword && (mode !== 'replay' || reviewerPassword) ? [{ username: 'admin', role: 'admin', password: adminPassword }] : null;
+if (reviewerPassword) accounts.push({username:'reviewer',role:'reviewer',password:reviewerPassword});
 const allowDemoAccounts = !accounts;
 const applicationLock = acquireApplicationLock(dataDir);
 let app, provider;

@@ -1,3 +1,4 @@
+import { calibrationProjection } from '../eval/dataset-export.mjs';
 // Hypotheses are derived only from observable receipts. They do not label a case.
 const rules = new Map([
   ['handoff-acknowledged',['channel','F3',['customer.message','channel.message_sent','agent.handoff']]],
@@ -94,8 +95,10 @@ export function reviewProgress(db) {
     if (c.targetDataset==='regression') {
       regression++;
       if (row.tdd_status==='verified_red_green') verified++;
-    } else if (c.targetDataset==='calibration' && c.assertionSpec?.rubric) {
-      const {id,version,instruction}=c.assertionSpec.rubric;
+    }
+    const rubric = calibrationProjection(c)?.assertionSpec?.rubric;
+    if (rubric) {
+      const {id,version,instruction}=rubric;
       const key=JSON.stringify([id,version,instruction]);
       if (!calibration.has(key)) calibration.set(key,{id,version,pass:0,fail:0,requiresIndependentReview:true});
       const group=calibration.get(key);

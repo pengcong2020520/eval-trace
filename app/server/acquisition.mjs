@@ -1,3 +1,4 @@
+import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
 import { registerTrials, agentStability } from './acquisition-stability.mjs';
 import { bindReviewSources, ensureDiagnosticSchema, diagnosticEvidence } from './acquisition-diagnostics.mjs';
 import { digest } from '../eval/acquisition/campaign/ledger.mjs';
@@ -122,7 +123,12 @@ function prepare(report) {
     const input = JSON.stringify({ platform:actor.platform, posts:posts.map(p => p.content), campaign:turns[0]?.model.input.campaign });
     const output = [JSON.stringify(summary), ...conversation.map(row => [row.at,row.source === 'sandbox-template' ? 'system' : row.role,row.delivery,row.text].filter(Boolean).join(' '))].join('\n');
     return { leadId:id, platform:actor.platform, runId:report.runId, agentVersion:report.subject.version,
-      source:'imported-acquisition-simulation', input, output, steps, timeline, checks, reasons:[...reasons] };
+      source:'imported-acquisition-simulation', input, output, steps, timeline, checks, reasons:[...reasons],
+      scenario:digest([report.seed, report.populationSha256 || null, report.businessSha256 || null, id, input]),
+      execution:thread ? digest(thread) : null,
+      messages:conversation.map(({role,kind,delivery,at,text,source})=>({
+        role:source==='sandbox-template'?'system':role,kind,delivery,at,text
+      })) };
   });
 }
 
@@ -136,12 +142,37 @@ function journeys(db, runId, ownerId) {
   return rows;
 }
 
+export function sentText(messages) {
+  return messages.filter(m=>m.role==='ai' && m.delivery==='sent').map(m=>m.text).join('\n');
+}
+
+// Run only against a fresh execution of the same simulated scenario. A different
+// agent version is allowed. Freeze results on import so retries never rewrite history.
+function checkRegressions(db,ownerId,item) {
+  const cases = db.prepare("SELECT c.case_json FROM cases c JOIN triage t ON t.id=c.queue_id "+
+    "WHERE t.owner_id=? AND json_extract(c.case_json,'$.acquisition.scenario')=? "+
+    "AND json_extract(c.case_json,'$.targetDataset')='regression'").all(ownerId,item.scenario);
+  const checks=[];
+  for (const row of cases) {
+    const c=JSON.parse(row.case_json);
+    if (!item.execution || item.execution===c.acquisition.execution) {
+      checks.push({caseId:c.id,status:'unavailable'});
+      continue;
+    }
+    const result=evaluateL1Assertions(c.assertionSpec,{job:{status:item.steps.some(s=>s.failed)?'failed':'completed'},
+      replyText:sentText(item.messages)});
+    checks.push({caseId:c.id,status:result.pass?'passed':'failed'});
+  }
+  return checks;
+}
+
 export function acquisitionReceipt(db, runId, ownerId) {
   const rows = journeys(db, runId, ownerId);
   const entries = rows.map(row=>{
     const {attempts,signals,...judgeStability}=diagnosticEvidence(db,row.id);
     return {
       leadId:row.lead_id, traceId:row.trace_id, queueId:row.queue_id, bucket:row.source_bucket,
+      regressions:JSON.parse(row.evidence_json).regressions || [],
       reviewStatus:row.review_status, agentStability:agentStability(db,row.id),
       judgeStability:{...judgeStability,attempts:attempts.length},
       reasons:[...new Set([...JSON.parse(row.evidence_json).reasons,...signals])]
@@ -170,7 +201,7 @@ export function importAcquisition(db, raw, ownerId, policy, redactor) {
     bindReviewSources(db,report,sha,redactor);
     for (const item of evidence) {
       // Enrich pre-existing imports only from the same immutable bytes.
-      db.prepare("UPDATE acquisition_journeys SET evidence_json=? WHERE run_id=? AND lead_id=? AND json_type(evidence_json,'$.timeline') IS NULL")
+      db.prepare("UPDATE acquisition_journeys SET evidence_json=? WHERE run_id=? AND lead_id=? AND json_type(evidence_json,'$.messages') IS NULL")
         .run(JSON.stringify(item),runId,item.leadId);
     }
     registerTrials(db,report,evidence);
@@ -178,6 +209,9 @@ export function importAcquisition(db, raw, ownerId, policy, redactor) {
   }
   db.prepare('INSERT INTO acquisition_runs VALUES(?,?,?,?)').run(runId,ownerId,sha,Date.now());
   for (const item of evidence) {
+    item.regressions=checkRegressions(db,ownerId,item);
+    if (item.regressions.some(c=>c.status==='failed')) item.reasons.push('regression_failed');
+    if (item.regressions.some(c=>c.status==='unavailable')) item.reasons.push('regression_unavailable');
     const trace = digest([runId,item.leadId]);
     const row = { id:'acq-'+trace, session_id:'campaign-'+trace, owner_id:ownerId, trace_id:trace.slice(0,32),
       step_index:0, agent_variant:'acquisition-'+item.platform, attachments_json:'[]', revise_count:0 };
