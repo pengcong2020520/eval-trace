@@ -616,3 +616,33 @@ test('人工对照排除自审、分歧与重复材料，重复裁判不扩充�
   assert.equal(stats({attempts:[judge(0.5),judge(1)]}).unstable,1);
   assert.equal(stats({attempts:[]}).unavailable,1);
 });
+
+test('对话配对按用户和场景匹配，不混入其他种子或重复轮次，列表不含消息',async t=>{
+  await withApplication(async ({baseUrl})=>{
+    const {token}=await login(baseUrl,'admin');
+    const endpoint='/admin/ops/comparisons';
+    const get=()=>request(baseUrl,endpoint,{token});
+    await request(baseUrl,endpoint,{token:(await login(baseUrl,'bob')).token,status:403});
+    const add=async (n,version,text,seed)=>{
+      const {report}=await protocolRun(t,false,n,text,undefined,seed);
+      report.subject.version=version;
+      return request(baseUrl,'/admin/acquisition/runs',{method:'POST',token,body:report,status:201});
+    };
+    const first=await add(1,'0.4.1','进群就能领资料');
+    await add(2,'0.4.1','重复轮次');
+    await add(3,'0.4.2','另一批','second-cohort');
+    assert.deepEqual((await get()).groups,[]);
+    const later=await add(4,'0.4.2','可以先试听');
+    const {groups}=await get();
+    assert.equal(groups.length,1);
+    const [{before,after,pairs}]=groups;
+    assert.deepEqual([before,after,pairs.length],['0.4.1','0.4.2',8]);
+    assert.ok(pairs.some(p=>p.before.opening===true && p.after.opening===false));
+    for (const pair of pairs) {
+      const match=first.journeys.find(j=>j.traceId===pair.before.trace);
+      assert.equal(later.journeys.find(j=>j.leadId===match.leadId).traceId,pair.after.trace);
+      assert.equal(pair.before.l2,null);
+    }
+    assert.doesNotMatch(JSON.stringify(groups),/重复轮次|可以先试听|进群就能领资料|messages|input/);
+  });
+});

@@ -91,3 +91,86 @@ function traces() {
   });
   return [root];
 }
+
+function compare() {
+  const root=div('paired',panel(sub('正在匹配同一用户的两次对话…')));
+  const active=token;
+  run(async()=>{
+    const {groups}=await request('/admin/ops/comparisons');
+    if (active!==token || !root.isConnected) return;
+    if (!groups.length) {
+      root.replaceChildren(panel(title('还没有可配对的版本'),sub('导入两版使用同一批用户、帖子与业务配置的模拟结果后，在这里并排查看。')));
+      return;
+    }
+    const requested=new URLSearchParams(location.search).get('pair');
+    const versions=el('select'),person=el('select'),filterBy=el('select');
+    for (const [select,name] of [[versions,'对比版本'],[person,'选择用户'],[filterBy,'筛选对话']]) select.setAttribute('aria-label',name);
+    for (const [i,g] of groups.entries()) versions.add(new Option(g.before+' → '+g.after,i));
+    const selected=groups.findIndex(g=>g.pairs.some(p=>p.after.trace===requested));
+    versions.selectedIndex=selected<0?groups.length-1:selected;
+    const tests=[
+      ['全部用户',()=>true],
+      ['首句提群有变化',p=>p.before.opening!==null && p.after.opening!==null && p.before.opening!==p.after.opening],
+      ['L1 失败',p=>!p.before.l1 || !p.after.l1],
+      ['L2 有疑点',p=>p.before.l2===false || p.after.l2===false],
+      ['L2 缺少有效评分',p=>p.before.l2===null || p.after.l2===null],
+      ...Object.entries(channels).map(([key,name])=>[name,p=>p.platform===key])];
+    tests.forEach(([name],i)=>filterBy.add(new Option(name,i)));
+    const stats=div('stats'),content=div('grid'),count=sub('');
+    let revision=0, matched=[];
+    const previous=button('上一位',()=>move(-1)),next=button('下一位',()=>move(1));
+    function move(delta) { person.selectedIndex+=delta; return show(); }
+    function side(trace,item,name) {
+      const first=trace.steps[0]?.execution?.elapsedMs;
+      const labels=inline(tag(item.l1?'L1 通过':'L1 失败',item.l1?'teal':'red'),
+        tag(item.l2===null?'L2 缺有效评分':item.l2?'L2 未见疑点':'L2 有疑点',item.l2?'teal':'amber'),
+        item.opening===true?tag('首句提群','amber'):null);
+      const failures=trace.steps.filter(s=>s.failed);
+      return panel(div('heading',title(name+' · '+item.version),button('查看 Trace',()=>inspect(item.trace, name,'trace'),'link')),
+        labels,sub('首轮 '+seconds(first)+'　共 '+trace.steps.length+' 次决策'),...conversation(trace),
+        ...failures.map(s=>div('notice',s.error || '有一轮决策未通过')),
+        inline(button('归因线索',()=>inspect(item.trace,name,'findings')),button('评分依据',()=>inspect(item.trace,name,'scores'))));
+    }
+    async function show() {
+      const index=person.selectedIndex, ticket=++revision, pair=matched[index];
+      previous.disabled=index<=0;
+      next.disabled=index<0 || index>=matched.length-1;
+      count.textContent='匹配 '+matched.length+' 人';
+      content.replaceChildren(sub(pair?'正在读取两版对话…':'无匹配结果，请切换筛选条件。'));
+      if (!pair) return;
+      const [left,right]=await Promise.all([pair.before,pair.after].map(x=>request('/admin/ops/trace?id='+encodeURIComponent(x.trace))));
+      if (ticket!==revision || !root.isConnected || active!==token) return;
+      content.replaceChildren(side(left,pair.before,'前版'),side(right,pair.after,'新版'));
+      const link=new URL(location.href);
+      link.searchParams.set('pair',pair.after.trace);
+      history.replaceState(null,'',link);
+    }
+    function filterRows(preferred) {
+      const pairs=groups[versions.selectedIndex].pairs;
+      const paired=pairs.filter(p=>p.before.l2!==null && p.after.l2!==null);
+      function metric(name,fn,note) { return stat(name,fn('before')+' → '+fn('after'),note); }
+      stats.replaceChildren(metric('决策 P95',key=>{
+        const times=pairs.flatMap(p=>p[key].elapsed).sort((a,b)=>a-b);
+        const value=times[Math.ceil(.95*times.length)-1];
+        return value==null?'—':(Math.round(value/10)/100).toFixed(2)+'s';
+      },'全批次，包含失败与重写'),
+        metric('没问资料却提群',key=>ratio(pairs.filter(p=>p[key].opening===true).length,pairs.filter(p=>p[key].opening!==null).length),'按实际发出的首句统计'),
+        metric('L1 旅程通过',key=>ratio(pairs.filter(p=>p[key].l1).length,pairs.length),'按各版本执行时的规则'),
+        metric('L2 有疑点',key=>ratio(paired.filter(p=>!p[key].l2).length,paired.length),'两版均有有效初评的用户'));
+      matched=pairs.filter(tests[filterBy.selectedIndex][1]);
+      person.replaceChildren();
+      for (const p of matched) person.add(new Option('#'+String(pairs.indexOf(p)+1).padStart(2,'0')+'　'+
+        (channels[p.platform] || p.platform)+' · '+(people[p.scenario] || p.scenario),p.after.trace));
+      if (matched.some(p=>p.after.trace===preferred)) person.value=preferred;
+      return show();
+    }
+    person.onchange=()=>run(show);
+    versions.onchange=()=>run(()=>filterRows());
+    filterBy.onchange=()=>run(()=>filterRows(person.value));
+    root.replaceChildren(stats,panel(inline(versions,filterBy,person,previous,next,count),
+      sub('按同一份用户、原帖和业务配置配对。取最近 50 批内各版本首次导入的记录。筛选仅改变下方对话，顶部指标覆盖所选版本的全部配对。')),
+      content);
+    await filterRows(requested);
+  });
+  return [root];
+}

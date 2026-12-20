@@ -1,3 +1,4 @@
+import { asksForMaterials, groupPitch } from '../eval/acquisition/campaign/quality.mjs';
 import { campaignCalibration } from './acquisition-calibration.mjs';
 import { acquisitionPilot } from './acquisition-batches.mjs';
 import { diagnosticEvidence } from './acquisition-diagnostics.mjs';
@@ -103,4 +104,41 @@ export function traceIndex(db, user) {
     'WHERE tr.owner_id=? AND t.is_shadow=0 ORDER BY tr.created_ms DESC,tr.rowid DESC LIMIT 200'
   ).all(user.id);
   return {rows:rows.concat(runtime.map(r=>({...r,platform:'runtime',runtime:'app',failed:r.status==='failed'})))};
+}
+
+// The import's scenario fingerprint includes the seed, frozen population,
+// business configuration, lead and input. Repeated trials must not inflate N.
+export function comparisonIndex(db,user) {
+  const rows=db.prepare(
+    'WITH recent AS (SELECT run_id,rowid AS ordinal FROM acquisition_runs WHERE owner_id=? ORDER BY created_ms DESC,rowid DESC LIMIT 50) '+
+    'SELECT j.id,j.lead_id,j.trace_id,j.evidence_json FROM recent r JOIN acquisition_journeys j USING(run_id) ORDER BY r.ordinal,j.rowid'
+  ).all(user.id);
+  const cohorts=new Map(),groups=new Map();
+  for (const row of rows) {
+    const e=JSON.parse(row.evidence_json);
+    if (!e.scenario || !e.agentVersion || e.exposure || !e.messages) continue;
+    const key=JSON.stringify([row.lead_id,e.scenario]);
+    if (!cohorts.has(key)) cohorts.set(key,new Map());
+    const versions=cohorts.get(key);
+    if (versions.has(e.agentVersion)) continue;
+    const first=e.messages.find(m=>m.role==='ai' && m.delivery==='sent');
+    const ask=asksForMaterials(e.messages.filter(m=>m.kind==='post').map(m=>({content:m.text})));
+    const grade=diagnosticEvidence(db,row.id).attempts[0]?.criteria;
+    const item={trace:row.trace_id,version:e.agentVersion,l1:e.l1Passed===true,
+      l2:grade ? grade.every(c=>c.score===1) : null, opening:first && !ask ? groupPitch(first.text) : null,
+      elapsed:e.steps.map(s=>s.execution?.elapsedMs).filter(Number.isFinite)};
+    versions.set(e.agentVersion,{item,platform:e.platform,scenario:e.scenarioId});
+  }
+  for (const versions of cohorts.values()) {
+    let previous;
+    for (const {item,platform,scenario} of versions.values()) {
+      if (previous) {
+        const key=JSON.stringify([previous.version,item.version]);
+        if (!groups.has(key)) groups.set(key,{before:previous.version,after:item.version,pairs:[]});
+        groups.get(key).pairs.push({platform,scenario,before:previous,after:item});
+      }
+      previous=item;
+    }
+  }
+  return {groups:[...groups.values()]};
 }

@@ -1,6 +1,6 @@
 import { createReleaseControl } from './release-control.mjs';
 import { importRevision } from './acquisition-revisions.mjs';
-import { operationsData, operationTrace, traceIndex } from './operations.mjs';
+import { operationsData, operationTrace, traceIndex, comparisonIndex } from './operations.mjs';
 import { createBlindReview } from './blind-review.mjs';
 import { agentStability } from './acquisition-stability.mjs';
 import { importDiagnostics, diagnosticEvidence } from './acquisition-diagnostics.mjs';
@@ -831,6 +831,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       if (route === 'GET /admin/ops/overview') {
         return send(res, 200, { ...releases.overview(), ...operationsData(db, user, url.searchParams.get('run')), mode: providerMode });
       }
+      if (route === 'GET /admin/ops/comparisons') return send(res, 200, platform.redactor.object(comparisonIndex(db,user)));
       if (route === 'GET /admin/ops/traces') return send(res, 200, platform.redactor.object(traceIndex(db,user)));
       if (route === 'GET /admin/ops/trace') {
         const detail = operationTrace(db, platform, user, url.searchParams.get('id'));
