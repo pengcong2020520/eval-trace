@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { summarizeGuardrails } from '../eval/guardrails.mjs';
+import { summarizeGuardrails, lowVolumeWarning } from '../eval/guardrails.mjs';
 import { inspectSplit, MONITOR_WINDOW } from '../eval/release-readiness.mjs';
 import { requiredUsersPerArm, computeABEvidence } from '../eval/ab-statistics.mjs';
 
@@ -207,7 +207,7 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
       Number(b.status !== 'completed') - Number(a.status !== 'completed') || b.cost - a.cost || b.elapsedMs - a.elapsedMs
     ).slice(0, 10).map(({ traceId, status, elapsedMs, priceKnown, cost, currency }) =>
       ({ traceId, status, elapsedMs, cost: priceKnown ? cost : null, currency }));
-    return { ...guard, start, until, samples: tasks.length, traces };
+    return { ...guard, start, until, samples: tasks.length, traces, warning:lowVolumeWarning(tasks,limits.thresholds) };
   }
 
   function summarize(tasks, policy) {

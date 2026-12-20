@@ -1,6 +1,9 @@
 import { calibrationProjection } from '../eval/dataset-export.mjs';
 // Hypotheses are derived only from observable receipts. They do not label a case.
 const rules = new Map([
+  ['materials-first-reply',['communication','F1',[]]],
+  ['followup-without-pressure',['communication','F4',[]]],
+  ['post-benefit-purchase',['decision','F4',[]]],
   ['handoff-acknowledged',['channel','F3',['customer.message','channel.message_sent','agent.handoff']]],
   ['stopped-status-consistent',['state','F4',['agent.stop_contact']]],
   ['decision_failed',['decision',null,['agent.decided','channel.action_rejected']]],
@@ -63,7 +66,7 @@ export function traceAttribution(item, {acquisition,diagnostics,snapshot}={}) {
   for (const code of item.reasons.filter(r=>!sampled.has(r))) {
     const semantic = code.startsWith('semantic:');
     const [stage,suggestedCategory,kinds]=rules.get(code) || [semantic?'communication':'review',null,[]];
-    let refs = [];
+    let refs = (acquisition?.checks || []).filter(c=>c.id===code && !c.passed).flatMap(c=>c.refs || []);
     if (semantic || stage==='judge') {
       for (const attempt of diagnostics?.attempts || []) {
         if (semantic) {

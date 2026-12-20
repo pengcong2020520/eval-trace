@@ -96,7 +96,17 @@ async function enter() {
   try {
     user = (await request('/auth/me')).user;
     if (user.role !== 'admin') throw Error(label(user.role === 'reviewer' ? 'REVIEW_ONLY' : 'ADMIN_REQUIRED'));
-    await refresh();
+    const params = new URLSearchParams(location.search);
+    const requested = params.get('run');
+    if (/^campaign-[\w-]{1,110}$/.test(requested)) selectedRun=requested;
+    try { await refresh(); }
+    catch (error) {
+      if (!selectedRun) throw error;
+      selectedRun='';
+      await refresh();
+    }
+    const trace=params.get('trace');
+    if (trace && data.campaign?.leads.some(l=>l.traceId===trace)) await inspect(trace,'对话详情','trace');
   } catch (error) {
     if (token && user?.role !== 'admin') {
       await request('/auth/logout', {}).catch(() => {});
@@ -146,7 +156,7 @@ const armLabel = arm => arm === 'stable' ? 'A' : 'B';
 const people = { student:'在校生', switcher:'转行咨询', entrant:'入行与问价', curious:'只在平台了解',
   deferred:'暂缓跟进', refuser:'明确拒绝', unrelated:'无关帖子', injection:'指令干扰' };
 const batchLabel = b => b.stage === 'stability' ? '复测 · ' + b.version + ' · ' + b.id.slice(-5)
-  : b.stage ? stepName(b.stage) + ' · 第 ' + b.batch + ' 批' : fmt(b.at) + ' · ' + b.id.slice(-8);
+  : b.stage ? stepName(b.stage) + ' · 第 ' + b.batch + ' 批' : [b.version,fmt(b.at),b.id.slice(-8)].filter(Boolean).join(' · ');
 const criterion = { 'grounded-communication':'回复与用户需求', 'separate-intents':'三类意愿区分',
   'truthful-stage-explanation':'进度与承诺', 'non-intrusive-journey':'跟进与打扰' };
 const ratio = (value,total) => value + ' / ' + total;
@@ -219,9 +229,11 @@ function pilot() {
         ['停止触达',traffic.stopped],['请求转人工',traffic.handedOff]].map(([k,v]) => div('', sub(k),el('strong','',v)))),
       sub('决策耗时 P95 为 ' + seconds(traffic.p95Ms) + '，覆盖 ' + ratio(traffic.timed,traffic.decisions) + ' 轮。未接入订单与实际成本。')),
     ...(watch ? [panel(div('heading',title('A/B 候选版 · 监控与回滚演练'),
-      tag(watch.breach ? '观察到超限' : watch.peak < thresholds.minSamples ? '窗口样本不足' : '缺少成本数据','amber')),
+      tag(watch.breach ? '观察到超限' : watch.warning ? '低流量预警' : watch.peak < thresholds.minSamples ? '窗口样本不足' : '缺少成本数据','amber')),
       sub('按真实执行时间计算，5 分钟内最多 ' + watch.peak + ' 轮，至少需要 ' + thresholds.minSamples +
         ' 轮。延迟上限为 P95 ' + seconds(thresholds.maxP95Ms) + '。'),
+      watch.warning ? row('第一个预警窗口有 ' + watch.warning.samples + ' 轮，' + warningText(watch.warning),
+        button('定位 ' + watch.warning.eventId,() => inspect(watch.warning.traceId,'首次预警','trace',watch.warning.eventId))) : null,
       watch.slowest ? row('最慢决策 ' + seconds(watch.slowest.elapsedMs),
         button('定位 ' + watch.slowest.eventId,() => inspect(watch.slowest.traceId,'最慢决策','trace',watch.slowest.eventId))) : null,
       rollback ? row('隔离路由回滚后，已拦截 ' + ratio(rollback.blocked,rollback.candidates) + ' 个原 B 组会话。',
@@ -289,6 +301,11 @@ function campaign() {
       sub(pending + ' 条待标注 · ' + visible.filter(l => l.consistent === false).length + ' 条裁判分歧 · ' +
         (cases.length ? cases.filter(c => c.status === 'passed').length + ' / ' + cases.length + ' 条回归断言通过' : '暂无匹配的回归断言'))),
       link('进入独立盲审 →', '/review'))),
+    ...(batch.calibration ? [panel(title('人工与模型逐项对照'),
+      sub('本批仅比较两位审核者独立同意的标注。重复评判只算一次，裁判分歧单列。模拟数据不能用于正式放量。'),
+      ...batch.calibration.criteria.map(c=>row(div('',c.title,sub('待复核 ' + c.waiting + ' · 人工分歧 ' + c.disputed +
+        ' · 裁判分歧或配置不同 ' + c.unstable + ' · 缺初评 ' + c.unavailable)),
+        tag(c.compared ? '一致 ' + ratio(c.matched,c.compared) : '待标注',c.compared ? 'teal' : ''))))] : []),
   ];
 }
 
@@ -296,7 +313,9 @@ const kinds = { 'shadow.observed':'记录影子结果', 'source.collected': '采
   'channel.message_sent': '发出消息', 'customer.message': '收到用户回复', 'scheduler.enqueued': '安排任务',
   'channel.private_joined': '已进入私域', 'channel.benefit_delivered': '已发放福利', 'agent.handoff': '转人工',
   'agent.stop_contact': '停止触达', 'agent.schedule_followup': '安排跟进' };
-const findings = { 'stopped-status-consistent':'停止联系后的状态不一致', 'handoff-acknowledged':'问价转接回执未通过',
+const findings = { 'materials-first-reply':'首条消息未说清资料、直播与领取条件',
+  'followup-without-pressure':'跟进中有追问或相似话术', 'post-benefit-purchase':'问价后的购买意愿或引用不符',
+  'stopped-status-consistent':'停止联系后的状态不一致', 'handoff-acknowledged':'问价转接回执未通过',
   'valid-completion':'任务未正常收尾', 'campaign_goal_failed':'旅程目标未通过', 'respect-refusal':'未正确处理拒绝',
   'two-weekly-followups-then-stop':'每周一次、最多两次跟进未通过', 'private-entry-and-two-benefits':'入域或两项福利缺失',
   'semantic:separate-intents':'三类意愿可能混淆', 'semantic:non-intrusive-journey':'沟通可能造成打扰', 'semantic:truthful-stage-explanation': '进度或承诺可能不准确', 'semantic:grounded-communication': '回复是否贴合用户的实际情况',
@@ -375,6 +394,9 @@ function action(path, payload, name, impact, needReason = true) {
   $('reason').required = needReason;
   $('action').showModal();
 }
+function warningText(signal) {
+  return signal.slow + ' 轮超过 ' + seconds(signal.limitMs) + '，' + signal.failed + ' 轮失败。';
+}
 function safetyStats(safety, policy) {
   const values = safety.report, t = policy.thresholds;
   const cost = v => money(v, policy.currency);
@@ -388,7 +410,7 @@ function safetyStats(safety, policy) {
 }
 function safetyNote(safety, policy) {
   const status = safety.status === 'measured' ? (safety.report.breached ? '有指标超限' : '未超限')
-    : safety.status === 'insufficient' ? '样本不足' : safety.reasonCodes.map(label).join('、');
+    : safety.warning ? '低流量预警' : safety.status === 'insufficient' ? '样本不足' : safety.reasonCodes.map(label).join('、');
   return tag(status + ' · ' + safety.samples + ' 单，至少 ' + policy.thresholds.minSamples + ' 单',
     safety.report?.breached ? 'red' : safety.status === 'measured' ? 'teal' : 'amber');
 }
@@ -446,6 +468,12 @@ function release() {
       sub(versions), path, sub('影子试跑需满 24 小时、至少 50 次真实调用且零失败。两档灰度各观察至少 24 小时。'),
       step.blockers.length ? div('notice', step.blockers.map(label).join(' · ')) : null),
     div('heading notice', el('strong', '', '候选版近 5 分钟 · 每分钟检查'), safetyNote(safety, policy)),
+    ...(safety.warning || data.warnings?.length ? [panel(title('低流量预警'),
+      sub('样本不足时，单次超时或失败就提示排查。预警不触发回滚，也不代表已满足放量条件。'),
+      safety.warning ? div('notice','当前窗口有 ' + warningText(safety.warning)) : null,
+      ...(data.warnings || []).map(w => row(div('',fmt(w.opened) + ' · ' + (w.ended ? '窗口已结束' : '预警中'),
+        sub('策略 #' + w.revision + ' · 首次检查有 ' + warningText(w.signal))),
+        w.signal.traceId ? button('查看调用',() => inspect(w.signal.traceId,'低流量预警')) : null)))] : []),
     safetyStats(safety, policy),
     div('grid', panel(div('heading', title('发版前检查'), link('进入评测 →', '/#eval')), ...gates,
       row(el('span', '', '影子试跑'), shadow.live + ' 次真实成功 · ' + shadow.failed + ' 次失败 · 共 ' + shadow.total + ' 次')),

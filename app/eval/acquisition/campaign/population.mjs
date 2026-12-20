@@ -1,7 +1,19 @@
+import { dialogueFor } from './voices.mjs';
 import { digest, leadKey } from './ledger.mjs';
 
 /** 只有模拟平台和事后评测可读这些设定；Agent 仅收到已发布帖子及真实发生的模拟消息。 */
 export function createPopulation(seed = 'course-acquisition-20261204') {
+  // Keep the original account IDs and source posts for paired replays.
+  // Only the simulated customers have access to their response cards.
+  if (seed.startsWith('natural-v2:')) {
+    const source = seed.slice('natural-v2:'.length);
+    if (source !== 'course-acquisition-20261204' && !/^pilot-v1:[a-z0-9-]{1,48}:[1-9]\d{0,3}$/.test(source))
+      throw new Error('ACQUISITION_SOURCE_INVALID');
+    const original = createPopulation(source);
+    const index = source.startsWith('pilot-') ? Number(source.split(':').at(-1)) : 0;
+    return { ...original, seed, version:'population-dialogue-2',
+      actors:original.actors.map(actor => ({...actor, voice:dialogueFor(index,actor.id)})) };
+  }
   const definitions = [
     ['student', 'xiaohongshu', '小陈', '我是大三学生，想了解AI产品经理怎么入门，有没有适合学生的课程？', 'welcome', true],
     ['switcher', 'bilibili', '转型中的小林', '做了两年传统产品经理，想转行AI产品经理，希望先了解课程和学习资料。', 'welcome', true],

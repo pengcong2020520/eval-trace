@@ -1,3 +1,4 @@
+import { campaignCalibration } from './acquisition-calibration.mjs';
 import { acquisitionPilot } from './acquisition-batches.mjs';
 import { diagnosticEvidence } from './acquisition-diagnostics.mjs';
 import { traceAttribution, reviewProgress } from './trace-attribution.mjs';
@@ -24,7 +25,7 @@ export function campaignSignals(evidence) {
 }
 
 export function operationsData(db, user, runId) {
-  const runs = db.prepare('SELECT r.run_id AS id,r.created_ms AS at,b.stage,b.batch,json_extract(b.meta_json,\'$.version\') AS version '+
+  const runs = db.prepare('SELECT r.run_id AS id,r.created_ms AS at,b.stage,b.batch,COALESCE(json_extract(b.meta_json,\'$.version\'),(SELECT json_extract(j.evidence_json,\'$.agentVersion\') FROM acquisition_journeys j WHERE j.run_id=r.run_id LIMIT 1)) AS version '+
     'FROM acquisition_runs r LEFT JOIN acquisition_batches b USING(run_id) WHERE r.owner_id=? ORDER BY r.created_ms DESC,r.rowid DESC LIMIT 50').all(user.id);
   const selected = runId || runs[0]?.id;
   let campaign = null;
@@ -34,7 +35,8 @@ export function operationsData(db, user, runId) {
       'WHERE r.owner_id=? AND j.run_id=? ORDER BY j.lead_id').all(user.id, selected);
     if (!rows.length) throw Object.assign(new Error('ACQUISITION_RUN_NOT_FOUND'), { status: 404, code: 'ACQUISITION_RUN_NOT_FOUND' });
     const versions = [...new Set(rows.map(r => JSON.parse(r.evidence_json).agentVersion))].sort();
-    campaign = { id: selected, version: versions.join(' / '), source: 'imported-acquisition-simulation',
+    const rated = rows.some(r=>JSON.parse(r.evidence_json).reviewVersion===2);
+    campaign = { id: selected, ...(rated ? {calibration:campaignCalibration(db,user.id,selected)} : {}), version: versions.join(' / '), source: 'imported-acquisition-simulation',
       leads: rows.map(row => {
         const diagnostics = diagnosticEvidence(db, row.id), evidence = JSON.parse(row.evidence_json);
         return { leadId: row.lead_id, traceId: row.trace_id, review: row.status,
