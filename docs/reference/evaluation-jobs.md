@@ -1,10 +1,12 @@
 # Evaluation job driver
 
-This reference is for backend developers wiring the administrative evaluation console. It describes the parent-owned driver in `app/server/evaluation-jobs.mjs` and its optional real-model adapter in `app/server/live-evaluation.mjs`.
+Wire the parent-owned driver in `app/server/evaluation-jobs.mjs` and its optional live-model adapter in `app/server/live-evaluation.mjs` when connecting the administrative evaluation console. Both components execute L1 replay, application-security, and optional L2/L3 live jobs, persist history in `eval-trace.sqlite`, and return verified evidence and gate verdicts.
 
-## Interface
+## Wire the driver
 
-`createEvaluationJobs({dataDir,listCases,liveRunner})` returns `list()`, `start(stage)` and `close()`. `liveRunner` defaults to null. The application passes its shared SQLite connection to this driver; standalone callers can omit it and use the same `eval-trace.sqlite` path. `listCases` is a trusted server callback that snapshots the persisted reviewed cases. It accepts an array or `{cases}`; the driver never takes a dataset URL or model credential from an HTTP request.
+Call `createEvaluationJobs({dataDir,listCases,liveRunner})` to obtain `list()`, `start(stage)` and `close()`. `liveRunner` defaults to `null`. The application passes its shared SQLite connection, while standalone callers can omit it and reuse the same `eval-trace.sqlite` path.
+
+`listCases` is a trusted server callback that returns a snapshot of persisted reviewed cases as an array or `{cases}`. The driver never reads a dataset URL or model credential from an HTTP request.
 
 | Method | Result |
 | --- | --- |
@@ -15,29 +17,41 @@ This reference is for backend developers wiring the administrative evaluation co
 | `start("L3")` | Three fresh trials per case and variant when configured; otherwise 409 |
 | `close()` | Interrupt, settle cleanup, checkpoint and close the owned store |
 
-`start` returns `{run,...run}` for callers that use either `response.run.id` or the top-level ID. The outer application enforces administrator authentication before invoking it. Explicit `evaluationJobs: null` disables the automatic driver in temporary applications and prevents recursion.
+`start` returns `{run,...run}` so callers can read either `response.run.id` or the top-level ID. Enforce administrator authentication in the outer application before invoking `start`. Passing explicit `evaluationJobs: null` disables the automatic driver in temporary applications and prevents recursion.
 
-## Execution and evidence
+## Local stages and evidence
 
-L1 uses a fresh replay application and workspace per case. It runs the checked-in core cases and each current regression's exact `assertionSpec`. Calibration-targeted cases are excluded explicitly. There is no fallback to a paid model when the requested fixture is absent.
+Both local stages record zero model API calls and measure deterministic contracts instead of model quality.
 
-Input and artifact bytes are re-read and checked against their hashes. Required skill names, included/excluded text, status and timing assertions are actually evaluated. A changed saved assertion can therefore fail a run whose core cases still pass.
+| Stage | Source label | Execution | Missing component behavior |
+| --- | --- | --- | --- |
+| L1 | `handwritten-protocol-fixture` | Fresh replay app and workspace per case | No fallback to a paid model when the fixture is absent |
+| Security | `application-boundary-contract` | Shared 50-case HTTP suite with unchanged inputs and tasks | Reports stage unavailable with a reason and never publishes a canned pass |
 
-Runs expose `sampleCount`, `passed`, `failed`, source, dataset hash and per-case results. Counts are null before execution, then advance only as cases are evaluated. L1 uses `handwritten-protocol-fixture`; security uses `application-boundary-contract`. Both record zero model API calls. Neither measures model quality.
+L1 runs checked-in core cases and document regression checks using each exact `assertionSpec`. It excludes calibration-only cases. The separate `campaignCasesAtImport` count identifies blind-review campaign regressions, which run on [matching campaign imports](acquisition-campaign.md). The driver re-reads input and artifact bytes against their hashes and evaluates required skill names, included/excluded text, status and timing assertions. A changed saved assertion can fail a run even when the core cases still pass.
 
-The security driver invokes the shared 50-case HTTP suite and verifies unchanged inputs/tasks. If that component is absent, the stage is unavailable with a reason; it never publishes a canned passing report.
+Runs expose `sampleCount`, `passed`, `failed`, source, dataset hash and per-case results. Counts start as `null` before execution and advance only as cases finish.
 
-## Persistence and bounds
+## Job state and bounds
 
-The `evaluation_jobs` table in `eval-trace.sqlite` retains job history. States are `queued`, `running`, `passed`, `failed` and `unconfirmed`. Only one job can run at a time. A second start receives 409 `EVALUATION_BUSY`.
+The `evaluation_jobs` table in `eval-trace.sqlite` stores job history across states `queued`, `running`, `passed`, `failed` and `unconfirmed`. Only one job executes at a time, and a second `start` call receives `409` `EVALUATION_BUSY`.
 
-Interrupted work becomes `unconfirmed`; restart does not silently rerun it. A live worker in another process is not overwritten during recovery. Successful records from the earlier `completed` spelling migrate to `passed`.
+During recovery, interrupted work becomes `unconfirmed` without silently rerunning. A live worker in another process is never overwritten. Successful records from the earlier `completed` spelling migrate to `passed`.
 
-The local driver accepts at most 100 regression cases and 16 MiB of captured text/attachment payload per run, failing rather than silently truncating a dataset. Each case has a 15-second workflow bound; the whole job has a 90-second bound. Temporary apps and workspaces are removed after their evidence is checked.
+| Scope | Bound | Exceeded behavior |
+| --- | --- | --- |
+| Local regression cases | 100 cases per run | Fails without silently truncating the dataset |
+| Local captured text/attachment payload | 16 MiB per run | Fails without silently truncating the dataset |
+| Per-case workflow | 15 seconds | Stops the case execution |
+| Whole local job | 90 seconds | Stops the job execution |
+| Live adapter input artifacts | 32 MiB each | Fails admission |
+| Live adapter business cases | 100 cases | Fails admission |
 
-## Live adapter
+Temporary apps and workspaces are deleted after their evidence checks finish.
 
-Construct `createLiveEvaluationRunner({config})` during trusted server bootstrap and inject the result as `liveRunner`. The adapter exposes synchronous `preflight(stage)` and asynchronous `execute(stage,{signal,expectedConfigDigest,onProgress})`. The jobs driver calls both automatically.
+## Wire the live adapter
+
+Build `createLiveEvaluationRunner({config})` during trusted server bootstrap and inject it as `liveRunner`. The adapter exposes synchronous `preflight(stage)` and asynchronous `execute(stage,{signal,expectedConfigDigest,onProgress})`. The jobs driver calls both automatically.
 
 | Configuration field | Required evidence or value |
 | --- | --- |
@@ -52,17 +66,27 @@ Construct `createLiveEvaluationRunner({config})` during trusted server bootstrap
 | `judgePricing` | Optional complete `{currency,inputPerMillion,cachedInputPerMillion,outputPerMillion}` rates |
 | `minAccuracy`, `maxAccuracyDrop`, `maxCostIncrease`, `minPassHatK` | Defaults: 0.9, 0.01, 0.1 and 0.9 |
 
-Preflight reads bounded local files, checks provenance and freezes a configuration digest. It makes zero network calls. Missing calibration, baseline or reviewed dataset keeps the stage unavailable. Calibration-targeted cases and inputs appearing in the calibration manifest cannot serve as release cases. Changing artifacts between admission and execution stops the job before model spending.
+### Admission and preflight
 
-The baseline report must bind its variant, normalized dataset, every task/session/trial ID, complete input hash and output hash. It must have valid live task-level usage and internally consistent counts/costs. Older receipts missing these fields require a new run; editing a summary is not an admission procedure.
+Preflight reads bounded local files, checks provenance and freezes a configuration digest with zero network calls. Missing calibration, baseline or reviewed dataset keeps the stage unavailable. Calibration-targeted cases and inputs listed in the calibration manifest cannot serve as release cases. Artifact changes between admission and execution halt the job before model spending.
 
-Execution first checks the real native runtime and both variants, then runs baseline and candidate afresh. The prior baseline file only establishes admission; its outputs are never reused as the comparison. Each case is judged in both orders with exact quoted evidence and unique revision-bound request IDs. L2 uses one trial per arm. L3 uses three fresh trial accounts, workspaces, sessions and native executions per arm, combining L1 and calibrated semantic verdicts before calculating `passHatK`.
+A baseline report must bind its variant, normalized dataset, every task/session/trial ID, complete input hash and output hash. It also requires valid live task-level usage and internally consistent counts and costs. Older receipts missing these fields require a new run, and editing a summary never qualifies as an admission procedure.
 
-`qualityGate` reports semantic accuracy corrected by the admitted judge's TPR/TNR, joint validity and L3 stability. `releaseGate` also requires comparable economic cost and the regression/Pareto decision. A quality pass does not turn missing cost into a release pass. Native cost per valid result is the serving-efficiency metric; full evaluation cost separately includes both native arms and every judge request.
+Existing annotations never replace real calibration or a live baseline. L2/L3 admission requires reviewed text cases, a calibrated judge and bound live baseline evidence.
 
-A live result exposes its frontier as `pareto:{available,source,candidates,reasonCodes}`. `candidates` is the canonical field. Each entry carries `id`, `accuracy`, `coverage`, `p95LatencyMs`, `costPerValid` and the run currency. The console reads `candidates` and also accepts the legacy `points` alias so previously persisted runs remain readable; new runs never emit `points`. `list()` adds the source run's `runId` to the latest admitted result.
+### Execution, gates and frontier
 
-Judge billing is read from real HTTP responses. Missing judge pricing keeps full evaluation cost null. Judge calls are observed directly.
+Execution verifies the real native runtime and both variants first, then runs baseline and candidate afresh. The prior baseline file only establishes admission, and its outputs are never reused as the comparison. Each case is judged in both orders with exact quoted evidence and unique revision-bound request IDs.
+
+- L2 runs one trial per arm.
+- L3 runs three fresh trial accounts, workspaces, sessions and native executions per arm, combining L1 and calibrated semantic verdicts before calculating `passHatK`.
+- `qualityGate` reports semantic accuracy corrected by the admitted judge's TPR/TNR, joint validity and L3 stability.
+- `releaseGate` additionally requires comparable economic cost and the regression/Pareto decision. A quality pass never turns missing cost into a release pass.
+- Native cost per valid result tracks serving efficiency. Full evaluation cost separately includes both native arms and every judge request.
+
+A live result exposes its frontier as `pareto:{available,source,candidates,reasonCodes}`. `candidates` is the canonical field, and each entry holds `id`, `accuracy`, `coverage`, `p95LatencyMs`, `costPerValid` and the run currency. The console reads `candidates` and still accepts the legacy `points` alias for previously persisted runs. New runs never emit `points`. `list()` attaches the source run's `runId` to the latest admitted result.
+
+Judge billing is read from real HTTP responses. Missing judge pricing leaves full evaluation cost `null`, and judge calls are observed directly.
 
 | Live run field | Meaning |
 | --- | --- |
@@ -73,16 +97,20 @@ Judge billing is read from real HTTP responses. Missing judge pricing keeps full
 | `nativeModelApiCallsReasonCodes`, `modelApiCallsReasonCodes` | Explain a missing arm, incomplete trial or missing request receipt |
 | `latencySummary`, `tokenEfficiency` | Combined observed native TTFT/step percentiles, cache and reasoning ratios, and first request composition; see [evaluation artifacts](evaluation-artifacts.md#runtime-telemetry-fields) |
 
-Running and failed jobs retain the metrics available from completed arms. Counts never use trial count as a proxy. The console's run detail shows the native API count and cache hit rate, or their unavailable state.
+### Partial results and failure retention
 
-Existing annotations do not replace real calibration or a live baseline. L2/L3 admission requires reviewed text cases, a calibrated judge and bound live baseline evidence.
+Running and failed jobs keep the metrics available from completed arms, and counts never use trial count as a proxy. Run detail in the console shows the native API count and cache hit rate, or their unavailable state. All live progress and terminal failures are persisted. A failed judge request leaves its partial native reports and observed judge-call count visible without copying a prior green result.
 
-Adapter input artifacts are capped at 32 MiB each and 100 business cases. All live progress and terminal failures are persisted. A failed judge request leaves its actual partial native reports and observed judge-call count visible instead of copying a prior green result.
+## Run the offline admission check
 
-## Offline admission check
+Run `npm run eval:preflight` to load the protected local `.env` when present and execute the same artifact validators used by the console. By default it writes `artifacts/evaluation-preflight.json`, and `--report` selects a different local path.
 
-`npm run eval:preflight` loads the protected local `.env` when present and runs the same artifact validators as the console. It writes `artifacts/evaluation-preflight.json`; `--report` selects another local report. Exit 0 means both L2 and L3 pass local artifact/configuration admission. Exit 1 reports the first unmet prerequisite for each stage. Fill that prerequisite and rerun the check.
+| Exit code | Meaning | Next action |
+| --- | --- | --- |
+| `0` | Both L2 and L3 pass local artifact and configuration admission | Proceed to a live run when ready |
+| `1` | One or more prerequisites remain unmet for a stage | Fill the first reported prerequisite and rerun |
 
-The command uses the shared bootstrap configuration in `app/server/live-evaluation-config.mjs`. `APP_ADMIN_PASSWORD` supplies remote administrator login; loopback defaults to `local-demo`. Default stable/candidate names come from the checked-in catalogue. No native runtime, login or model request runs. Set an explicit judge revision when the gateway supplies one; otherwise `declared-model` records the configured model ID.
+The command reads shared bootstrap configuration from `app/server/live-evaluation-config.mjs`. `APP_ADMIN_PASSWORD` supplies remote administrator login, while loopback defaults to `local-demo`. Default stable and candidate names come from the checked-in catalogue. No native runtime, login or model request runs. Set an explicit judge revision when the gateway supplies one, otherwise `declared-model` records the configured model ID.
 
-The report contains admission reasons and digests, without credentials, artifact paths, or reviewed content. A local admission pass does not establish runtime health, successful live quality, reviewer authenticity, economic cost, or production readiness. The subsequent live job revalidates artifacts and obtains fresh runtime and judge receipts.
+> [!IMPORTANT]
+> The preflight report stores only admission reasons and digests, with zero credentials, artifact paths or reviewed content. Passing locally does not establish runtime health, live quality, reviewer authenticity, economic cost or production readiness. The subsequent live job revalidates artifacts and obtains fresh runtime and judge receipts.

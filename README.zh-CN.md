@@ -1,101 +1,59 @@
 # Eval Trace
 
-> 轻量、零冗余的 Agent 工程与评测飞轮：纯 Node.js、持久 SQLite、可执行门禁与诚实证据。
+沿着执行记录定位智能体在哪一步出错，回看对话，把人工确认的问题变成可以反复运行的回归测试。
 
-[![CI](https://github.com/pengcong2020520/eval-trace/actions/workflows/ci.yml/badge.svg)](https://github.com/pengcong2020520/eval-trace/actions/workflows/ci.yml)
-[![Docs](https://github.com/pengcong2020520/eval-trace/actions/workflows/docs-check.yml/badge.svg)](https://github.com/pengcong2020520/eval-trace/actions/workflows/docs-check.yml)
-![Node 24+](https://img.shields.io/badge/Node-%E2%89%A524-43853d)
-[![Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[English](README.md) · [简体中文](README.zh-CN.md)
+[English](README.md) · [简体中文](README.zh-CN.md)　·　[自动化测试](https://github.com/pengcong2020520/eval-trace/actions/workflows/ci.yml) · [文档检查](https://github.com/pengcong2020520/eval-trace/actions/workflows/docs-check.yml)
 
-## 一个仓库，两种学习与交付方式
+<img src="./assets/readme/trace-zh.svg" width="100%" alt="Eval Trace 回放批量导出任务，人工确认后生成文件。回归检查接受 500 的上限，并拦截被改为 100 的版本。">
 
-Eval Trace 既是六步评测方法论的交互式教材，也是可直接升级真实声明式 Agent Pack 的 CLI/Web 评测工具。它把认证执行、人工审核、追踪诊断、确定性 L1 检查、校准 L2 裁判、重复 L3 试验、技能优化和轻量发布分析串成闭环。
+在[批量导出示例](docs/getting-started/03-first-flywheel-loop.md)中，需求文档必须保留 **500** 的批量上限。把上限改成 **100**，回归测试就会报错。整个示例可以在本地运行，无需模型密钥。
 
-运行时只需要 Node.js 24 或更新版本及内置 `node:sqlite`。所有应用事实保存在一个 `eval-trace.sqlite` 文件中，不需要 PostgreSQL 服务、Python 评测栈、容器运行时或必选的托管观测服务。
+## 第一次运行
 
-| 控制台 | 工作 |
-| --- | --- |
-| Workbench | 运行声明式工作流、修订或确认、检查哈希绑定产物 |
-| Diagnostics | 查看追踪与反馈、分诊异常、创建已审核案例 |
-| Evaluation | 运行 L1/安全门禁，查看已准入的真实模型与 Pareto 证据 |
-
-## 零配置、零成本开始
+安装 Node.js 24 或更高版本，在仓库根目录执行以下命令。数据保存在本机，使用 Node.js 自带的 SQLite。
 
 ```bash
 npm ci
 npm start
 ```
 
-打开 [localhost:4317](http://127.0.0.1:4317)，使用 `alice` 和 `local-demo` 登录。默认是 **Deterministic replay**：不需要环境变量、模型 Key 或模型费用。未知语义请求会返回 `REPLAY_TAPE_MISSING`，不会借用其他响应。
+1. 打开[工作台](http://127.0.0.1:4317)，用 `alice` 和密码 `local-demo` 登录。
+2. 提交预填的任务。任务暂停时，阅读并确认大纲。打开生成的文件，找到批量上限。
+3. 点击 **Report a problem** 将这一步送审。退出当前账号，打开[盲审标注台](http://127.0.0.1:4317/review)，用本机演示管理员进入。按[标注指南](docs/guides/prepare-human-review.md)独立判断，再查看诊断结果。
 
-运行完整本地门禁：
+默认模式只回放预先编写的协议样本。修改请求后如果出现 `REPLAY_TAPE_MISSING`，请恢复示例，或[接入真实模型](docs/guides/native-runtime.md)。[入门教程](docs/getting-started/01-zero-key-quickstart.md)列出了运行成功时应看到的结果。
 
-```bash
-npm run verify
-```
+## 你可以完成的任务
 
-它覆盖语法、单元、冒烟、HTTP 与浏览器端到端测试、离线评测、评测器变异测试、文档和打包启动。首次完整操作见[零 Key 教程](docs/getting-started/01-zero-key-quickstart.md)。
-
-## 三个变量接入真实 Codex
-
-在 macOS 和 Linux 上，可通过兼容且已认证的 OpenAI Responses 网关使用原生模式：
-
-```bash
-export AGENT_GATEWAY_URL=https://gateway.example/v1
-export AGENT_GATEWAY_KEY=your-gateway-key
-export CODEX_MODEL=your-model-id
-npm start
-```
-
-固定版本的 Codex Harness 以当前系统用户在只读沙箱中运行。短期回环 Gateway Tap 将真实 Key 留在父进程，把请求绑定到当前轮次，并记录五类实用请求组成，以及 TTFT、耗时、缓存与推理用量。各用户的工作区与执行相互隔离。详见[原生运行指南](docs/guides/native-runtime.md)。
-
-## 架构与六步闭环
-
-```mermaid
-flowchart LR
-  A[1. 错误分析] --> B[2. 上下文与追踪诊断]
-  B --> C[3. L1 代码门禁]
-  C --> D[4. 校准 L2 裁判]
-  D --> E[5. L3 可靠性与优化]
-  E --> F[6. Canary、Shadow 与 A/B]
-  F --> A
-```
-
-挂载的 Agent Pack 提供 `role.md`、1–10 步 `workflow` 和声明的 `SKILL.md`；文本参考作为不可变、SHA-256 绑定的附件进入。身份、版本、产物与评测准入均由服务端控制，而不是请求中自报的 owner ID。
-
-| Playbook 章节 | 工程决策 |
+| 目标 | 从这里开始 |
 | --- | --- |
-| [1. 错误分析与饱和](docs/playbook/01-error-analysis-and-saturation.md) | 分开已知故障与人工审核，判断分类学习何时停止 |
-| [2. 上下文与追踪诊断](docs/playbook/02-four-layer-context-and-trace-diagnosis.md) | 定位上下文膨胀，归因 TTFT 与尾延迟 |
-| [3. L1 门禁、TDD 与变异元评测](docs/playbook/03-l1-code-gates-tdd-and-mutation-meta-eval.md) | 将坏例变成可执行断言，并测试评测器本身 |
-| [4. 二元裁判与校准](docs/playbook/04-l2-binary-judge-and-rogan-gladen-calibration.md) | 测量裁判误差并修正观察通过率 |
-| [5. 多轮可靠性与优化](docs/playbook/05-l3-multi-turn-revise-pass-k-and-skill-optimizer.md) | 捕获状态丢失、测量重复成功、比较四个维度 |
-| [6. 轻量发布与 A/B](docs/playbook/06-lightweight-rollout-and-ab.md) | 使用粘性分组、自动护栏与用户级证据发布 |
+| 查看模型请求、工具调用和耗时 | [诊断控制台](docs/guides/use-the-consoles.md) |
+| 模拟 8 位用户咨询课程，观察获客智能体如何承接 | [多平台获客实战](docs/reference/acquisition-campaign.md) |
+| 验证回归断言，执行安全检查 | [评测指南](docs/guides/run-evaluation-gates.md) |
+| 比对模型裁判和独立人工标注 | [校准指南](docs/guides/calibrate-binary-judge.md) |
+| 比较智能体版本，优化单项技能 | [接入自己的智能体](docs/guides/byo-agent-and-pack-upgrade.md) · [优化技能](docs/guides/optimize-agent-skill.md) |
 
-## 接入自己的 Agent 或角色包
+## 如何解读结果
 
-使用 `--agent-dir` 或 `APP_AGENT_DIR` 挂载独立角色包或版本化目录。Codex 使用 `--provider native`，已有 HTTPS/回环 webhook 或 JSON Lines CLI 使用 `--provider external`，协议工作使用 `--provider replay`。随后在相同隔离案例上比较基线与候选版本。
+本地回放用于检查流程，真实运行会记录实际模型请求。校准模型裁判还需要独立人工判断、固定的评判标准和可核验的模型身份。[评测产物说明](docs/reference/evaluation-artifacts.md)列出了每类证据可以支持的结论。
 
-[30 分钟 BYO-Agent 与角色包升级指南](docs/guides/byo-agent-and-pack-upgrade.md)给出角色包、传输、数据集和 `npm run eval:pack-upgrade` 的完整流程。渐进配置见[环境与配置](docs/reference/env-and-config.md)，全部 CLI 参数见[命令参考](docs/reference/cli-commands.md)。
+## 六步评测手册
 
-## 证据诚实是硬边界
+| 章节 | 要回答的问题 |
+| --- | --- |
+| [1. 错误分析与分类](docs/playbook/01-error-analysis-and-saturation.md) | 哪些故障可以直接定位，哪些需要人工审核？ |
+| [2. 上下文与执行追踪](docs/playbook/02-four-layer-context-and-trace-diagnosis.md) | 首字为什么变慢，耗时集中在哪一步？ |
+| [3. L1 规则检查](docs/playbook/03-l1-code-gates-tdd-and-mutation-meta-eval.md) | 如何证明测试能拦住已经出现过的错误？ |
+| [4. L2 裁判校准](docs/playbook/04-l2-binary-judge-and-rogan-gladen-calibration.md) | 裁判漏掉了多少错误，又误判了多少正确回答？ |
+| [5. L3 多轮稳定性](docs/playbook/05-l3-multi-turn-revise-pass-k-and-skill-optimizer.md) | 换一轮执行，智能体还能记住用户的修订吗？ |
+| [6. 灰度发布与 A/B 实验](docs/playbook/06-lightweight-rollout-and-ab.md) | 怎样按用户分组，判断改动带来的收益？ |
 
-| 标签 | 能证明什么 | 不能证明什么 |
-| --- | --- | --- |
-| `replay-fixture`、`fixture`、`handwritten-protocol-fixture` | 确定性协议与断言行为 | 真实模型质量或独立重复试验 |
-| `fixture-analysis-only` | 对给定或合成任务执行 A/B 计算 | 生产显著性或发布准入 |
-| `live-model` | 带保留溯源的真实配置模型请求 | 单独的校准或发布质量 |
-| `live-calibrated` | 裁判通过审核样本、类别、双序一致性、TPR/TNR 和身份门禁 | 新 rubric 或模型版本上的无限准确性 |
+## 深入阅读
 
-夹具不是真实样本，合成统计不是已校准裁判或生产 A/B 结果。成本、溯源、校准或可比基线缺失时会失败关闭，而不是变成零或通过。
-
-## 文档与验证导航
-
-从[文档地图](docs/index.md)、[控制台指南](docs/guides/use-the-consoles.md)和[架构概览](docs/concepts/architecture-overview.md)开始。更深入的操作见[评测门禁](docs/guides/run-evaluation-gates.md)、[裁判校准](docs/guides/calibrate-binary-judge.md)与[技能优化](docs/guides/optimize-agent-skill.md)。集成故障请查[排障手册](docs/runbooks/troubleshooting.md)。
-
-提交修改前运行 `npm run docs:check` 和 `npm run verify`。报告默认写入忽略的 `artifacts/`；不要提交网关凭据、`.env`、追踪秘密或私有审核内容。
+- 在[文档地图](docs/index.md)中按任务找到概念、操作指南和技术参考。
+- 查阅[环境配置](docs/reference/env-and-config.md)和[命令参数](docs/reference/cli-commands.md)。
+- 遇到运行错误时，按[故障排查手册](docs/runbooks/troubleshooting.md)核对。
 
 ## 贡献与许可
 
-开发检查见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题报告见 [SECURITY.md](SECURITY.md)。代码和合成夹具采用 [Apache 2.0](LICENSE)。
+提交改动前请阅读[贡献指南](CONTRIBUTING.md)。安全问题按[安全政策](SECURITY.md)报告。请勿提交网关凭据、`.env`、私有追踪记录或人工标注原文。代码和合成测试样本采用 [Apache 2.0](LICENSE) 许可。

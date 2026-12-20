@@ -1,39 +1,53 @@
 # 6. Lightweight rollout and A/B statistics
 
-Goal: move from evaluated versions to sticky local cohorts, stop failures quickly, and read adoption economics at the user level. Implementations: `app/server/rollout.mjs`, `app/eval/guardrails.mjs`, and `app/eval/ab-statistics.mjs`.
+Move evaluated agent versions into sticky local cohorts, halt regressions quickly, and measure adoption economics at the user level. This chapter covers `app/server/rollout.mjs`, `app/eval/guardrails.mjs`, and `app/eval/ab-statistics.mjs`.
 
-## Configure one SQLite rollout policy
+## Configure a single SQLite rollout policy
 
-`POST /admin/rollout` stores one policy per agent in the existing `eval-trace.sqlite`; no second database or rollout environment variable is needed. Modes are `off`, `shadow`, `canary`, `ab_50_50`, and `full`. Stable and canary versions must be distinct trusted catalogue variants with distinct hashes.
+`POST /admin/rollout` stores one policy per agent inside the existing `eval-trace.sqlite` database. You need no second database or rollout environment variable. Supported modes are `off`, `shadow`, `canary`, `ab_50_50`, and `full`. Both stable and canary versions must be distinct trusted catalogue variants with distinct hashes.
 
-For non-whitelisted users, session assignment is:
+For non-whitelisted users, the server assigns each session deterministically.
 
 ```text
 bucket = uint32(first 8 hex digits of SHA-256(instanceId + ":" + experimentId + ":" + ownerId)) mod 100
 ```
 
-Canary mode compares the bucket with `canaryWeightPct`; A/B uses a 50% split. The session persists variant, hash, experiment, and whitelist status. Whitelisted owners always receive canary but are excluded from A/B cohorts and guardrails. Policy changes do not rewrite existing session bindings.
+Canary mode compares the bucket against `canaryWeightPct`. A/B mode uses a 50% split. Each session persists its variant, hash, experiment, and whitelist status. Whitelisted owners always receive canary and stay excluded from A/B cohorts and guardrails. Later policy changes never rewrite existing session bindings.
 
-## Use idle shadow and a fast halt
+## Isolate shadow traffic and halt fast on rollback
 
-Shadow mode runs canary only when fewer than four owners are active. It uses a temporary isolated directory and never writes the user's workspace, task/usage ledgers, or token budget. Shadow observations are not production A/B samples.
+Shadow mode invokes the canary only when fewer than four owners are active. It runs in a temporary isolated directory and never writes the user's workspace, task or usage ledgers, or token budget. Shadow observations stay separate from production A/B samples.
 
-`POST /admin/rollout/rollback` sets mode off, increments `rollback_epoch`, adds the canary hash to blocked hashes, and refreshes the in-memory cache. Every new message, revision, or confirmation checks that cache without disk I/O. A blocked session receives `409 {error:"CANARY_ROLLED_BACK",stableVersion}`; this is the implemented sub-1 ms dispatch halt path, not a promise about external gateway cancellation.
+`POST /admin/rollout/rollback` flips the mode to `off`, increments `rollback_epoch`, appends the canary hash to blocked hashes, and refreshes the in-memory cache. Every new message, revision, or confirmation checks that cache without disk I/O. A blocked session receives `409 {error:"CANARY_ROLLED_BACK",stableVersion}`. That sub-1 ms halt stops local dispatch and makes no promise about external gateway cancellation.
 
-Guardrails require at least `minSamples` (default 20) and complete live cost provenance. Defaults are error rate `<=0.02`, review rate `<=0.05`, nearest-rank p95 `<=12000 ms`, and average cost `<=0.25 CNY`. A strict threshold breach triggers rollback before the next dispatch. Unknown currency, non-live provenance, or incomplete prices make measurement unavailable rather than safe.
+Guardrails wait for at least `minSamples` (default 20) and complete live cost provenance before judging a rollout.
+
+| Guardrail metric | Default ceiling |
+| --- | --- |
+| Error rate | `<=0.02` |
+| Review rate | `<=0.05` |
+| Nearest-rank p95 latency | `<=12000 ms` |
+| Average cost | `<=0.25 CNY` |
+
+A strict breach of any ceiling triggers rollback before the next dispatch. Unknown currency, non-live provenance, or incomplete pricing marks measurement unavailable so the engine avoids treating unmeasured traffic as safe.
 
 ## Analyze frozen independent-user cohorts
 
-`GET /admin/ab-metrics` uses terminal tasks inside `[windowStart,windowEnd)` and excludes whitelist, shadow, and evaluation-trial work. `computeABEvidence()` additionally requires a frozen ended window, matching hashes, unique tasks, nonoverlapping owners, known unit adoption value, positive cost and adoptions, and adequate users/tasks.
+`GET /admin/ab-metrics` filters to terminal tasks inside `[windowStart,windowEnd)` and excludes whitelist, shadow, and evaluation-trial work. `computeABEvidence()` also requires a frozen ended window, matching hashes, unique tasks, nonoverlapping owners, known unit adoption value, positive cost and adoptions, and adequate users and tasks.
 
-- **Wilson 95% interval:** bounds each arm's task-level adoption proportion without assuming a normal approximation near zero or one.
-- **User-cluster permutation:** first computes each user's adopted-task fraction, then averages users per arm and permutes complete user clusters with 4,000 seeded iterations. One active user cannot dominate merely by submitting more tasks. Significance is `p < 0.05`.
-- **True Token ROI:** `adoptions * unitAdoptedValue / total observed token cost`, using the configured common CNY or USD currency. `costPerAdopted = cost / adoptions`.
+| Method | Role in the cohort readout |
+| --- | --- |
+| Wilson 95% interval | Bounds each arm's task-level adoption proportion without assuming normality near zero or one |
+| User-cluster permutation | Computes each user's adopted-task fraction, averages users per arm, and permutes full user clusters across 4,000 seeded iterations so one active user cannot dominate by task volume (significance `p < 0.05`) |
+| True Token ROI | Computes `adoptions * unitAdoptedValue / total observed token cost` in the configured common `CNY` or `USD` currency, alongside `costPerAdopted = cost / adoptions` |
 
-The minimum users per arm is the larger of the configured floor and the normal-approximation planning calculation from baseline rate and MDE. A returned `canPromote:true` additionally needs positive significant difference and canary ROI at least stable ROI.
+The minimum users per arm is the larger of the configured floor and the normal-approximation planning estimate derived from baseline rate and MDE. Returning `canPromote:true` also requires a positive significant difference and canary ROI at or above stable ROI.
 
 ## Keep fixtures out of promotion decisions
 
-`POST /admin/ab-metrics/simulate` accepts supplied tasks or synthetic cohort knobs. It always returns `provenance:"fixture-analysis-only"` and `canPromote:false`, even when arithmetic significance is present. It exercises Wilson, cluster permutation, and ROI without model spend; it is not a production result.
+> [!IMPORTANT]
+> `POST /admin/ab-metrics/simulate` always returns `provenance:"fixture-analysis-only"` and `canPromote:false`, even when arithmetic significance appears.
 
-Read [Integrated console contracts](../reference/platform-console-api.md#lightweight-rollout-and-ab-adoption) for the exact policy and metric payloads. A local engine can produce evidence and stop a cohort; an operator still owns deployment policy, independent review, and real-traffic interpretation.
+That endpoint accepts supplied tasks or synthetic cohort knobs to exercise Wilson intervals, cluster permutation, and ROI without model spend. Its output never qualifies as a production result.
+
+See [Integrated console contracts](../reference/platform-console-api.md#lightweight-rollout-and-ab-adoption) for exact policy and metric payloads. The local engine generates evidence and stops failing cohorts, while an operator retains ownership of deployment policy, independent review, and real-traffic interpretation.

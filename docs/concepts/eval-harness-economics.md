@@ -1,15 +1,32 @@
 # Spend evaluation effort where it changes the decision
 
-This page is for engineering leads deciding which gates belong on every PR.
+Run deterministic contract checks before spending model budget, and keep live judge calibration and multi-attempt stability as separate gates with explicit evidence. This page is for engineering leads deciding which gates belong on every PR.
 
-A deterministic contract violation should not consume a model budget before being discovered. Stage 1 therefore checks authentication, files, workflow states, tools and replay protocol without external model calls. It fails on any violated contract.
+## Three evaluation stages
 
-A plausible answer is a different question. Stage 2 requires an actual judge and human-reviewed examples for each rubric. A set of invented booleans can test calibration arithmetic, but cannot prove that a judge recognizes correct answers.
+| Stage | What it checks | Required evidence | Status |
+| --- | --- | --- | --- |
+| Stage 1 | Authentication, files, workflow states, tools and replay protocol, failing on any violated contract | Local execution with no external model calls | Included in the first delivery alongside a red/green regression |
+| Stage 2 | Whether a plausible answer satisfies each rubric | An actual judge and human-reviewed examples for each rubric | Separate later gate with explicit infrastructure and provenance requirements |
+| Stage 3 | Reliability via the proposed `pass^k` metric, estimated as C(c,k)/C(n,k) from n attempts with c successes | k independent model attempts | Separate later gate with explicit infrastructure and provenance requirements |
 
-If a task succeeds once but fails on the next try, one successful demo overstates reliability. The proposed Stage 3 metric, `pass^k`, asks how often all k independent attempts succeed. From n attempts with c successes, the estimate is C(c,k)/C(n,k). Replaying the same deterministic tape k times is not an independent model experiment.
+A deterministic contract violation should not consume a model budget before being discovered.
 
-A judge can wrongly accept failures or reject good answers. Rogan–Gladen correction adjusts an observed pass rate using measured true-positive and true-negative rates. The denominator must be positive, calibration must match the rubric, and the report must retain the original observation and its evidence.
+Checking whether an answer is plausible is a different question. In Stage 2, a set of invented booleans can test calibration arithmetic, though it cannot prove that a judge recognizes correct answers.
 
-Accuracy is only one cost. A Pareto comparison keeps candidates that are not worse on accuracy, coverage, latency and effective-adoption cost simultaneously. Missing values, NaN, unknown currency or an absent baseline must block the decision rather than look like a cheap improvement.
+In Stage 3, one successful demo overstates reliability if a task succeeds once and fails on the next try. The proposed `pass^k` metric asks how often all k independent attempts succeed, and replaying the same deterministic tape k times is not an independent model experiment.
 
-The first delivery implements deterministic contracts and a red/green regression. Live judge calibration and independent model stability are separate later gates with explicit infrastructure and provenance requirements.
+## Calibrating judge pass rates
+
+A judge can wrongly accept failures or reject good answers. Rogan–Gladen correction adjusts an observed pass rate using measured true-positive and true-negative rates. Three conditions apply.
+
+- The denominator must be positive.
+- Calibration must match the rubric.
+- The report must retain the original observation and its evidence.
+
+## Blocking misleading Pareto wins
+
+Accuracy is only one cost. A Pareto comparison keeps candidates that are not worse on accuracy, coverage, latency and effective-adoption cost simultaneously. Missing values, NaN, unknown currency or an absent baseline must block the decision, preventing incomplete data from appearing as a cheap improvement.
+
+> [!IMPORTANT]
+> The first delivery implements deterministic contracts and a red/green regression. Live judge calibration and independent model stability remain separate later gates with explicit infrastructure and provenance requirements.
