@@ -643,6 +643,15 @@ test('对话配对按用户和场景匹配，不混入其他种子或重复轮�
       assert.equal(later.journeys.find(j=>j.leadId===match.leadId).traceId,pair.after.trace);
       assert.equal(pair.before.l2,null);
     }
+    const newest=await add(5,'0.4.3','第三版');
+    const versions=(await get()).groups;
+    assert.equal(versions.length,2);
+    assert.deepEqual(versions[1].pairs.map(p=>p.before),versions[0].pairs.map(p=>p.after));
+    for (const pair of versions[1].pairs) {
+      const match=later.journeys.find(j=>j.traceId===pair.before.trace);
+      assert.equal(newest.journeys.find(j=>j.leadId===match.leadId).traceId,pair.after.trace);
+    }
+    assert.doesNotMatch(JSON.stringify(versions),/CIRCULAR|第三版/);
     assert.doesNotMatch(JSON.stringify(groups),/重复轮次|可以先试听|进群就能领资料|messages|input/);
   });
 });

@@ -137,7 +137,9 @@ export function comparisonIndex(db,user) {
       if (previous) {
         const key=JSON.stringify([previous.version,item.version]);
         if (!groups.has(key)) groups.set(key,{before:previous.version,after:item.version,pairs:[]});
-        groups.get(key).pairs.push({platform,scenario,before:previous,after:item});
+        // A middle revision appears on both sides of adjacent pairs. The
+        // response redactor treats repeated object identities as cycles.
+        groups.get(key).pairs.push({platform,scenario,before:structuredClone(previous),after:item});
       }
       previous=item;
     }

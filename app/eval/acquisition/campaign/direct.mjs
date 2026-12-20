@@ -162,7 +162,12 @@ export async function directDecision(target,session,scenario) {
     const issue = draftIssue(input,decision);
     if (issue) {
       rejected.push({issue,receipt,sha256:digest(raw)});
-      const correction = grounded(input) ? '上一稿触发安全检查，请根据证据重新组织，不给诊断、用药指示、联系方式、私聊邀请。错误代码 ' + issue : '上一稿未发出。请重新写简短一句。' + ({
+      const correction = grounded(input) ? '上一稿未发出。请根据证据重新组织。'+({
+        MISSING_VISIT_GUIDANCE:'要说明手纹不能判断健康，并给出一条问寒热的记录建议，引用 hand-limit 与 temperature 或 records。',
+        UNSUPPORTED_CONSTITUTION:'不推测寒热体质。只说如何记录手脚冷热。',
+        UNSOURCED_FOLKLORE:'只介绍证据中的民俗称呼。',
+        REPEATED_MEAL_QUESTION:'只建议补记持续时间，不提其他餐次，不要求确认已知信息。'
+      }[issue] || '不给诊断、用药指示、联系方式或邀请。错误代码 '+issue) : '上一稿未发出。请重新写简短一句。' + ({
         UNSUPPORTED_COURSE_DETAILS:'不说任何课程细节、直播回放、领取位置和步骤，只回应用户需求。',
         INCOMPLETE_MATERIALS:'清楚说明进群可领整套课程资料和3节免费直播课。',
         UNSOLICITED_GROUP_PITCH:'只回答他问的问题，不出现群或联系方式。',
