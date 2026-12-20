@@ -145,6 +145,21 @@ node app/eval/acquisition/campaign/p0.mjs artifacts/acquisition/<run-id>/run.jso
 
 沙箱福利属于明确标注的测试凭证，不包含经营者真实直播课程或资料。付费价格、折扣和就业承诺未提供，不能在测试里补造真实报价或成交。演员按收到的动作回应，运行器不注入“已发送第二次”等预设成功事件。
 
+## 复核中医答疑的评分
+
+用已完成的中医批次生成评审输入。两个裁判独立读取同一份可见对话，先选 AI 消息编号，再由程序从回执提取原文。第二个裁判可选，需要在本机 Ollama 中预先安装模型。把示例目录和模型名换成自己的值。
+
+```bash
+run=artifacts/acquisition/my-run
+npm run eval:acquisition:review -- "$run/run.json"
+node app/eval/acquisition/diagnose.mjs "$run/journey-review-input.json"
+node app/eval/acquisition/tcm/cross-judge.mjs "$run/journey-review-input.json" qwen3:8b-local
+```
+
+主评写入 `semantic-diagnostic.json`，本机复核写入 `independent-diagnostic.json`。先导入原批次，随后用下文的 `--diagnostics` 命令分别提交两个文件。分歧会进入人工队列。重复运行同一模型和更换裁判是两种不同的验证，二者都不能替代人工标注。
+
+要对照单条口头标注，可运行 `node app/eval/acquisition/tcm/marked-turns.mjs input.json labels.json semantic-diagnostic.json independent-diagnostic.json`。标签文件为数组，每条包含样本 `id`、AI 回执 `ref`、原话的 SHA-256 值 `sha` 和 `score`。可用 `criterion` 指定维度，默认评答疑价值。评到其他轮次或缺少证据会单列，不计作一致。
+
 ## 运行开放质量语义初评
 
 运行结束后，语义评审以同一客户的完整轨迹为单位。

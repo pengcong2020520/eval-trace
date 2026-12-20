@@ -13,6 +13,7 @@ const rules = new Map([
   ['session_mismatch',['session','F4',['agent.started']]],
   ['context_bloat',['context','F1',[]]],
   ['length_truncated',['generation',null,[]]],
+  ['cross_judge_disagreement',['judge',null,[]]],
   ['judge_disagreement',['judge',null,[]]],
   ['diagnostic_unavailable',['judge',null,[]]],
 ]);

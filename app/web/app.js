@@ -837,6 +837,7 @@ function renderQueueContext() {
   const explanations = {
     'handoff-acknowledged': ['询价与转接之间缺少有效的用户回执，请检查渠道发送和回复关联。','Check the channel acknowledgment and reply link between question and handoff.'],
     'stopped-status-consistent': ['停止动作与状态或后续排期不一致，请核对模型决策和渠道回执。','Check the stop action against model status, channel receipt and scheduling.'],
+    cross_judge_disagreement:['不同模型对同一段对话的判断不一致，已交人工核对。','Different judges disagreed on the same conversation. Check the original messages.'],
     judge_disagreement:['同配置下重复评分发生变化，先复核量表的适用边界。','Scores changed under the same settings. Review rubric applicability.'],
     diagnostic_unavailable:['裁判证据无法使用，不能据此判定业务失败。','Judge evidence is unavailable. This does not establish an agent failure.'],
     span_error:['追踪中有错误记录，请从失败的调用开始查验。','Inspect the failed calls in this trace.']

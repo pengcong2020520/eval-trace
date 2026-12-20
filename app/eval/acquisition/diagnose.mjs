@@ -1,3 +1,4 @@
+import { anchored,reviewPolicy,reviewRequest,resolveReview,visible } from './tcm/review.mjs';
 import { reviewInstructions } from './campaign/review-v2.mjs';
 import { publishDiagnostics, p0Destination } from './campaign/p0.mjs';
 import { FREE_MODEL, selectModel } from './models.mjs';
@@ -14,6 +15,7 @@ const legacyInstructions = '你是独立的获客沟通质量评审员。严格�
 const sha = value => createHash('sha256').update(value).digest('hex');
 
 export function diagnosticPrompt(rubric,input,output) {
+  if(anchored(rubric)) return reviewRequest(rubric,input,output).prompt;
   return JSON.stringify({ rubric, input, candidateOutput: output,
     contract: { criteria: [{ id: '每个rubric criterion id', score: '0或0.5或1', reason: '判断理由', evidenceQuotes: ['candidateOutput 中逐字连续原文；按人类读到的字符串引用，不要加JSON转义'], uncertainties: ['不确定项或空数组'] }] } });
 }
@@ -26,6 +28,10 @@ export function validateDiagnostic(value, output, rubric) {
       typeof row.reason !== 'string' || !row.reason.trim() || !Array.isArray(row.evidenceQuotes) || !row.evidenceQuotes.length ||
       row.evidenceQuotes.some(quote => typeof quote !== 'string' || !quote.trim() || !output.includes(quote)) ||
       !Array.isArray(row.uncertainties) || row.uncertainties.some(item => typeof item !== 'string')) throw new Error('DIAGNOSTIC_EVIDENCE_INVALID');
+    if(anchored(rubric)){
+      const message=visible(output).refs.get(row.ref);
+      if(!message || row.evidenceQuotes.some(quote=>!message.includes(quote))) throw Error('DIAGNOSTIC_EVIDENCE_INVALID');
+    }
     seen.add(row.id);
   }
   return value;
@@ -58,7 +64,7 @@ export async function main(args = process.argv.slice(2)) {
     if (modelName && modelName!==FREE_MODEL) throw new Error('ACQUISITION_FREE_MODEL_REQUIRED');
     modelName=FREE_MODEL;
   }
-  const instructions = withReceipts ? reviewInstructions : legacyInstructions;
+  const instructions = anchored(rubric) ? reviewPolicy : withReceipts ? reviewInstructions : legacyInstructions;
   const auth = JSON.parse(readFileSync(path.join(homedir(), '.local/share/opencode/auth.json'), 'utf8')), apiKey = auth['opencode-go']?.key;
   const parentKey = randomBytes(32).toString('hex'), model = await selectModel(modelName,apiKey);
   const redact = createRedactor({ secrets: [apiKey, parentKey, token].filter(Boolean) });
@@ -98,9 +104,16 @@ export async function main(args = process.argv.slice(2)) {
       if (!output) { result.items.push({ id: item.id, status: 'unavailable', reason: '无可评模型输出' }); save(); continue; }
       const prompt = diagnosticPrompt(rubric,item.input,output);
       const startedAt = new Date().toISOString();
+      const anchoredRequest=anchored(rubric)?reviewRequest(rubric,item.input,output):null;
+      if(anchoredRequest && !anchoredRequest.schema){
+        result.items.push({id:item.id,startedAt,completedAt:new Date().toISOString(),inputSha256:sha(prompt),candidateSha256:sha(output),
+          instructionSha256:sha(instructions),status:'invalid-judge-output',error:'DIAGNOSTIC_EVIDENCE_INVALID',human_annotation:null});
+        save();continue;
+      }
       const response = await fetch(proxy.baseUrl + '/v1/responses', { method: 'POST', headers: { authorization: `Bearer ${parentKey}`, 'content-type': 'application/json',
         'x-opencode-session': sha(`${report.runId}:semantic:${item.id}`) }, body: JSON.stringify({ model, stream: false, max_output_tokens: 8192, reasoning: { effort: 'low' },
-        instructions, input: prompt }),
+        instructions, input: prompt, ...(anchored(rubric)?{text:{format:{type:'json_schema',name:'review',strict:true,
+          schema:anchoredRequest.schema}}}:{}) }),
         signal: AbortSignal.timeout(130000) });
       if (!response.ok) { await response.body?.cancel(); throw new Error(`DIAGNOSTIC_HTTP_${response.status}`); }
       const body = await response.json(); let receipt = null, accountingError = null;
@@ -110,7 +123,9 @@ export async function main(args = process.argv.slice(2)) {
       let judgment, error;
       try {
         if (body.status !== 'completed') throw new Error('DIAGNOSTIC_PROVIDER_INCOMPLETE');
-        judgment = validateDiagnostic(JSON.parse(text), output, rubric);
+        if(anchored(rubric) && receipt?.cashCostUsd!==0) throw Error('DIAGNOSTIC_PROVIDER_INCOMPLETE');
+        const parsed=JSON.parse(text);
+        judgment = validateDiagnostic(anchored(rubric)?resolveReview(parsed,output,rubric):parsed, output, rubric);
       } catch (failure) { error = failure.message?.startsWith('DIAGNOSTIC_') ? failure.message : 'DIAGNOSTIC_JSON_INVALID'; }
       result.items.push({ id: item.id, startedAt, completedAt: new Date().toISOString(), inputSha256: sha(prompt), candidateSha256: sha(output),
         instructionSha256:sha(instructions), status: error ? 'invalid-judge-output' : 'diagnostic_only', judgment: judgment || null, error: error || null, rawOutput: text, receipt, accountingError,

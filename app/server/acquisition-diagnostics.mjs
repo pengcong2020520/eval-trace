@@ -1,3 +1,4 @@
+import { anchored,crossModel,reviewPolicy } from '../eval/acquisition/tcm/review.mjs';
 import { consultationRubric } from './acquisition-calibration.mjs';
 import { reviewInstructions } from '../eval/acquisition/campaign/review-v2.mjs';
 import { readFileSync } from 'node:fs';
@@ -8,6 +9,8 @@ import { assertSafeExport } from '../eval/dataset-export.mjs';
 import { enqueueOrMergeTriage } from './triage.mjs';
 
 const oldConsultation = JSON.parse(readFileSync(new URL('../eval/acquisition/tcm/rubric-v2.json', import.meta.url)));
+const previousConsultation = JSON.parse(readFileSync(new URL('../eval/acquisition/tcm/rubric-v3.json',import.meta.url)));
+const consultationVersions=[oldConsultation,previousConsultation,consultationRubric];
 const originalRubric = JSON.parse(readFileSync(new URL('../eval/acquisition/campaign/rubric.json', import.meta.url)));
 const receiptRubric = JSON.parse(readFileSync(new URL('../eval/acquisition/campaign/rubric-v2.json', import.meta.url)));
 const sha = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -40,7 +43,7 @@ export function bindReviewSources(db, report, runSha, redactor) {
     insert.run(key,reviewSha,candidate);
     if (c.artifact.decision.reviewVersion===2) {
       if (c.input.campaign?.service==='tcm-consultation') {
-        for (const rubric of [oldConsultation,consultationRubric]) {
+        for (const rubric of consultationVersions) {
           db.prepare('INSERT OR IGNORE INTO acquisition_rubric_prompts VALUES(?,?,?)')
             .run(key,digest(rubric),digest(diagnosticPrompt(rubric,c.input,candidate)));
         }
@@ -53,9 +56,9 @@ export function bindReviewSources(db, report, runSha, redactor) {
 
 function evidenceFor(row, item, batch) {
   const candidate = row.candidate, source = JSON.parse(row.evidence_json);
-  const rubric = source.service==='tcm-consultation' ? (batch.rubricSha256===digest(oldConsultation) ? oldConsultation : consultationRubric) : JSON.parse(candidate).reviewVersion === 2 ? receiptRubric : originalRubric;
-  requireValid(batch.rubricSha256 === digest(rubric));
-  if (rubric !== originalRubric) requireValid(batch.instructionSha256 === digest(reviewInstructions) &&
+  const rubric = source.service==='tcm-consultation' ? consultationVersions.find(r=>digest(r)===batch.rubricSha256) : JSON.parse(candidate).reviewVersion === 2 ? receiptRubric : originalRubric;
+  requireValid(rubric && batch.rubricSha256 === digest(rubric));
+  if (rubric !== originalRubric) requireValid(batch.instructionSha256 === digest(anchored(rubric)?reviewPolicy:reviewInstructions) &&
     item?.instructionSha256 === batch.instructionSha256 && item?.inputSha256 === row.prompt_sha);
   requireValid(item && item.human_annotation == null && item.candidateSha256 === digest(candidate) && sha(item.inputSha256));
   const requestId = item.receipt?.apiId;
@@ -63,7 +66,7 @@ function evidenceFor(row, item, batch) {
   // never as an independent valid evaluation or a zero quality score.
   const unconfirmed = requestId == null && item.status === 'invalid-judge-output';
   requireValid(unconfirmed || (typeof requestId === 'string' && requestId.trim() && requestId.length <= 256));
-  const request = unconfirmed ? digest(['unconfirmed',batch.runId,item.id,item.inputSha256,item.error]) : digest(requestId);
+  const request = unconfirmed ? digest(['unconfirmed',batch.runId,item.id,item.inputSha256,item.error,...(anchored(rubric)?[batch.model]:[])]) : digest(requestId);
   requireValid(item.instructionSha256 == null || sha(item.instructionSha256));
   const group = digest([item.instructionSha256 ?? 'legacy',batch.rubricSha256,batch.model,item.receipt?.providerRevision ?? null,item.inputSha256,
     item.candidateSha256,batch.temperature,batch.reasoningEffort,batch.maxOutputTokens]);
@@ -79,7 +82,7 @@ function evidenceFor(row, item, batch) {
   try { validateDiagnostic(item.judgment,candidate,rubric); }
   catch { fail(400,'ACQUISITION_DIAGNOSTIC_INVALID'); }
   const decisions = JSON.parse(candidate).decisions;
-  const criteria = item.judgment.criteria.map(({id,score,reason,evidenceQuotes,uncertainties}) => {
+  const criteria = item.judgment.criteria.map(({id,score,reason,ref,evidenceQuotes,uncertainties}) => {
     requireValid(reason.length <= 4000 && evidenceQuotes.length <= 10 && uncertainties.length <= 10 &&
       [...evidenceQuotes,...uncertainties].every(q=>q.length<=2000));
     const refs = source.steps.filter((step,index) =>
@@ -87,7 +90,7 @@ function evidenceFor(row, item, batch) {
     if (rubric!==originalRubric) for (const d of decisions) {
       for (const e of d.receipts) if (e.text && evidenceQuotes.some(q=>e.text.includes(q))) refs.push(e.id);
     }
-    return {id,score,reason,evidenceQuotes,uncertainties,refs};
+    return {id,score,reason,evidenceQuotes,uncertainties,refs:anchored(rubric) && ref!=='stop'?[ref]:refs};
   });
   return {...receipt,criteria};
 }
@@ -112,7 +115,9 @@ export function diagnosticEvidence(db, journeyId) {
     groups.set(attempt.group,scores);
   }
   if (disagreements.size) signals.add('judge_disagreement');
-  return {admission:'diagnostic_only',attempts,signals:[...signals],unavailable,
+  const cross=crossModel(attempts);
+  if(cross.disagreements.length) signals.add('cross_judge_disagreement');
+  return {admission:'diagnostic_only',attempts,cross,signals:[...signals],unavailable,
     comparable,consistent:comparable ? !disagreements.size : null,disagreements:[...disagreements]};
 }
 
@@ -120,7 +125,7 @@ export function importDiagnostics(db,batch,ownerId,redactor) {
   requireValid(batch && !Object.hasOwn(batch,'ownerId'));
   requireValid(batch?.status === 'completed' && batch.admission === 'diagnostic_only' &&
     batch.human_annotation === null && batch.calibration === null && batch.releaseDecision === 'not-evaluated' &&
-    [originalRubric,receiptRubric,oldConsultation,consultationRubric].some(r=>batch.rubricSha256===digest(r)) && digest(batch.rubric || {}) === batch.rubricSha256 &&
+    [originalRubric,receiptRubric,...consultationVersions].some(r=>batch.rubricSha256===digest(r)) && digest(batch.rubric || {}) === batch.rubricSha256 &&
     typeof batch.model === 'string' && /^[\w./-]{1,128}$/.test(batch.model) &&
     typeof batch.runId === 'string' && batch.runId.endsWith('-journey-review') && Array.isArray(batch.items));
   const runId = batch.runId.slice(0,-'-journey-review'.length);
