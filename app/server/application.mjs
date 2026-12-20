@@ -597,7 +597,7 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       requireAdmin(user);
       if (req.headers.host!==new URL(appBaseUrl).host || (req.headers.origin && req.headers.origin!==appBaseUrl) ||
           req.headers['sec-fetch-site']==='cross-site') fail(403,'TCM_LOCAL_ONLY');
-      return send(res,200,await studio.handle(authDigest,route,req.method==='POST' ? await body(req) : {}));
+      return send(res,200,await studio.handle(authDigest,route,req.method==='POST' ? await body(req) : {},user.id));
     }
     if (url.pathname.startsWith('/reviews/')) {
       if (!['admin','reviewer'].includes(user.role)) fail(403,'REVIEWER_REQUIRED');
@@ -889,7 +889,7 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       requireAdmin(user);
       const raw = await body(req,true,MAX_IMPORT_BYTES);
       const receipt = transaction(() => {
-        const result = importAcquisition(db,raw,user.id,policy,platform.redactor);
+        const result = importAcquisition(db,raw,user.id,policy,platform.redactor,studio?.verifySearch);
         if (!result.duplicate) platform.audit(user.id,'acquisition_imported',{runId:result.runId,sha256:result.sha256});
         return result;
       });

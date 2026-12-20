@@ -1,3 +1,4 @@
+import { compileWiki, validWikiExcerpt, validQuery } from './wiki.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { digest } from '../campaign/ledger.mjs';
 
@@ -26,6 +27,7 @@ const spans = [
 ];
 // Separate provenance for service boundaries and folklore absent from the source.
 const notes = [
+  ['insufficient','资料范围','本次检索没有可核验的解释，请明确告知依据不足。',''],
   ['sleep-log','NHLBI 睡眠日记','记录睡眠时间与白天困倦等情况。','睡眠 日记 作息 夜醒 入睡 记录','https://www.nhlbi.nih.gov/resources/sleep-diary'],
   ['drug-safety','NCCIH 中医安全提示','草药可能有安全风险。让专业人员核对药物与使用情况，不延误就医。','中药 用药 处方 药师 药方 偏方 剂量','https://www.nccih.nih.gov/health/traditional-chinese-medicine-what-you-need-to-know/'],
   ['folk','民俗补充 · 服务说明','拇指根旁的弧线俗称生命线，掌心中部的横纹俗称智慧线，靠近四指根的横纹俗称感情线。仅作民俗称呼。','手相 手纹 手掌 掌纹 弧线 智慧线 感情线 生命线 指根'],
@@ -88,7 +90,7 @@ export function openLibrary(filename) {
     }
     // Rank verified document spans, using both the current question and earlier
     // profile facts. The entire passage and the query log stay on this machine.
-    function retrieve(topic,latest,facts=[]) {
+    function anchors(topic,latest,facts=[]) {
       const wanted=topics[topic] || [];
       if (!wanted.length) return [];
       const current=terms(latest), previous=terms(facts.join(' '));
@@ -104,7 +106,46 @@ export function openLibrary(filename) {
         return {...r,rank:score(current)*8+score(previous)*3+(hits.has(r.sha)?7:0)+(r.id.startsWith('chapter-') ? 1 : (wanted.length-wanted.indexOf(r.id))/wanted.length)};
       }).sort((a,b)=>b.rank-a.rank).slice(0,4).map(({rank,...r})=>r);
     }
-    return {summary:{...summary,approved:approved.length,chapters:chapters.length,supplemental:notes.length},search,retrieve,
+    const wiki=compileWiki(db,summary);
+    function consult(topic,query,latest,facts=[]) {
+      if (!validQuery(query)) throw Error('TCM_WIKI_QUERY');
+      const support=anchors(topic,latest,facts);
+      const note=id=>catalog.find(r=>r.id===id);
+      const required={
+        palm:['folk','hand-limit'],boundary:['hand-limit','records','temperature'],
+        remedy:['drug-safety','medication'],food:['records'],sleep:['sleep-log'],routine:['records','habits']
+      }[topic] || [];
+      const safe=required.map(note).filter(Boolean).map(({tags,...r})=>r);
+      // Isolated service topics must not surface clinical advice or conflate palm lines with health.
+      const matches=['palm','remedy'].includes(topic) ? [] :
+        wiki.lookup(topic==='boundary'?'手脚 冷热 问诊 '+query:query,topic==='boundary'?'手脚 冷热':latest,topic==='boundary'?[]:facts,100);
+      const relevance={
+        food:/饮食|食饮|胃口|食欲|进食|饿|饥饱|吃饭|吃了什么/,
+        sleep:/睡眠|入睡|睡觉|起居|夜醒|失眠|不寐|早醒/,
+        routine:/睡眠|起居|作息|劳作|四时|日出|夜卧|早起/,
+        boundary:/手脚|冷热|问寒热/,
+      }[topic];
+      const dynamic=matches.filter(r=>!relevance ? !/死|病|症|痛|虚|伤|治|胀|肿|疗|你|我|他|一定|应该|马上|建议|禁止|每[日天]|须要|绝对|千万|必然|必须|就要|用于|可以用|用.{0,3}法/.test(r.text) : relevance.test(r.text) && r.text.length<=32 && /如何$|还是.{0,4}$|好不好$|问睡眠|多久$|多少$|什么时候|吃了什么|起居有常|日出而作|作息|饮食习惯|规律|冷不冷$|热不热$|[早夜]卧|早起|饭量|睡醒|睡觉时间|入睡时间|醒来时间/.test(r.text) && !/病|症|痛|虚|伤|治|血|脏|肝|脾|肺|肾|生死|无常|疾病|如果|头热|无关|肿|不行|气盛|有余|不足|针|穴|俞|一定|表示|代表|证明|造成|导致|引起|因为|不通|的时候就/.test(r.text))
+        .slice(0,4-safe.length);
+
+      const matching=topic==='education'?support.filter(r=>r.id.startsWith('chapter-')||terms(latest).some(t=>r.title.includes(t)||r.text.includes(t))):[];
+      const fallback=topic==='education' ? matching : support;
+      const chosen=[...dynamic.filter(r=>!safe.some(a=>a.text===r.text)),...safe];
+      // Exact anchors remain useful on thin corpora and for earlier artifacts.
+      for(const id of ({sleep:['sleep-type'],food:['food']}[topic]||[])){
+        const key=note(id);
+        if(key && chosen.length<4 && !chosen.some(r=>r.id===id)){
+          const {tags,...item}=key;
+          chosen.push(item);
+        }
+      }
+      if(matching.length && !chosen.some(r=>r.text.includes(matching[0].text))) chosen.splice(3,1,matching[0]);
+      for(const row of fallback) if(chosen.length<4 && !chosen.some(r=>r.id===row.id || r.text===row.text)) chosen.push(row);
+      if(!chosen.length) chosen.push(...[note('insufficient')].map(({tags,...r})=>r));
+      return chosen;
+    }
+    const retrieve=(topic,latest,facts=[])=>consult(topic,validQuery(latest)?latest:'问诊',latest,facts);
+    return {wiki,consult,summary:{...summary,wiki:wiki.stats,approved:approved.length,chapters:chapters.length,supplemental:notes.length},search,retrieve,
       list:()=>db.prepare('SELECT id,path,category,sha,length(raw) bytes FROM files ORDER BY path').all(),
       page:(file,start)=>db.prepare('SELECT p.body,l.start,l.end,l.heading,p.sha FROM locations l JOIN passages p ON p.id=l.pid WHERE l.fid=? ORDER BY l.start,l.rowid LIMIT 8 OFFSET ?').all(file,start),
       close:()=>db.close()};
@@ -117,6 +158,7 @@ export function evidenceValid(evidence,archive) {
   if (!Array.isArray(evidence) || !evidence.length || evidence.length>4 || new Set(evidence.map(e=>e.id)).size!==evidence.length) return false;
   return evidence.every(e=>{
     if (!e || typeof e.id!=='string' || typeof e.text!=='string' || !/^[a-f0-9]{64}$/.test(e.sha)) return false;
+    if(e.id.startsWith('wiki-')) return validWikiExcerpt(e,archive);
     if (e.id.startsWith('chapter-')) return archive==='2be3c1d93db9579410361317678fe629798c69ec53fd11cb15c1af9bfa0d165a' &&
       e.title===chapterTitle && chapterPattern.test(e.text) && e.source==='nihaixia/modules/08_huangdi_detail.md' &&
       Number.isSafeInteger(e.line) && e.line>0 && e.id==='chapter-'+e.line;

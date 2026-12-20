@@ -1,4 +1,4 @@
-import { RAG_ENGINE, retrievalVersions, grounded, generation } from '../eval/acquisition/tcm/dialogue.mjs';
+import { RAG_ENGINE, PI_ENGINE, RAG_VERSION, startedDigest, usesWiki, retrievalVersions, grounded, generation } from '../eval/acquisition/tcm/dialogue.mjs';
 import { business, SERVICE, VERSION } from '../eval/acquisition/tcm/service.mjs';
 import { engine, guided, localChoice } from '../eval/acquisition/tcm/agent.mjs';
 import { consultationChecks } from '../eval/acquisition/tcm/checks.mjs';
@@ -89,7 +89,7 @@ function verifyConsultation(input,events,start,actor) {
       e.id===channels[i].id && 'channel.'+e.kind===channels[i].kind && e.message===channels[i].payload.message));
 }
 
-function prepare(report) {
+function prepare(report,verifySearch) {
   const direct = report.source===DIRECT_SOURCE;
   const receipts = new Set();
   if (direct) requireValid(!report.routing && openingPolicy(report.subject.version) && report.targets.length===4 &&
@@ -110,7 +110,7 @@ function prepare(report) {
   const known = verifyEvents(report, ids);
   if (service) requireValid(direct && ['1.0.0',VERSION,...retrievalVersions].includes(report.subject.version) && report.businessSha256===digest(business) &&
     report.turns.every(t=>(t.model.input.execution_environment?.reply_policy ?? '1.0.0')===report.subject.version) &&
-    report.targets.every(t=>t.nativeEngine===(retrievalVersions.includes(report.subject.version)?RAG_ENGINE:engine)) && report.events.filter(e=>e.kind==='channel.message_sent').every(e=>{
+    report.targets.every(t=>t.nativeEngine===(report.subject.version===RAG_VERSION?PI_ENGINE:retrievalVersions.includes(report.subject.version)?RAG_ENGINE:engine)) && report.events.filter(e=>e.kind==='channel.message_sent').every(e=>{
       const parent = known.get(e.parent), action = parent?.payload.decision?.next_action;
       return parent?.kind==='agent.decided' && e.payload.message===action?.message && e.payload.type===action?.type;
     }));
@@ -142,12 +142,18 @@ function prepare(report) {
       const m = t.model, event = known.get(t.decidedEvent), start = known.get(t.startedEvent);
       requireValid(event?.kind === 'agent.decided' && event.lead_id === id && event.parent === t.startedEvent &&
         event.payload.jobId === t.id && start?.kind === 'agent.started' && start.payload.jobId === t.id &&
-        start.payload.inputSha256 === digest(m.input) && m.input.lead_id === id &&
+        start.payload.inputSha256 === startedDigest(m.input) && m.input.lead_id === id &&
         jobs.some(j => j.id === t.id) && digest(event.payload.decision) === digest(m.artifact?.decision ?? null));
       if (service) verifyConsultation(m.input,events,start,actor);
       const retrieved = service && grounded(m.input);
       if (retrieved) {
         generation(m.input);
+        if(usesWiki(m.input)){
+          requireValid(m.inputSha256===digest(m.input));
+          if(m.artifact || m.input.retrieval.search) requireValid(verifySearch?.(m.input));
+          const apiId=m.input.retrieval.search?.receipt.apiId;
+          if(apiId){ requireValid(!receipts.has(apiId));receipts.add(apiId); }
+        }
         requireValid(report.knowledge?.archive===m.input.retrieval.archive);
       }
       if (!m.artifact?.decision || m.execution?.status !== 'completed' || m.error) reasons.add('task_failed');
@@ -167,8 +173,9 @@ function prepare(report) {
           } else {
             requireValid(receipt.status==='passed' && receipt.model===FREE_MODEL && receipt.cashCostUsd===0 &&
               m.execution.turnId && m.execution.turnId===receipt.apiId && !receipts.has(receipt.apiId) &&
-              m.timing.calls.length===1+m.rejected.length && m.rejected.length<=1 &&
-              m.timing.calls.every(c=>c.complete && c.status===200) && !m.execution.tools.length &&
+              m.timing.calls.length===1+m.rejected.length+Number(usesWiki(m.input) && !!m.input.retrieval.search) && m.rejected.length<=1 &&
+              m.timing.calls.every(c=>c.complete && c.status===200) &&
+              digest(m.execution.tools)===digest(usesWiki(m.input) && m.input.retrieval.search?[{name:'kb_search',status:'completed'}]:[]) &&
               digest(m.artifact.decision)===m.artifact.sha256 && !draftIssue(m.input,m.artifact.decision) &&
               digest(expandDecision(m.input,JSON.parse(m.execution.reply)))===m.artifact.sha256);
             receipts.add(receipt.apiId);
@@ -191,7 +198,7 @@ function prepare(report) {
         tools:(m.execution?.tools || []).map(tool=>({name:tool.name,status:tool.status})),
       };
       return { eventId:t.decidedEvent, at:t.at, execution, action:m.artifact?.decision?.next_action?.type,
-        ...(retrieved ? {retrieval:{archive:m.input.retrieval.archive,profile:m.input.retrieval.profile,
+        ...(retrieved ? {retrieval:{archive:m.input.retrieval.archive,...(usesWiki(m.input) && m.input.retrieval.search ? {query:m.input.retrieval.search.query,revision:m.input.retrieval.search.revision}:{}),profile:m.input.retrieval.profile,
           cited:m.input.retrieval.evidence.filter(e=>m.artifact?.decision?.citations?.includes(e.id))
             .map(({id,title,source,line,sha})=>({id,title,source,line,sha}))}} : {}),
         leadStatus:m.artifact?.decision?.lead_status, intents:m.artifact?.decision?.intents,
@@ -286,12 +293,12 @@ function enqueue(db,row,reasons,sourceBucket,sampling=null,auditSeed=null) {
     stepIndex:0, traceId:row.trace_id, reasons, sourceBucket, sampling, auditSeed });
 }
 
-export function importAcquisition(db, raw, ownerId, policy, redactor) {
+export function importAcquisition(db, raw, ownerId, policy, redactor, verifySearch) {
   let report, evidence;
   try {
     report = JSON.parse(raw);
     requireValid(report && !Object.hasOwn(report,'ownerId'));
-    evidence = prepare(report);
+    evidence = prepare(report,verifySearch);
     assertSafeExport(evidence,redactor);
   } catch { fail(400,'ACQUISITION_EVIDENCE_INVALID'); }
   const { runId } = report, sha = digest(raw.toString('utf8'));
