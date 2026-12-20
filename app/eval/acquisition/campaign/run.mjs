@@ -24,6 +24,7 @@ function snapshotSources(out, packageRoot, packageFiles, stableRoot) {
   const root=fileURLToPath(new URL('../',import.meta.url)), target=path.join(out,'execution-snapshot'), entries=[];
   const sources=['campaign/direct.mjs','campaign/quality.mjs','campaign/followup.mjs','campaign/voices.mjs','campaign/pilot.mjs','campaign/routing.mjs','campaign/terminal.mjs','campaign/p0.mjs','models.mjs','campaign/ledger.mjs','campaign/population.mjs','campaign/platform.mjs','campaign/collector.mjs','campaign/engine.mjs','campaign/report.mjs','campaign/run.mjs','run.mjs','harness-client.mjs','local-runtime.mjs','opencode-go.mjs','oracle.mjs','business.json'];
   sources.push('tcm/agent.mjs','tcm/service.mjs','tcm/checks.mjs','tcm/population.mjs','tcm/dialogue.mjs','tcm/library.mjs','tcm/pi.mjs','tcm/wiki.mjs');
+  sources.push('tcm/trace.mjs');
   const stable = stableRoot ? packageFiles.map(file => [path.join(stableRoot,file),'stable/'+file]) : [];
   for(const [from,to] of [...stable,...sources.map(file=>[path.join(root,file),file]),...packageFiles.map(file=>[path.join(packageRoot,file),`subject/${file}`])]){
     const content=readFileSync(from), file=path.join(target,to);mkdirSync(path.dirname(file),{recursive:true});writeFileSync(file,content,{flag:'wx',mode:0o600});entries.push({path:to,sha256:digest(content.toString())});
@@ -33,7 +34,7 @@ function snapshotSources(out, packageRoot, packageFiles, stableRoot) {
 }
 
 function readPackage(root,service=false,rag=false) {
-  if (service) return {version:rag?RAG_VERSION:VERSION,files:['service.mjs','agent.mjs',...(rag?['dialogue.mjs','library.mjs','pi.mjs','wiki.mjs']:[])].map(file=>({
+  if (service) return {version:rag?RAG_VERSION:VERSION,files:['service.mjs','agent.mjs',...(rag?['dialogue.mjs','library.mjs','pi.mjs','wiki.mjs','trace.mjs']:[])].map(file=>({
     path:file,sha256:digest(readFileSync(path.join(root,file),'utf8'))
   }))};
   const agent = JSON.parse(readFileSync(path.join(root,'agent.json'))).agent;
@@ -65,7 +66,9 @@ export async function main(args = process.argv.slice(2), pilot = null) {
   const service = population.version==='population-tcm-1';
   if (service && (!direct || options['agent-package'])) throw new Error('ACQUISITION_DIRECT_OPTIONS_INVALID');
   if (options.knowledge && !service) throw new Error('ACQUISITION_KNOWLEDGE_UNSUPPORTED');
-  const library=options.knowledge ? openLibrary(path.resolve(options.knowledge)) : null;
+  const knowledge=options.knowledge || (service && process.env.APP_TCM_LIBRARY);
+  if(service && !knowledge) throw new Error('ACQUISITION_KNOWLEDGE_MISSING');
+  const library=knowledge ? openLibrary(path.resolve(knowledge)) : null;
   const campaign = service ? business : JSON.parse(readFileSync(new URL('../business.json',import.meta.url)));
   const key = JSON.parse(readFileSync(path.join(homedir(),'.local/share/opencode/auth.json')))['opencode-go']?.key;
   if (typeof key !== 'string' || key.length < 32) throw new Error('CAMPAIGN_MODEL_CONFIG_REQUIRED');
@@ -170,4 +173,8 @@ export async function main(args = process.argv.slice(2), pilot = null) {
     }
   }
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{console.error('CAMPAIGN_CONFIGURATION_FAILED');process.exitCode=1;});
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(error=>{
+  console.error(error.message==='ACQUISITION_KNOWLEDGE_MISSING'?
+    '请用 --knowledge 或 APP_TCM_LIBRARY 指定中医资料库，才能启动 Pi Agent。':'CAMPAIGN_CONFIGURATION_FAILED');
+  process.exitCode=1;
+});

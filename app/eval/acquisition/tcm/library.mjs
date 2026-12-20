@@ -50,6 +50,44 @@ function terms(text) {
 }
 function query(text) { return terms(text).slice(0,32).map(t=>'"'+t+'"').join(' OR '); }
 
+// Only literal terms in the question qualify. Model-supplied expansions can
+// improve recall, but do not by themselves establish what the user asked.
+function focusTerms(question,query) {
+  const quoted=[...question.matchAll(/[「“"]([\u3400-\u9fff]{2,12})[」”"]/gu)].map(m=>m[1]);
+  const specific=query.split(/[\s，、,。；·]+/).filter(w=>w.length>=2 && question.includes(w) &&
+    !/^(?:黄帝内经|内经|中医|传统|什么|为什么|含义|意思|举例|请问|解释|关系|区别|怎么|有哪些)$/.test(w));
+  return [...new Set([...quoted,...specific.sort((a,b)=>question.lastIndexOf(b)-question.lastIndexOf(a))])].slice(0,4);
+}
+
+function prioritize(eligible,focus) {
+  const clean=t=>t.normalize('NFKC').replace(/[\p{P}\s]/gu,'');
+  const rank=e=>focus.reduce((s,w,i)=>s+(e.text.includes(w)?(i===0?8:2):0),0)+
+    Number(/意为|所谓|即为|谓之|是指|分为|包括/.test(e.text));
+  const keep=[];
+  for(const item of [...eligible].sort((a,b)=>rank(b)-rank(a))){
+    const text=clean(item.text);
+    if(!keep.some(e=>clean(e.text).includes(text)||text.includes(clean(e.text)))) keep.push(item);
+  }
+  return keep;
+}
+
+// Keep cut points, ranks and IDs. Never retain excluded passages or the
+// contents of a model prompt in the trace.
+function explainSelection(audit,{matches,eligible,ranked,chosen,focus,current}) {
+  const rank=e=>matches.indexOf(e)+1;
+  const terms=focus.map(term=>{
+    const hit=matches.filter(e=>e.text.includes(term));
+    const allowed=eligible.filter(e=>e.text.includes(term));
+    const sent=chosen.filter(e=>e.text.includes(term));
+    return {term,firstRank:hit.length?rank(hit[0]):null,eligibleRank:allowed.length?rank(allowed[0]):null,
+      selected:sent.map(e=>e.id)};
+  });
+  Object.assign(audit,{policy:current?'literal-first-v1':'legacy',shortlist:matches.length,
+    filtered:matches.length-eligible.length,eligible:eligible.length,deduplicated:eligible.length-ranked.length,
+    selected:chosen.filter(e=>e.page).length,terms,
+    candidates:ranked.slice(0,8).map(e=>({id:e.id,rank:rank(e),selected:chosen.includes(e)}))});
+}
+
 export function openLibrary(filename) {
   const db=new DatabaseSync(filename,{readOnly:true,allowExtension:false});
   try {
@@ -107,7 +145,7 @@ export function openLibrary(filename) {
       }).sort((a,b)=>b.rank-a.rank).slice(0,4).map(({rank,...r})=>r);
     }
     const wiki=compileWiki(db,summary);
-    function consult(topic,query,latest,facts=[]) {
+    function consult(topic,query,latest,facts=[],{current=false,audit}={}) {
       if (!validQuery(query)) throw Error('TCM_WIKI_QUERY');
       const support=anchors(topic,latest,facts);
       const note=id=>catalog.find(r=>r.id===id);
@@ -118,19 +156,33 @@ export function openLibrary(filename) {
       const safe=required.map(note).filter(Boolean).map(({tags,...r})=>r);
       // Isolated service topics must not surface clinical advice or conflate palm lines with health.
       const matches=['palm','remedy'].includes(topic) ? [] :
-        wiki.lookup(topic==='boundary'?'手脚 冷热 问诊 '+query:query,topic==='boundary'?'手脚 冷热':latest,topic==='boundary'?[]:facts,100);
+        wiki.lookup(topic==='boundary'?'手脚 冷热 问诊 '+query:query,topic==='boundary'?'手脚 冷热':latest,topic==='boundary'?[]:facts,100,audit);
       const relevance={
         food:/饮食|食饮|胃口|食欲|进食|饿|饥饱|吃饭|吃了什么/,
         sleep:/睡眠|入睡|睡觉|起居|夜醒|失眠|不寐|早醒/,
         routine:/睡眠|起居|作息|劳作|四时|日出|夜卧|早起/,
         boundary:/手脚|冷热|问寒热/,
       }[topic];
-      const dynamic=matches.filter(r=>!relevance ? !/死|病|症|痛|虚|伤|治|胀|肿|疗|你|我|他|一定|应该|马上|建议|禁止|每[日天]|须要|绝对|千万|必然|必须|就要|用于|可以用|用.{0,3}法/.test(r.text) : relevance.test(r.text) && r.text.length<=32 && /如何$|还是.{0,4}$|好不好$|问睡眠|多久$|多少$|什么时候|吃了什么|起居有常|日出而作|作息|饮食习惯|规律|冷不冷$|热不热$|[早夜]卧|早起|饭量|睡醒|睡觉时间|入睡时间|醒来时间/.test(r.text) && !/病|症|痛|虚|伤|治|血|脏|肝|脾|肺|肾|生死|无常|疾病|如果|头热|无关|肿|不行|气盛|有余|不足|针|穴|俞|一定|表示|代表|证明|造成|导致|引起|因为|不通|的时候就/.test(r.text))
-        .slice(0,4-safe.length);
+      const allowed=r=>!relevance ? !/死|病|症|痛|虚|伤|治|胀|肿|疗|你|我|他|一定|应该|马上|建议|禁止|每[日天]|须要|绝对|千万|必然|必须|就要|用于|可以用|用.{0,3}法/.test(r.text) : relevance.test(r.text) && r.text.length<=32 && /如何$|还是.{0,4}$|好不好$|问睡眠|多久$|多少$|什么时候|吃了什么|起居有常|日出而作|作息|饮食习惯|规律|冷不冷$|热不热$|[早夜]卧|早起|饭量|睡醒|睡觉时间|入睡时间|醒来时间/.test(r.text) && !/病|症|痛|虚|伤|治|血|脏|肝|脾|肺|肾|生死|无常|疾病|如果|头热|无关|肿|不行|气盛|有余|不足|针|穴|俞|一定|表示|代表|证明|造成|导致|引起|因为|不通|的时候就/.test(r.text);
+      const eligible=matches.filter(allowed);
+      const focus=topic==='education'?focusTerms(latest,query):[];
+      const ranked=current && topic==='education'?prioritize(eligible,focus):eligible;
+      const focused=current && focus.length ? ranked.filter(e=>focus.some(w=>e.text.includes(w))) : [];
+      const dynamic=(focused.length?focused:ranked).slice(0,4-safe.length);
 
       const matching=topic==='education'?support.filter(r=>r.id.startsWith('chapter-')||terms(latest).some(t=>r.title.includes(t)||r.text.includes(t))):[];
-      const fallback=topic==='education' ? matching : support;
+      const fallback=topic==='education' ? current && focus.length ?
+        matching.filter(e=>focus.some(w=>e.text.includes(w))) : matching : support;
       const chosen=[...dynamic.filter(r=>!safe.some(a=>a.text===r.text)),...safe];
+      const linked=current && topic==='education' && wiki.linked(chosen,latest+' '+query);
+      if(linked && allowed(linked) && !chosen.some(e=>e.id===linked.id)){
+        chosen.splice(1,chosen.length===4?1:0,linked);
+        if(audit) audit.linked=linked.id;
+      }
+      if(current && focus.length && !chosen.some(e=>e.text.includes(focus[0]))){
+        const exact=fallback.find(e=>e.text.includes(focus[0]));
+        if(exact) chosen.splice(0,chosen.length,exact,...chosen.slice(0,3));
+      }
       // Exact anchors remain useful on thin corpora and for earlier artifacts.
       for(const id of ({sleep:['sleep-type'],food:['food']}[topic]||[])){
         const key=note(id);
@@ -139,9 +191,10 @@ export function openLibrary(filename) {
           chosen.push(item);
         }
       }
-      if(matching.length && !chosen.some(r=>r.text.includes(matching[0].text))) chosen.splice(3,1,matching[0]);
+      if(!current && matching.length && !chosen.some(r=>r.text.includes(matching[0].text))) chosen.splice(3,1,matching[0]);
       for(const row of fallback) if(chosen.length<4 && !chosen.some(r=>r.id===row.id || r.text===row.text)) chosen.push(row);
       if(!chosen.length) chosen.push(...[note('insufficient')].map(({tags,...r})=>r));
+      if(audit) explainSelection(audit,{matches,eligible,ranked,chosen,focus,current});
       return chosen;
     }
     const retrieve=(topic,latest,facts=[])=>consult(topic,validQuery(latest)?latest:'问诊',latest,facts);

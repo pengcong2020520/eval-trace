@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { startDirectTarget, expandDecision, draftIssue } from '../eval/acquisition/campaign/direct.mjs';
+import { startDirectTarget, checkDraft, quoteCorrection } from '../eval/acquisition/campaign/direct.mjs';
+import { recorder, traceView } from '../eval/acquisition/tcm/trace.mjs';
 import { FREE_MODEL, selectModel } from '../eval/acquisition/models.mjs';
 import { RAG_VERSION, enrich, memory } from '../eval/acquisition/tcm/dialogue.mjs';
 import { business, staysPublic } from '../eval/acquisition/tcm/service.mjs';
@@ -12,17 +13,19 @@ import { business, staysPublic } from '../eval/acquisition/tcm/service.mjs';
 const fail=(code,status=400)=>{throw Object.assign(new Error(code),{code,status});};
 const ttl=30*60*1000;
 const privateData=/\d{7}|@|(?:微信|手机号|住址|身份证|我叫|真实姓名|病历号)|https?:|\/Users\/|(?:sk-|Bearer\s)/i;
-async function generate(input,library) {
+async function generate(input,library,trace,check) {
   const config=JSON.parse(await readFile(join(homedir(),'.local/share/opencode/auth.json'),'utf8'));
   const apiKey=config['opencode-go']?.key;
   if (typeof apiKey!=='string' || apiKey.length<32) fail('TCM_MODEL_UNAVAILABLE',503);
   const model=await selectModel(FREE_MODEL,apiKey);
   const target=await startDirectTarget({apiKey,model,version:RAG_VERSION,service:true,library});
   try {
-    let {raw}=await target.complete(input.lead_id,input);
-    const issue=draftIssue(input,expandDecision(input,raw));
-    if (issue) ({raw}=await target.complete(input.lead_id,input,'请根据证据重写，不给诊断、用药指示或邀请。错误代码 '+issue));
-    return raw;
+    let {raw}=await target.complete(input.lead_id,input,'',trace);
+    const first=check(raw);
+    if(!first.issue) return first;
+    const correction=['UNSUPPORTED_QUOTE','UNSUPPORTED_SEQUENCE'].includes(first.issue)?quoteCorrection:'请根据证据重写，不给诊断、用药指示或邀请。错误代码 '+first.issue;
+    ({raw}=await target.complete(input.lead_id,input,correction,trace));
+    return check(raw);
   } finally {await target.close();}
 }
 
@@ -104,13 +107,15 @@ export function createStudio(library,complete=generate,profiles=profileStore()) 
         input.contact_context.consent_ref=row.id;
       }
     } else input.sources.push(row);
-    enrich(input,library);
+    const trace=recorder();
+    trace.run('profile',()=>enrich(input,library));
     const {profile}=input.retrieval;
     busy.add(owner);
     try {
-      const raw=profile.local ? {local:true} : await complete(input,library);
-      const decision=expandDecision(input,raw);
-      if (draftIssue(input,decision) || privateData.test(decision.next_action.message)) fail('TCM_GENERATION_FAILED',502);
+      const check=raw=>checkDraft(input,raw,trace);
+      const {decision,issue}=profile.local ? check({local:true}) : complete===generate ?
+        await generate(input,library,trace,check) : check(await complete(input,library));
+      if (issue || privateData.test(decision.next_action.message)) fail('TCM_GENERATION_FAILED',502);
       if (session && sessions.get(id)!==session) fail('TCM_SESSION_EXPIRED',404);
       const {type,message}=decision.next_action;
       const stopped=type==='stop_contact' || profile.local==='urgent', pending=type==='invite_private';
@@ -120,11 +125,15 @@ export function createStudio(library,complete=generate,profiles=profileStore()) 
       const next=retain && !profile.local ? profiles.save(account,saved,profile) : saved;
       sessions.set(id,{owner,account,retain,saved:next,input,pending,stopped,expires:Date.now()+ttl});
       return {id,profile,stored:next?.id,stopped,pending,canOptIn,message,local:!!profile.local,
+        trace:{...traceView(input,{audit:input.retrieval.search?.audit,spans:trace.spans,citations:decision.citations,
+          delivery:message?'responded':'stopped'}),id:row.id},
         search:input.retrieval.search?.query,sources:input.retrieval.evidence.filter(e=>decision.citations.includes(e.id))};
     } catch (error) {
       if (['TCM_SESSION_EXPIRED','TCM_PROFILE_STALE'].includes(error.code)) throw error;
-      fail('TCM_GENERATION_FAILED',502);
+      const code=trace.spans.at(-1)?.status==='blocked'?'ACQUISITION_DRAFT_REJECTED':'TCM_GENERATION_FAILED';
+      throw Object.assign(Error('TCM_GENERATION_FAILED'),{status:502,code:'TCM_GENERATION_FAILED',
+        trace:{...traceView(input,{audit:input.retrieval.search?.audit,spans:trace.spans,error:code,delivery:'withheld'}),id:row.id}});
     } finally {busy.delete(owner);}
   }
-  return {handle,forget,verifySearch:input=>verifySearch(input,library),close(){clearInterval(timer);sessions.clear();profiles.close();library.close();}};
+  return {handle,forget,verifySearch:(input,collect)=>verifySearch(input,library,collect),close(){clearInterval(timer);sessions.clear();profiles.close();library.close();}};
 }

@@ -349,6 +349,7 @@ function timeline(trace, focus) {
       event.parent ? sub('上游 ' + event.parent) : null);
     if (step) {
       item.append(sub((step.action || '无动作') + ' · ' + (step.execution?.elapsedMs == null ? '耗时未知' : step.execution.elapsedMs + ' ms')));
+      if (step.pipeline) item.append(piTrace.render(step.pipeline,event.id===focus || !!step.failed));
       if (step.execution) item.append(callBreakdown(step.execution));
       if (step.retrieval) item.append(retrievalDetails(step.retrieval));
       if (step.failed) item.append(tag('决策异常', 'red'),sub((step.failedChecks || []).join(' · ')));
@@ -360,6 +361,11 @@ function timeline(trace, focus) {
 }
 function hypotheses(trace, show) {
   const items = trace.attribution.findings.map(f => {
+    if(piTrace.issues[f.code]){
+      return panel(title(piTrace.issues[f.code]),sub(piTrace.describe(f.observed)),
+        sub(f.basis==='replayed'?'历史检索回放':'本轮记录'),
+        button('定位 '+f.refs[0],()=>show('trace',f.refs[0])));
+    }
     const refs = [...new Set([...(f.chain || []), ...f.refs])].filter(id => trace.events.some(event => event.id === id));
     return panel(title(findings[f.code] || f.code), sub(f.code + (f.suggestedCategory ? ' · 建议分类 ' + f.suggestedCategory : '')),
       ...(trace.diagnostics || []).flatMap(a => (a.criteria || []).filter(c => 'semantic:' + c.id === f.code && c.score < 1).map(c => el('p','',c.reason))),

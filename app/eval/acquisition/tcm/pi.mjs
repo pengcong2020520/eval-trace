@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { digest } from '../campaign/ledger.mjs';
 import { FREE_MODEL } from '../models.mjs';
-import { enrich, generation, instructions, memory } from './dialogue.mjs';
+import { enrich, generation, instructions, memory, traced } from './dialogue.mjs';
+import { recorder } from './trace.mjs';
 import { validQuery } from './wiki.mjs';
 
 export const roles=Object.freeze({
@@ -19,7 +20,7 @@ const wikiArgs=(input,query)=>{
 
 // Adapt the existing zero-cost, non-streaming Responses gateway to Pi's
 // streamFn contract. A schema-constrained query is a tool call, not prose.
-async function turn(role,systemPrompt,context,schema,request,tools=[]){
+async function turn(role,systemPrompt,context,schema,request,trace,tools=[]){
   const {Agent}=await import('@earendil-works/pi-agent-core');
   const {createAssistantMessageEventStream}=await import('@earendil-works/pi-ai');
   if (tools.length!==role.tools.length || tools.some(t=>!role.tools.includes(t.name))) fail();
@@ -31,15 +32,18 @@ async function turn(role,systemPrompt,context,schema,request,tools=[]){
     streamFn:async(_model,transcript,options)=>{
       try{
         const payload=JSON.parse(transcript.messages.at(-1).content[0].text);
-        const result=await request(systemPrompt,payload,schema,options.signal);
-        receipt=result.receipt;
-        const {raw}=result;
-        if(!raw || !receipt || receipt.model!==FREE_MODEL || receipt.cashCostUsd!==0 || receipt.status!=='passed') fail();
-        if(tools.length){
-          if(Object.keys(raw).length!==1 || typeof raw.query!=='string' || raw.query.length>100) fail();
-          raw.query=raw.query.normalize('NFKC').replace(/[《》「」“”‘’":（）、，。；;()\s]+/g,' ').trim();
-          if(!validQuery(raw.query)) fail();
-        }
+        const raw=await trace.run(tools.length?'plan':'write',async()=>{
+          const result=await request(systemPrompt,payload,schema,options.signal);
+          receipt=result.receipt;
+          const {raw}=result;
+          if(!raw || !receipt || receipt.model!==FREE_MODEL || receipt.cashCostUsd!==0 || receipt.status!=='passed') fail();
+          if(tools.length){
+            if(Object.keys(raw).length!==1 || typeof raw.query!=='string' || raw.query.length>100) fail();
+            raw.query=raw.query.normalize('NFKC').replace(/[《》「」“”‘’":（）、，。；;()\s]+/g,' ').trim();
+            if(!validQuery(raw.query)) fail();
+          }
+          return raw;
+        });
         const content=tools.length?[{type:'toolCall',id:randomUUID(),name:tools[0].name,arguments:raw}]:
           [{type:'text',text:JSON.stringify(raw)}];
         const stopReason=tools.length?'toolUse':'stop';
@@ -63,39 +67,39 @@ async function turn(role,systemPrompt,context,schema,request,tools=[]){
 
 // Binding lives in this turn closure only. The caller supplies the authorized
 // mount and observed conversation. The tool has no user, path or KB selector.
-export async function piAnswer(input,library,request,correction=''){
+export async function piAnswer(input,library,request,correction='',trace=recorder()){
   const p=memory(input),r=input.retrieval;
   if(p.local || !r || r.archive!==library.summary.archive || digest(p)!==digest(r.profile)) fail();
   if(queryNeeded(p) && !correction){
-    const mount=roles.researcher.knowledge[0];
+    const mount=roles.researcher.knowledge[0],audit={};
     let used=false;
     const tool={name:'kb_search',label:'检索资料',description:'按中文词组检索本轮挂载的 Wiki',parameters:querySchema,
       async execute(_id,args){
         if(used || mount.kbId!=='tcm'||mount.mode!=='wiki'|| !mount.actions.includes('read') ||
            !validQuery(args.query) || Object.keys(args).length!==1) fail();
         used=true;
-        const hits=library.consult(...wikiArgs(input,args.query));
+        const hits=trace.run('lookup',()=>library.consult(...wikiArgs(input,args.query),{current:traced(input),audit}));
         return {content:[{type:'text',text:JSON.stringify({query:args.query,hits})}],details:{}};
       }};
     const {raw,receipt}=await turn(roles.researcher,plan,{
       提问:wikiArgs(input,'')[2],自述:wikiArgs(input,'')[3],主题:p.topic,待确认:p.pending
-    },querySchema,request,[tool]);
+    },querySchema,request,trace,[tool]);
     if(!used || !raw.hits?.length) fail();
     r.evidence=raw.hits;
     r.search={name:tool.name,status:'completed',agent:roles.researcher.id,query:raw.query,revision:library.summary.wiki.version,
-      evidenceSha256:digest(raw.hits),receipt};
+      evidenceSha256:digest(raw.hits),receipt,...(traced(input)?{audit}:{})};
   }
-  const task=generation(input);
-  return turn(roles.writer,instructions+correction,task.context,task.schema,request);
+  const task=trace.run('context',()=>generation(input));
+  return turn(roles.writer,instructions+correction,task.context,task.schema,request,trace);
 }
 
 // Replay retrieval against the mounted snapshot on import. An arbitrary
 // self-reported excerpt or a recomputed text digest is insufficient.
-export function verifySearch(input,library){
+export function verifySearch(input,library,collect){
   if(!library || input.remembered || input.retrieval.archive!==library.summary.archive) return false;
   const observed=structuredClone(input);
   delete observed.wikiTopicRef;
-  enrich(observed,library);
+  enrich(observed,library,input.execution_environment.reply_policy);
   if(observed.wikiTopicRef!==input.wikiTopicRef) return false;
   const p=memory(input),{search,evidence}=input.retrieval;
   if(p.local) return !search && !evidence.length;
@@ -104,5 +108,9 @@ export function verifySearch(input,library){
     search.agent!==roles.researcher.id || search.revision!==library.summary.wiki.version ||
     search.evidenceSha256!==digest(evidence) || !search.receipt?.apiId ||
     search.receipt.status!=='passed'||search.receipt.model!==FREE_MODEL||search.receipt.cashCostUsd!==0) return false;
-  return digest(evidence)===digest(library.consult(...wikiArgs(input,search.query)));
+  const audit={};
+  const hits=library.consult(...wikiArgs(input,search.query),{current:traced(input),audit});
+  if(digest(evidence)!==digest(hits) || (traced(input) && (!search.audit || digest(search.audit)!==digest(audit)))) return false;
+  collect?.(audit);
+  return true;
 }

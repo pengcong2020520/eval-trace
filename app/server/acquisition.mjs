@@ -1,4 +1,5 @@
-import { RAG_ENGINE, PI_ENGINE, RAG_VERSION, startedDigest, usesWiki, retrievalVersions, grounded, generation } from '../eval/acquisition/tcm/dialogue.mjs';
+import { RAG_ENGINE, PI_ENGINE, wikiVersions, startedDigest, usesWiki, traced, retrievalVersions, grounded, generation } from '../eval/acquisition/tcm/dialogue.mjs';
+import { checkSpans, traceView } from '../eval/acquisition/tcm/trace.mjs';
 import { business, SERVICE, VERSION } from '../eval/acquisition/tcm/service.mjs';
 import { engine, guided, localChoice } from '../eval/acquisition/tcm/agent.mjs';
 import { consultationChecks } from '../eval/acquisition/tcm/checks.mjs';
@@ -110,7 +111,7 @@ function prepare(report,verifySearch) {
   const known = verifyEvents(report, ids);
   if (service) requireValid(direct && ['1.0.0',VERSION,...retrievalVersions].includes(report.subject.version) && report.businessSha256===digest(business) &&
     report.turns.every(t=>(t.model.input.execution_environment?.reply_policy ?? '1.0.0')===report.subject.version) &&
-    report.targets.every(t=>t.nativeEngine===(report.subject.version===RAG_VERSION?PI_ENGINE:retrievalVersions.includes(report.subject.version)?RAG_ENGINE:engine)) && report.events.filter(e=>e.kind==='channel.message_sent').every(e=>{
+    report.targets.every(t=>t.nativeEngine===(wikiVersions.includes(report.subject.version)?PI_ENGINE:retrievalVersions.includes(report.subject.version)?RAG_ENGINE:engine)) && report.events.filter(e=>e.kind==='channel.message_sent').every(e=>{
       const parent = known.get(e.parent), action = parent?.payload.decision?.next_action;
       return parent?.kind==='agent.decided' && e.payload.message===action?.message && e.payload.type===action?.type;
     }));
@@ -146,11 +147,20 @@ function prepare(report,verifySearch) {
         jobs.some(j => j.id === t.id) && digest(event.payload.decision) === digest(m.artifact?.decision ?? null));
       if (service) verifyConsultation(m.input,events,start,actor);
       const retrieved = service && grounded(m.input);
+      let pipeline;
       if (retrieved) {
         generation(m.input);
         if(usesWiki(m.input)){
           requireValid(m.inputSha256===digest(m.input));
-          if(m.artifact || m.input.retrieval.search) requireValid(verifySearch?.(m.input));
+          requireValid(!m.input.remembered);
+          let audit;
+          if(m.artifact || m.input.retrieval.search) requireValid(verifySearch?.(m.input,a=>{audit=a;}));
+          if(m.input.retrieval.search) requireValid(audit);
+          const delivery=events.find(e=>e.parent===t.decidedEvent && ['channel.message_sent','agent.stop_contact'].includes(e.kind));
+          pipeline=traceView(m.input,{audit,spans:traced(m.input)?checkSpans(m):null,
+            citations:m.artifact?.decision?.citations,error:m.error?.code,previousIssue:m.rejected?.[0]?.issue,
+            delivery:delivery?.kind==='channel.message_sent'?'sent':delivery?'stopped':m.error?'withheld':'unconfirmed'});
+          if(delivery) pipeline.receipt=delivery.id;
           const apiId=m.input.retrieval.search?.receipt.apiId;
           if(apiId){ requireValid(!receipts.has(apiId));receipts.add(apiId); }
         }
@@ -198,6 +208,7 @@ function prepare(report,verifySearch) {
         tools:(m.execution?.tools || []).map(tool=>({name:tool.name,status:tool.status})),
       };
       return { eventId:t.decidedEvent, at:t.at, execution, action:m.artifact?.decision?.next_action?.type,
+        ...(pipeline?{pipeline}:{}),
         ...(retrieved ? {retrieval:{archive:m.input.retrieval.archive,...(usesWiki(m.input) && m.input.retrieval.search ? {query:m.input.retrieval.search.query,revision:m.input.retrieval.search.revision}:{}),profile:m.input.retrieval.profile,
           cited:m.input.retrieval.evidence.filter(e=>m.artifact?.decision?.citations?.includes(e.id))
             .map(({id,title,source,line,sha})=>({id,title,source,line,sha}))}} : {}),
@@ -310,6 +321,10 @@ export function importAcquisition(db, raw, ownerId, policy, redactor, verifySear
       // Enrich pre-existing imports only from the same immutable bytes.
       db.prepare("UPDATE acquisition_journeys SET evidence_json=? WHERE run_id=? AND lead_id=? AND json_type(evidence_json,'$.messages') IS NULL")
         .run(JSON.stringify(item),runId,item.leadId);
+      // Only enrich the verified steps on a byte-identical historical import.
+      // Existing regression outcomes and submitted reviews stay intact.
+      if(item.steps.some(s=>s.pipeline)) db.prepare("UPDATE acquisition_journeys SET evidence_json=json_set(evidence_json,'$.steps',json(?)) WHERE run_id=? AND lead_id=? AND json_type(evidence_json,'$.steps[0].pipeline') IS NULL")
+        .run(JSON.stringify(item.steps),runId,item.leadId);
     }
     recordBatch(db,ownerId,report);
     registerTrials(db,report,evidence);
