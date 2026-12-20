@@ -126,6 +126,7 @@ export function comparisonIndex(db,user) {
     const ask=asksForMaterials(e.messages.filter(m=>m.kind==='post').map(m=>({content:m.text})));
     const grade=diagnosticEvidence(db,row.id).attempts[0]?.criteria;
     const item={trace:row.trace_id,version:e.agentVersion,l1:e.l1Passed===true,
+      ...(e.service==='tcm-consultation' ? {joined:e.timeline.some(v=>v.kind==='channel.private_joined')} : {}),
       l2:grade ? grade.every(c=>c.score===1) : null, opening:!e.service && first && !ask ? groupPitch(first.text) : null,
       elapsed:e.steps.map(s=>s.execution?.elapsedMs).filter(Number.isFinite)};
     versions.set(e.agentVersion,{item,platform:e.platform,scenario:e.scenarioId});

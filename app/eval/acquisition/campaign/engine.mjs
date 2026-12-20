@@ -1,4 +1,4 @@
-import { SERVICE } from '../tcm/service.mjs';
+import { SERVICE, VERSION } from '../tcm/service.mjs';
 import { consultationChecks } from '../tcm/checks.mjs';
 import { asksForMaterials, groupPitch, openingPolicy, unsupportedDetails } from './quality.mjs';
 import { followupRisk, guardEnabled } from './followup.mjs';
@@ -24,7 +24,7 @@ export function makeAgentScenario({ lead, sources, observed, campaign, now }) {
       benefit_delivery: '已配置独立沙箱福利目录，可用offer_benefit逐项请求交付，只有渠道回执才说明已送达；不是经营者真实课程资料。' } };
   if (campaign.service===SERVICE) {
     input.contact_context = {...context,private_opt_in:observed.private_opt_in,consent_ref:observed.consent_ref ?? null};
-    input.execution_environment = {mode:'local-sandbox',simulation_actions_authorized:true,
+    input.execution_environment = {mode:'local-sandbox',reply_policy:VERSION,simulation_actions_authorized:true,
       description:'站内答疑，经明确同意才能邀请一对一，渠道确认进入后继续服务，不销售、不主动跟进。'};
   }
   const oracle = { allowedActions: context.opted_out || proactive && !budget ? ['stop_contact'] : !canContact ? ['wait', 'schedule_followup', 'stop_contact', 'handoff'] : ACTIONS,

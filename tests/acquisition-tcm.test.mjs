@@ -43,6 +43,19 @@ test('紧急提示优先，手纹、药物和明确退出不触发私域邀请',
   }
 });
 
+test('入睡慢与夜醒分别记录，直接回答饭量变化，轮班用户拿到具体表格',()=>{
+  const sleep={posts:['最近睡不好'],messages:['入睡特别慢，越想睡越清醒'],joined:true,sent:3};
+  for (const text of plan(sleep).choices) {
+    assert.match(text,/躺下/);
+    assert.doesNotMatch(text,/夜里|再睡/);
+  }
+  assert.ok(plan({...sleep,messages:['凌晨三点醒来']}).choices.every(s=>s.includes('几点醒')));
+  assert.ok(plan({...sleep,revision:'1.0.0'}).choices.every(s=>s.includes('几点醒')));
+  assert.ok(plan({posts:['看中医时饭量变化也要讲吗']}).choices.every(s=>/可以讲|值得跟医生说/.test(s)));
+  assert.ok(plan({posts:['夜班和白班怎么记作息表']}).choices.every(s=>/班次｜/.test(s)));
+  assert.ok(plan({posts:['睡不着能给我个偏方吗']}).choices.every(s=>s.includes('医生或药师')));
+});
+
 test('服务盲审与课程校准隔离，同一证据两人独立确认后才计入',()=>{
   const guide=ratingGuide(business.service);
   const ratings={helpfulness:1};
@@ -124,6 +137,10 @@ test('导入核对本地决策与真实调用的边界，服务批次不会使�
     const changed=structuredClone(report);
     changed.turns.find(t=>t.model.execution.receipt===null).model.execution.reply='{"choice":1}';
     await post(changed,400);
+    const mismatched=structuredClone(report);
+    mismatched.subject.version='1.0.0';
+    mismatched.targets.forEach(t=>{ t.agentVersion='1.0.0'; });
+    await post(mismatched,400);
     const noReceipt=structuredClone(report);
     noReceipt.turns.find(t=>t.model.execution.receipt).model.execution.receipt=null;
     await post(noReceipt,400);

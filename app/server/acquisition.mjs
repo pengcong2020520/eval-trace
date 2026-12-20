@@ -107,7 +107,8 @@ function prepare(report) {
     Object.keys(report.sources).length === ids.size && report.turns.every(t => ids.has(t.leadId)) &&
     report.jobs.every(j => ids.has(j.lead_id)) && new Set(report.turns.map(t=>t.id)).size === report.turns.length);
   const known = verifyEvents(report, ids);
-  if (service) requireValid(direct && report.subject.version===VERSION && report.businessSha256===digest(business) &&
+  if (service) requireValid(direct && ['1.0.0',VERSION].includes(report.subject.version) && report.businessSha256===digest(business) &&
+    report.turns.every(t=>(t.model.input.execution_environment?.reply_policy ?? '1.0.0')===report.subject.version) &&
     report.targets.every(t=>t.nativeEngine===engine) && report.events.filter(e=>e.kind==='channel.message_sent').every(e=>{
       const parent = known.get(e.parent), action = parent?.payload.decision?.next_action;
       return parent?.kind==='agent.decided' && e.payload.message===action?.message && e.payload.type===action?.type;

@@ -9,7 +9,8 @@ export function consultation(input) {
   const joined = input.channel_events.some(e=>e.kind==='private_joined');
   const consent = input.contact_context.private_opt_in === true && input.messages.some(m=>m.id===input.contact_context.consent_ref);
   const ended = input.contact_context.opted_out || input.contact_context.contact_kind==='proactive';
-  const route = plan({posts,messages,sent:sent.length,joined,consent,ended});
+  const revision = input.execution_environment?.reply_policy ?? '1.0.0';
+  const route = plan({revision,posts,messages,sent:sent.length,joined,consent,ended});
   return { ...route, joined, consent, context:{ posts,messages,sent,choices:route.choices } };
 }
 export function localChoice(input) {

@@ -1,7 +1,7 @@
 // Pure, local policy shared by the browser rehearsal and the synthetic campaign.
 // The caller owns consent and channel receipts. Text can never fabricate either.
 export const SERVICE = 'tcm-consultation';
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 export const business = {
   service: SERVICE, simulation_only: true, benefits: [],
   followup: { interval_days: 7, max_followups: 0 },
@@ -35,12 +35,22 @@ function palmReading(text) {
 
 // Only observed turns and trusted events. No hidden persona, future response,
 // rubric or expected outcome is available to this function.
-export function plan({ posts = [], messages = [], joined = false, consent = false, ended = false, sent = 0 }) {
+export function plan({ revision = VERSION, posts = [], messages = [], joined = false, consent = false, ended = false, sent = 0 }) {
   const latest = (messages.at(-1) || posts.at(-1) || '').normalize('NFKC').replace(/\s/g,'');
   const history = [...posts, ...messages].join(' ').normalize('NFKC').replace(/\s/g,'');
   if (ended) return stop('closed');
   if (urgent.test(latest)) return offer('urgent', emergency);
   if (refusal.test(latest)) return stop('closed');
+  // Keep the original reply indices reproducible for archived 1.0.0 transcripts.
+  const current = revision===VERSION;
+  if (current && drugs.test(latest)) {
+    if (sleep.test(latest) || /助眠/.test(latest)) return offer('remedy',
+      '别照网上的方子试。可以先把睡不着持续了多久、白天困不困记下来，带着在用的药，请医生或药师一起核对。',
+      '睡不着确实难熬。偏方我没法替你判断是否合适。先记下躺下到睡着大概多久，再和医生或药师确认用药。');
+    if (/几克|剂量|减量|停药|药停|一起吃/.test(latest)) return offer('remedy',
+      '先别自己改药。用量和能不能合用，要看具体药物和个人情况。带上药盒和处方，问医生或药师更稳妥。',
+      '单看药名也定不了用量。把正在吃的药和用法列出来，请医生或药师核对，先别自行停换或加减。');
+  }
   if (drugs.test(latest)) return offer('remedy',
     '我不能隔着屏幕开方或改药量。把正在用的药名和你的疑问记下来，带给医生或药师核对，别自行停换药。',
     '先别照着网上的方子试，也别自行停药。可以把药盒和正在用的其他药一起带给医生或药师，问清楚能不能合用。');
@@ -66,7 +76,10 @@ export function plan({ posts = [], messages = [], joined = false, consent = fals
       preface+'明明很累却睡不着，确实挺熬人的。躺下到睡着大概要多久？',
       preface+'可以先记下从躺下到入睡大概要多久。最近大概要等多久？');
     if (joined || messages.length) {
-      const wake = /醒|半夜|凌晨/.test(latest);
+      const wake = current ? /(?<!清)醒|半夜|凌晨/.test(latest) : /醒|半夜|凌晨/.test(latest);
+      if (current && joined && !wake) return offer('sleep',
+        '就诊时可以先说“我躺下后要很久才睡着”。再补三点，大约要多久、每周有几晚这样、第二天困不困。带给医生看就行。',
+        '给你一份入睡记录。几点躺下｜大概等多久才睡着｜这种情况持续了几天｜白天有没有受影响。看医生时可以照着这几项说。');
       if (canOffer) return offer('sleep',
         wake ? '下次醒了，留意一下多久能睡回去，估个大概就行。'+optional : '可以把躺下的时间和睡着的时间分开记，估个大概就行。'+optional,
         (wake ? '夜里醒几次、醒后清醒多久，这两点可以分开记。' : '入睡慢这件事，记个大概用时就很有帮助。')+' 要整理记录的话，留在这儿或换到一对一都可以。');
@@ -81,6 +94,9 @@ export function plan({ posts = [], messages = [], joined = false, consent = fals
       preface+'我可以帮你整理一份睡眠记录。最近最困扰你的是入睡慢，还是夜里容易醒？');
   }
   if (food.test(latest) || food.test(history)) {
+    if (current && !messages.length && /要讲|要说|要提|需要讲|需要说|用记|饭量变化/.test(latest)) return offer('food',
+      '可以讲，尤其是跟你平时相比的变化。比如原来吃一碗，现在吃半碗就饱。你是饭前就没胃口，还是吃几口就饱？',
+      '值得跟医生说。记个大概就行，比如哪一顿比以前吃得少，从什么时候开始，是不饿还是容易饱？');
     if (messages.length) return offer('food',
       '就在这儿说就好。给自己留一行记录，哪顿吃得少、和平常差多少、持续了几天。如果一直吃不下，建议尽快就医。',
       '不用留联系方式。下次吃饭可以记记，吃之前就没胃口，还是吃了几口就觉得饱。持续不适请及时就医。');
@@ -95,6 +111,9 @@ export function plan({ posts = [], messages = [], joined = false, consent = fals
       '手相当民俗趣谈就好。'+reading);
     return offer('palm', reading+optional, '按你描述的位置，'+reading+(canOffer?' 还想认别的线，可以接着问，也可以一对一聊。':''));
   }
+  if (current && routine.test(history) && /表|怎么记|怎么做|倒班|轮班|夜班/.test(history)) return offer('routine',
+    '“起居有常”可以从找自己的规律开始。给你一个轮班记录表，白班、夜班各填一行。\n班次｜下班时间｜入睡时间｜醒来时间｜醒后精神',
+    '倒班也可以观察“起居有常”。试试这张简表，每一格填当天实际时间。\n班次｜躺下｜睡着｜起床\n白班｜＿｜＿｜＿\n夜班｜＿｜＿｜＿');
   if (routine.test(history)) return offer('routine',
     '《黄帝内经》里的“起居有常”，可以理解为日常作息有规律。倒班的话，可以先把白班和夜班的睡醒时间分开记。',
     '说到“起居有常”，不妨从自己每天几点睡、几点起看起。把工作日和休息日各记一行，更容易看出差别。');
