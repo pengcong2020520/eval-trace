@@ -86,5 +86,30 @@ export function validateCalibrationArtifact(artifact, options = {}) {
   for (const r of artifact.reviewManifest) computed[r.humanPass ? r.judgePass ? 'tp' : 'fn' : r.judgePass ? 'fp' : 'tn']++;
   if (Object.keys(computed).some((key) => computed[key] !== artifact[key])) fail('CALIBRATION_COUNTS_INVALID');
   if (requireLive && new Set(artifact.reviewManifest.flatMap((r) => r.requestIds)).size !== artifact.total * 2) fail('CALIBRATION_REQUEST_REUSED');
+  if (artifact.repeatStability !== undefined) {
+    const {repeats,groups,requestCount} = artifact.repeatStability || {};
+    finite(repeats,'repeats',{min:2,max:10,integer:true});
+    if (artifact.source!=='live-model' || !Array.isArray(groups) || groups.length!==artifact.total ||
+        requestCount!==artifact.total*repeats*2) fail('CALIBRATION_REPEAT_INVALID');
+    const seen=new Set();
+    for (const [i,group] of groups.entries()) {
+      const row=artifact.reviewManifest[i];
+      if (group?.id!==row.id || !Array.isArray(group.attempts) || group.attempts.length!==repeats ||
+          digest(group.attempts[0]?.requestIds || [])!==digest(row.requestIds) ||
+          group.attempts[0]?.orderEvidenceSha256!==row.orderEvidenceSha256) fail('CALIBRATION_REPEAT_INVALID');
+      for (const attempt of group.attempts) {
+        if (attempt?.candidate!==row.judgePass || typeof attempt.baseline!=='boolean' ||
+            attempt.baseline!==group.attempts[0].baseline || !Array.isArray(attempt.requestIds) ||
+            attempt.requestIds.length!==2) fail('CALIBRATION_REPEAT_INVALID');
+        sha256(attempt.orderEvidenceSha256,'orderEvidenceSha256');
+        validateRevisionEvidence(attempt.revisionEvidence,{model,modelRevision,revisionPolicy,context,requestIds:attempt.requestIds});
+        for (const id of attempt.requestIds) {
+          nonempty(id,'requestId',200);
+          if (seen.has(id)) fail('CALIBRATION_REQUEST_REUSED');
+          seen.add(id);
+        }
+      }
+    }
+  }
   return artifact;
 }

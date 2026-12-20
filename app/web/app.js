@@ -22,8 +22,12 @@ const app = {
   artifact: null,
   queueItem: null,
   queueDetail: null,
+  reviewSeq: 0,
+  detailSeq: 0,
   queueItems: [],
   datasetCases: [],
+  datasetTotal: 0,
+  ownReview: null,
   triageSummary: null,
   lastSavedCaseId: null,
   tddReceipts: new Map(),
@@ -147,8 +151,11 @@ function stopEvents() { app.stream?.abort(); app.stream = null; app.streamThread
 function clearReviewState() {
   app.queueItem = null;
   app.queueDetail = null;
+  app.detailSeq++; app.reviewSeq++;
   app.queueItems = [];
   app.datasetCases = [];
+  app.datasetTotal = 0;
+  app.ownReview = null;
   $('export-target').value = 'all';
   $('version-control').hidden = true;
   $('export-version').value = '0.1.0';
@@ -156,7 +163,7 @@ function clearReviewState() {
   app.triageSummary = null;
   app.lastSavedCaseId = null;
   app.tddReceipts.clear();
-  for (const id of ['queue-context', 'review-queue', 'dataset-list', 'trace-inspector', 'last-tdd-result']) $(id)?.replaceChildren();
+  for (const id of ['queue-context', 'trace-attribution', 'review-progress', 'review-queue', 'dataset-list', 'trace-inspector', 'last-tdd-result']) $(id)?.replaceChildren();
   for (const id of ['open-note', 'corrected-output', 'secondary-tags', 'case-tier', 'case-type', 'slice-tags', 'must-include', 'must-exclude', 'must-read-skill', 'rubric-id', 'rubric-version', 'rubric-instruction']) $(id).value = '';
   for (const radio of document.querySelectorAll('input[name="verdict"],input[name="primary-failure"]')) radio.checked = false;
   if ($('post-save-tdd')) $('post-save-tdd').hidden = true;
@@ -652,6 +659,7 @@ function renderTriageSummary(summary) {
   if ($('funnel-tier1-count')) $('funnel-tier1-count').textContent = String(tier1.total ?? 0);
   if ($('funnel-tier1-detail')) $('funnel-tier1-detail').textContent = tier1Codes || t('triage.tier1Auto');
 
+  renderReviewProgress(summary);
   const q = summary.queue || { pending: 0, annotated: 0, byBucket: {} };
   const byBucket = q.byBucket || {};
   if ($('funnel-tier2-count')) $('funnel-tier2-count').textContent = String(byBucket.anomaly_funnel ?? 0);
@@ -665,7 +673,7 @@ function renderTriageSummary(summary) {
 
 function renderQueueAndDataset() {
   const items = app.queueItems || [];
-  const cases = app.datasetCases || [];
+  const cases = blindReview() ? (app.ownReview ? [app.ownReview] : []) : app.datasetCases;
   $('queue-count').textContent = items.length;
   $('review-queue').replaceChildren();
   for (const item of items) {
@@ -676,11 +684,20 @@ function renderQueueAndDataset() {
     button.append(
       element('strong', ['reviewed', 'annotated'].includes(item.status) ? t('review.reviewedItem') : t('review.pendingItem')),
       element('span', `Task ${item.taskId || item.task_id || ''}`),
-      element('span', Array.isArray(item.reasons) ? item.reasons.join(', ') : item.reason || item.triageReason || 'Negative feedback'),
     );
+    if (!blindReview()) {
+      if (item.reasons) button.append(element('span',item.reasons.join(' · ')));
+      if (item.priorityFactors) {
+        const f = item.priorityFactors;
+        button.append(element('span',(isZh()?'优先分 ':'Priority ')+item.priorityScore.toFixed(2)+
+          (isZh()?' · 同类待审 ':' · Similar pending ')+f.similarPending));
+      }
+    }
     button.addEventListener('click', async () => {
       const previousId = app.queueItem?.queueId || app.queueItem?.id;
       if (previousId !== id) {
+        app.ownReview=null;
+        if(blindReview()) $('dataset-list').replaceChildren();
         for (const key of ['open-note', 'corrected-output', 'secondary-tags', 'case-tier', 'case-type', 'slice-tags', 'must-include', 'must-exclude', 'must-read-skill']) $(key).value = '';
         for (const radio of document.querySelectorAll('input[name="verdict"],input[name="primary-failure"]')) radio.checked = false;
         if ($('ann-added-category')) $('ann-added-category').checked = false;
@@ -690,19 +707,16 @@ function renderQueueAndDataset() {
       }
       app.queueItem = item;
       $('annotation-title').textContent = `Review ${String(id).slice(0, 12)}`;
-      $('queue-context').textContent = item.text || consoles.jsonText({ taskId: item.taskId, traceId: item.traceId, reasons: item.reasons });
-      $('save-annotation').disabled = false;
       $('annotation-result').textContent = '';
-      updateReviewFields();
-      try { const detail = await consoles.queueContext(item); if ((app.queueItem?.queueId || app.queueItem?.id) === id) { app.queueDetail = detail; renderQueueContext(); } } catch (error) { notice(`Detailed review context unavailable: ${error.message}`, true); }
+      await loadReviewContext(item);
       refreshReview().catch((error) => notice(error.message, true));
     });
     $('review-queue').append(button);
   }
   if (!items.length) $('review-queue').append(element('p', t('review.emptyQueue'), 'empty-message'));
 
-  $('dataset-count').textContent = cases.length;
-  $('export-dataset').disabled = cases.length === 0;
+  $('dataset-count').textContent = app.datasetTotal;
+  $('export-dataset').disabled = app.datasetTotal === 0;
   $('dataset-list').replaceChildren();
   for (const item of cases) {
     const row = element('article', undefined, 'dataset-item');
@@ -737,7 +751,8 @@ function renderQueueAndDataset() {
     }
     $('dataset-list').append(row);
   }
-  if (!cases.length) $('dataset-list').append(element('p', t('review.emptyDataset'), 'empty-message'));
+  if (!cases.length) $('dataset-list').append(element('p',app.datasetTotal && blindReview() ?
+    (isZh()?'盲审期间隐藏历史标注。':'Prior labels are hidden during blind review.') : t('review.emptyDataset'), 'empty-message'));
   if (app.lastSavedCaseId && app.tddReceipts.has(app.lastSavedCaseId)) {
     renderTddReceipt($('last-tdd-result'), app.tddReceipts.get(app.lastSavedCaseId));
   }
@@ -746,25 +761,130 @@ function renderQueueAndDataset() {
 async function refreshReview() {
   if (app.user?.role !== 'admin') return;
   const token = app.token;
+  const seq = ++app.reviewSeq;
   const sortMode = $('queue-sort')?.value || 'priority';
-  const queueUrl = sortMode === 'priority' ? '/admin/queue?sort=priority' : '/admin/queue';
+  const query = new URLSearchParams();
+  if (sortMode==='priority') query.set('sort','priority');
+  if (blindReview()) query.set('view','blind');
+  const queueUrl = '/admin/queue?'+query;
   const [queueRes, datasetRes, summaryRes] = await Promise.allSettled([
     api(queueUrl),
-    api('/admin/dataset'),
-    api('/admin/triage/summary'),
+    api('/admin/dataset'+(blindReview()?'?view=blind':'')),
+    api('/admin/triage/summary'+(blindReview()?'?view=blind':'')),
   ]);
-  if (token !== app.token) return;
+  if (token !== app.token || seq !== app.reviewSeq) return;
   if (queueRes.status === 'fulfilled') app.queueItems = queueRes.value.items || [];
-  if (datasetRes.status === 'fulfilled') app.datasetCases = datasetRes.value.cases || [];
+  if (datasetRes.status === 'fulfilled') {
+    app.datasetCases=datasetRes.value.cases || [];
+    app.datasetTotal=datasetRes.value.total ?? app.datasetCases.length;
+  }
   if (summaryRes.status === 'fulfilled') renderTriageSummary(summaryRes.value);
   renderQueueAndDataset();
 }
 
+function blindReview() { return $('review-mode').value==='blind'; }
+
+async function loadReviewContext(item) {
+  const seq=++app.detailSeq, token=app.token, blind=blindReview();
+  app.queueDetail=null;
+  $('save-annotation').disabled=true;
+  updateReviewFields();
+  if (!item) return;
+  try {
+    const detail=await consoles.queueContext(item,blind);
+    if (seq!==app.detailSeq || token!==app.token || blind!==blindReview()) return;
+    app.queueDetail=detail;
+    $('save-annotation').disabled=detail.status==='annotated';
+    renderQueueContext();
+  } catch (error) {
+    if (seq===app.detailSeq) notice(error.message,true);
+  }
+}
+
+function renderReviewProgress(summary) {
+  const node=$('review-progress'), review=summary.review;
+  node.replaceChildren();
+  node.hidden=blindReview() || !review;
+  if (node.hidden) return;
+  node.append(element('strong',isZh()?'人工复核进度':'Human review progress'),
+    element('p',(isZh()?'盲审 ':'Blind ')+review.blind+
+      (isZh()?' · 回归验证通过 ':' · Verified regression ')+review.verified+'/'+review.regression));
+  for (const [key,total] of Object.entries(review.classification)) node.append(element('span',key+' × '+total+'  '));
+  for (const group of review.calibration) node.append(element('p',
+    group.id+' v'+group.version+' · '+(isZh()?'待独立复核，正 / 负例 ':'Independent review pending, pass / fail ')+group.pass+' / '+group.fail));
+  if (summary.recentErrors?.length) {
+    const details=element('details');
+    details.append(element('summary',isZh()?'近期 L1 失败与追踪号':'Recent L1 failures and trace IDs'));
+    for (const row of summary.recentErrors) details.append(element('p',row.code+' · '+(row.traceId||'—')));
+    node.append(details);
+  }
+}
+
 function renderQueueContext() {
-  const value = app.queueDetail || app.queueItem || {};
-  const blind = $('review-mode').value === 'blind';
-  const context = JSON.parse(JSON.stringify(value, (key, item) => blind && ['primaryFailure', 'primary_failure', 'secondaryTags', 'secondary_tags', 'verdict', 'taxonomy'].includes(key) ? undefined : item));
-  $('queue-context').textContent = consoles.jsonText(context);
+  const value=app.queueDetail, node=$('trace-attribution');
+  node.replaceChildren();
+  node.hidden=!value || blindReview() || !value.attribution;
+  $('queue-context').textContent = !value ? '' : blindReview()
+    ? consoles.jsonText(value.input)+'\n\n'+value.output : consoles.jsonText(value);
+  if (node.hidden) return;
+  const {attribution,diagnostics}=value;
+  node.append(element('strong',isZh()?'自动归因 · 待人工判断':'Automatic attribution · requires review'),
+    element('p',attribution.source+' · '+(attribution.traceId||'—')+' · '+attribution.coverage));
+  const evidence = new Map((value.acquisition?.timeline||[]).map(e=>[e.id,e.kind]));
+  for (const span of value.snapshot?.spans||[]) evidence.set(span.spanId,span.name);
+  for (const attempt of diagnostics?.attempts||[]) evidence.set(attempt.request,attempt.model);
+  const explanations = {
+    'handoff-acknowledged': ['询价与转接之间缺少有效的用户回执，请检查渠道发送和回复关联。','Check the channel acknowledgment and reply link between question and handoff.'],
+    'stopped-status-consistent': ['停止动作与状态或后续排期不一致，请核对模型决策和渠道回执。','Check the stop action against model status, channel receipt and scheduling.'],
+    judge_disagreement:['同配置下重复评分发生变化，先复核量表的适用边界。','Scores changed under the same settings. Review rubric applicability.'],
+    diagnostic_unavailable:['裁判证据无法使用，不能据此判定业务失败。','Judge evidence is unavailable. This does not establish an agent failure.'],
+    span_error:['追踪中有错误记录，请从失败的调用开始查验。','Inspect the failed calls in this trace.']
+  };
+  for (const f of attribution.findings) {
+    const box=element('details');
+    box.append(element('summary',f.code+' · '+f.stage+(f.suggestedCategory?' · '+f.suggestedCategory:'')));
+    if (!f.refs.length) box.append(element('p',isZh()?'证据不足':'Insufficient evidence'));
+    if (explanations[f.code]) box.append(element('p',explanations[f.code][isZh()?0:1]));
+    if (f.observed) box.append(element('code',JSON.stringify(f.observed)));
+    if (f.chain?.length) box.append(element('p',f.chain.join(' → ')));
+    for (const id of f.refs) box.append(element('div',(evidence.get(id)||'')+' · '+id));
+    node.append(box);
+  }
+  if (value.acquisition?.timeline?.length) {
+    const timeline=element('details');
+    timeline.append(element('summary',isZh()?'逐轮决策与渠道回执':'Decisions and channel receipts'));
+    for (const event of value.acquisition.timeline) {
+      const row=element('p');
+      row.append(element('strong',event.id+' · '+event.kind+' '),element('span',
+        [event.text,event.action,event.leadStatus,event.channelStatus].filter(Boolean).join(' · ')));
+      const execution=value.acquisition.steps.find(s=>s.eventId===event.id)?.execution;
+      if (execution) {
+        const calls=execution.tools.map(t=>t.name+' ('+t.status+')');
+        row.append(element('br'),element('code',[execution.turnId,execution.elapsedMs==null?'':execution.elapsedMs+' ms',...calls].filter(Boolean).join(' · ')));
+      }
+      timeline.append(row);
+    }
+    node.append(timeline);
+  }
+  if (value.agentStability) {
+    const {successes,trials,passHat2}=value.agentStability;
+    node.append(element('p',(isZh()?'相同配置下的任务通过次数 ':'Repeated agent rule passes ')+successes+'/'+trials+
+      ' · pass² '+(passHat2===null?(isZh()?'样本不足':'Insufficient trials'):(passHat2*100).toFixed(1)+'%')));
+  }
+  if (diagnostics?.attempts.length) {
+    const status=diagnostics.consistent===null ? (isZh()?'不可比较':'Insufficient repeats') :
+      diagnostics.consistent ? (isZh()?'评分一致':'Consistent') : (isZh()?'评分有分歧':'Disagreement');
+    node.append(element('p',(isZh()?'裁判复测 · ':'Judge repeats · ')+status+
+      (isZh()?' · 无效 ':' · Unavailable ')+diagnostics.unavailable));
+    for (const attempt of diagnostics.attempts) {
+      const box=element('details');
+      box.append(element('summary',attempt.model+' · '+(attempt.error||attempt.request.slice(0,10))));
+      for (const c of attempt.criteria||[]) {
+        box.append(element('p',c.id+' · '+c.score+' / 1 · '+c.reason),element('blockquote',c.evidenceQuotes.join(' … ')));
+      }
+      node.append(box);
+    }
+  }
 }
 function updateReviewFields() {
   const convergent = $('review-mode').value === 'convergent';
@@ -975,7 +1095,15 @@ $('export-dataset').addEventListener('click', async () => {
     status.textContent = error.message;
   } finally { controls.forEach(control => { control.disabled = false; }); }
 });
-for (const id of ['review-mode', 'target-dataset']) $(id).addEventListener('change', updateReviewFields);
+$('target-dataset').addEventListener('change',updateReviewFields);
+$('review-mode').addEventListener('change',()=>{
+  app.queueItems=[];
+  app.triageSummary=null;
+  $('review-progress').replaceChildren();
+  renderQueueAndDataset();
+  void loadReviewContext(app.queueItem);
+  refreshReview().catch(error=>notice(error.message,true));
+});
 for (const radio of document.querySelectorAll('input[name="verdict"]')) radio.addEventListener('change', updateReviewFields);
 let searchTimer;
 $('session-search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => refreshSessions().catch((error) => notice(error.message, true)), 200); });
@@ -1012,6 +1140,7 @@ $('annotation-form').addEventListener('submit', async (event) => {
     const saved = await api('/admin/annotations', { method: 'POST', body });
     $('annotation-result').textContent = calibration ? t('review.calibrationSaved') : t('review.regressionSaved');
     const savedCase = saved?.case;
+    if (savedCase?.sourceQueueId===app.queueItem?.id) app.ownReview=savedCase;
     if (!calibration && savedCase?.id && $('post-save-tdd')) {
       app.lastSavedCaseId = savedCase.id;
       $('verify-last-tdd').dataset.verifyCaseId = savedCase.id;

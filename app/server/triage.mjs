@@ -56,6 +56,10 @@ export const KNOWN_L1_ERROR_CODES = new Set([
 ]);
 
 const SIGNAL_WEIGHTS = {
+  'handoff-acknowledged': 3,
+  'stopped-status-consistent': 3,
+  judge_disagreement: 2,
+  diagnostic_unavailable: 1,
   explicit_negative_feedback: 3.0,
   high_edit_distance: 2.5,
   user_cancelled: 2.0,
@@ -264,6 +268,7 @@ export function rankUnlabelledQueue(items = []) {
     return {
       item,
       priorityScore,
+      priorityFactors:{signalWeight,multiSignalBonus,noveltyBonus,uncertaintyBonus,similarPending:sigFreq},
       signalCount: reasons.length,
       createdAt: Number.isFinite(item.createdAt) ? item.createdAt : 0,
       id: String(item.id || item.queueId || ''),
@@ -277,7 +282,7 @@ export function rankUnlabelledQueue(items = []) {
     a.id.localeCompare(b.id)
   ));
 
-  return scored.map(({ item, priorityScore }) => ({ ...item, priorityScore }));
+  return scored.map(({ item, priorityScore, priorityFactors }) => ({ ...item, priorityScore, priorityFactors }));
 }
 
 /**

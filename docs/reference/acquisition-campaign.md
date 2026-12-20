@@ -91,6 +91,30 @@ node app/eval/acquisition/diagnose.mjs artifacts/acquisition/<run-id>/journey-re
 
 派生输入保留每一轮实际产物哈希，不冒充一次模型输出。Judge 检查沟通、三类意愿、事实解释和不打扰表达；时间、次数、幂等与状态另由 Runtime Oracle 负责。模型评分只标为 diagnostic_only，人工意见保持为空，未经校准不能用于发布。
 
+## 用同一批对话复核归因和裁判稳定性
+
+先按上文将完成的 `run.json` 导入服务，并生成 `journey-review-input.json`。升级前导入的批次可重新提交原文件来补建引用。将 `EVAL_P0_TOKEN` 放在当前进程环境中。在空目录保存每一轮裁判结果，避免覆盖先前评分。
+
+```bash
+run="artifacts/acquisition/<run-id>"
+mkdir "$run/judge-1"
+cp "$run/journey-review-input.json" "$run/judge-1/input.json"
+node app/eval/acquisition/diagnose.mjs "$run/judge-1/input.json" --model subq-savant-1.4-free --rubric app/eval/acquisition/campaign/rubric.json --p0-url http://127.0.0.1:4317
+```
+
+这次评分会自动提交到 `POST /admin/acquisition/diagnostics`。查看同目录下的 `p0-diagnostic-receipt.json`。如果只需重新提交，执行以下命令，不会再请求模型。
+
+```bash
+node app/eval/acquisition/campaign/p0.mjs "$run/judge-1/semantic-diagnostic.json" http://127.0.0.1:4317 --diagnostics
+```
+
+服务核对整份输入摘要、每位用户的决策摘要、量表和逐字引文。一次提交覆盖同批全部用户。重复回执不会增加样本数，同一请求的内容冲突会返回 409。无效输出只记录裁判故障，缺失请求回执的同类故障只计一次。管理端导入的是外部提供的评测证据，无法独立证明供应商实际执行。
+
+- 任一有效项低于满分会产生语义复核信号。裁判故障、同条件改判、渠道规则失败分别保留原因。同一旅程合并到一个任务，抽检记录升级为异常时保留原始抽样信息。人工提交的结论不会被覆盖。
+- 将示例中的 `judge-1` 换为新目录，再对原文件评分。看每位用户的 `judgeStability`。同一候选、量表、模型配置和提示摘要至少有两份不同请求的有效评分，才判断一致性。旧记录缺少指令版本时归入单独的旧版分组。不能用一致率代替人工校准准确率。
+- 重新运行获客任务并导入单独批次，再看 `agentStability`。相同用户、种子、原帖、业务、Agent 文件版本、模型及运行时下，按独立会话统计规则通过次数。少于两次时 `passHat2` 为空。该数值只描述模拟任务的连续两次成功概率估计，正式 L3 门禁仍使用独立试验。
+- 在“诊断与标注”中先盲审，再切到分类审核查找证据。决策事件可回查原生任务、会话、轮次、工具状态和输入输出摘要。模拟时间与实际耗时分开记录。只有人工明确提交后才建立案例。回归和校准用途分开，详见[审核接口](platform-console-api.md)。
+
 ## 结果与局限
 
 - report.html 默认展示逐用户对话流，左侧标注用户、右侧标注 AI 和渠道回执；平台原帖、未发送草稿和流程提示分别注明。只有发送回执进入AI已发送消息，原生决策、渠道回执和评测检查收在折叠区。run.json 保存完整数据，human-review.json 提供空白人工区。

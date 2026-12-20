@@ -1,6 +1,8 @@
+import { registerTrials, agentStability } from './acquisition-stability.mjs';
+import { bindReviewSources, ensureDiagnosticSchema, diagnosticEvidence } from './acquisition-diagnostics.mjs';
 import { digest } from '../eval/acquisition/campaign/ledger.mjs';
 import { createPopulation } from '../eval/acquisition/campaign/population.mjs';
-import { terminalChecks } from '../eval/acquisition/campaign/terminal.mjs';
+import { PRICE_QUESTION, terminalChecks } from '../eval/acquisition/campaign/terminal.mjs';
 import { buildConversation } from '../eval/acquisition/campaign/report.mjs';
 import { assertSafeExport } from '../eval/dataset-export.mjs';
 import { enqueueOrMergeTriage, positiveSampleDecision, selectGreenAuditSample, formatTriageItem } from './triage.mjs';
@@ -15,7 +17,12 @@ export function ensureAcquisitionSchema(db) {
       id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES acquisition_runs(run_id),
       lead_id TEXT NOT NULL, session_id TEXT NOT NULL, trace_id TEXT UNIQUE NOT NULL,
       evidence_json TEXT NOT NULL, UNIQUE(run_id,lead_id));
+    CREATE TABLE IF NOT EXISTS acquisition_trials(
+      journey_id TEXT PRIMARY KEY REFERENCES acquisition_journeys(id),
+      group_sha TEXT NOT NULL,execution_sha TEXT NOT NULL,passed INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS acquisition_trials_group ON acquisition_trials(group_sha);
   `);
+  ensureDiagnosticSchema(db);
 }
 
 function fail(status, code) { throw Object.assign(new Error(code), { status, code }); }
@@ -85,19 +92,37 @@ function prepare(report) {
       }
       if (!t.executor?.accepted || m.evaluation?.passed !== true || !m.evaluation.checks?.length ||
           m.evaluation.checks.some(c => c.status !== 'passed')) reasons.add('decision_failed');
-      return { eventId:t.decidedEvent, at:t.at, action:m.artifact?.decision?.next_action?.type,
+      // Link business events to the captured harness turn. The simulated
+      // campaign clock and elapsed runtime have different time bases.
+      const execution = {
+        startedEvent:t.startedEvent, threadId:start.payload.threadId, taskId:event.payload.nativeTaskId,
+        turnId:m.execution?.turnId ?? null, inputSha256:start.payload.inputSha256,
+        elapsedMs:Number.isFinite(m.elapsedMs) && m.elapsedMs>=0 ? m.elapsedMs : null,
+        tools:(m.execution?.tools || []).map(tool=>({name:tool.name,status:tool.status})),
+      };
+      return { eventId:t.decidedEvent, at:t.at, execution, action:m.artifact?.decision?.next_action?.type,
         leadStatus:m.artifact?.decision?.lead_status, intents:m.artifact?.decision?.intents,
-        artifactSha256:m.artifact?.sha256, error:m.error?.code || t.executor?.code || null };
+        artifactSha256:m.artifact?.sha256, failed:!t.executor?.accepted || m.evaluation?.passed !== true, error:m.error?.code || t.executor?.code || null };
     });
     if (thread) { requireValid(!threads.has(thread)); threads.add(thread); }
     const conversation = buildConversation(report,id);
+    const failed = new Set(steps.filter(s=>s.failed).map(s=>s.eventId));
+    const messages = new Map(conversation.filter(m=>m.kind==='message').map(m=>[m.id,m.text]));
+    const timeline = events.map(e => ({id:e.id,kind:e.kind,at:e.at,parent:e.parent,hash:e.hash,
+      ...(messages.has(e.id) ? {text:messages.get(e.id)} : {}),
+      ...(e.kind==='agent.decided' ? {action:e.payload.decision?.next_action?.type,leadStatus:e.payload.decision?.lead_status} : {}),
+      ...(failed.has(e.id) ? {failed:true} : {}),
+      ...(e.kind==='customer.message' ? {priceQuestion:e.payload.content===PRICE_QUESTION} : {}),
+      ...(e.kind==='channel.message_sent' ? {type:e.payload.type} : {}),
+      ...(['agent.handoff','agent.stop_contact'].includes(e.kind) ? {channelStatus:e.payload.lead_status} : {}),
+    }));
     const terminal = steps.at(-1);
     const summary = { action:terminal?.action, leadStatus:terminal?.leadStatus,
       handoffNotices:events.filter(e => e.kind === 'channel.message_sent' && e.payload.type === 'handoff_notice').length };
     const input = JSON.stringify({ platform:actor.platform, posts:posts.map(p => p.content), campaign:turns[0]?.model.input.campaign });
     const output = [JSON.stringify(summary), ...conversation.map(row => [row.at,row.source === 'sandbox-template' ? 'system' : row.role,row.delivery,row.text].filter(Boolean).join(' '))].join('\n');
     return { leadId:id, platform:actor.platform, runId:report.runId, agentVersion:report.subject.version,
-      source:'imported-acquisition-simulation', input, output, steps, checks, reasons:[...reasons] };
+      source:'imported-acquisition-simulation', input, output, steps, timeline, checks, reasons:[...reasons] };
   });
 }
 
@@ -113,10 +138,16 @@ function journeys(db, runId, ownerId) {
 
 export function acquisitionReceipt(db, runId, ownerId) {
   const rows = journeys(db, runId, ownerId);
-  return { runId, sha256:rows[0].sha256, journeys:rows.map(row => ({
-    leadId:row.lead_id, traceId:row.trace_id, queueId:row.queue_id, bucket:row.source_bucket,
-    reviewStatus:row.review_status, reasons:JSON.parse(row.evidence_json).reasons
-  })) };
+  const entries = rows.map(row=>{
+    const {attempts,signals,...judgeStability}=diagnosticEvidence(db,row.id);
+    return {
+      leadId:row.lead_id, traceId:row.trace_id, queueId:row.queue_id, bucket:row.source_bucket,
+      reviewStatus:row.review_status, agentStability:agentStability(db,row.id),
+      judgeStability:{...judgeStability,attempts:attempts.length},
+      reasons:[...new Set([...JSON.parse(row.evidence_json).reasons,...signals])]
+    };
+  });
+  return {runId,sha256:rows[0].sha256,journeys:entries};
 }
 
 function enqueue(db,row,reasons,sourceBucket,sampling=null,auditSeed=null) {
@@ -136,6 +167,13 @@ export function importAcquisition(db, raw, ownerId, policy, redactor) {
   const existing = db.prepare('SELECT * FROM acquisition_runs WHERE run_id=?').get(runId);
   if (existing) {
     if (existing.owner_id !== ownerId || existing.sha256 !== sha) fail(409,'ACQUISITION_RUN_CONFLICT');
+    bindReviewSources(db,report,sha,redactor);
+    for (const item of evidence) {
+      // Enrich pre-existing imports only from the same immutable bytes.
+      db.prepare("UPDATE acquisition_journeys SET evidence_json=? WHERE run_id=? AND lead_id=? AND json_type(evidence_json,'$.timeline') IS NULL")
+        .run(JSON.stringify(item),runId,item.leadId);
+    }
+    registerTrials(db,report,evidence);
     return { ...acquisitionReceipt(db,runId,ownerId), duplicate:true };
   }
   db.prepare('INSERT INTO acquisition_runs VALUES(?,?,?,?)').run(runId,ownerId,sha,Date.now());
@@ -151,6 +189,8 @@ export function importAcquisition(db, raw, ownerId, policy, redactor) {
       if (sampling) enqueue(db,row,['stratified_positive_sample'],'stratified_positive_sample',sampling);
     }
   }
+  bindReviewSources(db,report,sha,redactor);
+  registerTrials(db,report,evidence);
   return { ...acquisitionReceipt(db,runId,ownerId), duplicate:false };
 }
 

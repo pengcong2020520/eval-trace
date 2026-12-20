@@ -182,9 +182,9 @@
         </section>
 
         <div class="review-grid">
-          <section class="queue-panel"><div class="section-heading"><h2 data-i18n="review.queueHeading">Review queue</h2><div class="queue-controls"><label class="sr-only" for="queue-sort" data-i18n="review.sortLabel">Queue sort</label><select id="queue-sort" data-testid="queue-sort" class="compact-select"><option value="priority" data-i18n="review.sortPriority" selected>Priority</option><option value="fifo" data-i18n="review.sortFifo">Oldest first</option></select><span id="queue-count" class="pill subtle">0</span></div></div><div id="review-queue"></div></section>
+          <section class="queue-panel"><div class="section-heading"><h2 data-i18n="review.queueHeading">Review queue</h2><div class="queue-controls"><label class="sr-only" for="queue-sort" data-i18n="review.sortLabel">Queue sort</label><select id="queue-sort" data-testid="queue-sort" class="compact-select"><option value="priority" data-i18n="review.sortPriority" selected>Priority</option><option value="fifo" data-i18n="review.sortFifo">Oldest first</option></select><span id="queue-count" class="pill subtle">0</span></div></div><div id="review-progress" hidden></div><div id="review-queue"></div></section>
           <form id="annotation-form" class="annotation-panel">
-            <span class="eyebrow" data-i18n="review.noteEyebrow">REVIEWER'S NOTE</span><h2 id="annotation-title" data-i18n="review.selectItem">Select a review item</h2><pre id="queue-context" class="queue-context"></pre>
+            <span class="eyebrow" data-i18n="review.noteEyebrow">REVIEWER'S NOTE</span><h2 id="annotation-title" data-i18n="review.selectItem">Select a review item</h2><section id="trace-attribution" hidden aria-live="polite"></section><pre id="queue-context" class="queue-context"></pre>
             <label for="review-mode" data-i18n="review.modeLabel">Review mode</label>
             <select id="review-mode">
               <option value="blind" data-i18n="review.modeBlind">Blind exploration — taxonomy hidden</option>

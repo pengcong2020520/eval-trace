@@ -537,6 +537,8 @@ test('Before-vs-After comparison console renders KPI deltas, attention ordering,
     await page.locator('#diagnostics-tab').click();
     const syncedQueueItem = page.locator('#review-queue .queue-item').filter({ hasText: 'ft-05-walkthrough-fix' });
     await expect(syncedQueueItem).toHaveCount(1);
+    await expect(syncedQueueItem).not.toContainText('comparison_needs_work');
+    await page.locator('#review-mode').selectOption('convergent');
     await expect(syncedQueueItem).toContainText('comparison_needs_work');
     await syncedQueueItem.click();
     await expect(page.locator('#queue-context')).toContainText('Walkthrough wording improved');

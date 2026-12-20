@@ -52,6 +52,12 @@ Each accepted request gets a one-based `requestIndex` within its native turn bef
 
 `composition` contains `instructions` and `tools` as `{characters,items}`, plus `input` categories such as `message:user`, `message:assistant` and `function_call_output` with the same counts. Characters measure the string instructions or serialized JSON request component. Tool entries count top-level definitions. Unknown input types and roles become `other`; their values never become keys. The Tap does not persist request text, tool definitions, tool results or credentials in this receipt.
 
+## Choose the evidence source
+
+Native and external runs can send redacted OTLP/HTTP JSON spans through the project's [observability bridge](../../app/observability/bridge.mjs). An optional [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) can forward them to [Langfuse](https://langfuse.com/docs/observability/overview). Check [receiver configuration](env-and-config.md) and delivery counters before claiming successful ingestion.
+
+The [acquisition simulation](acquisition-campaign.md) has its own causal event ledger. An imported journey's local trace ID correlates the review task with agent decisions, channel receipts and diagnoses. It does not imply a matching remote trace or provider-internal span.
+
 ## Redaction and export
 
 Implementations: [redaction.mjs](../../app/observability/redaction.mjs) and [bridge.mjs](../../app/observability/bridge.mjs).
