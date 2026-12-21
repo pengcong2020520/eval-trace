@@ -36,7 +36,9 @@ test('scoped experiment import, comparison and trace drilldown never promote cli
     const ingestion=api(baseUrl,(await admin('/keys',{name:'ci',scopes:['experiments:write']})).secret);
     await ingestion(route,undefined,403); await ingestion(route,{action:'run'},403);
     const sample=(id,pass=true,input=id)=>({id,input,pass,output:id+' output',elapsedMs:419,totalTokens:100,costAmount:1,costCurrency:'CNY'});
-    const baseline={cases:[sample('1'),sample('2',false),sample('3'),sample('4',false),sample('5')]};
+    await admin('/traces',{traceId:'original',spanId:'source',input:'5',output:'5 output'});
+    const baseline={cases:[sample('1'),sample('2',false),sample('3'),sample('4',false),
+      {...sample('5'),traceId:'original',traceIds:['missing','original']}]};
     const candidate={cases:[sample('1',false),sample('2'),sample('3',true,'changed'),sample('4',false),
       {id:'5',input:'5',trials:[sample('5'),{...sample('5',false),disagreement:true}]}]};
     await ingestion(route,{baseline,candidate:{cases:[{}]}},400);
@@ -53,6 +55,10 @@ test('scoped experiment import, comparison and trace drilldown never promote cli
     assert.equal(comparison.statistics.binary.status,'UNDERPOWERED');
     assert.equal(comparison.candidate.summary.samples,6);
     const detail=await admin(route+'/compare/case'+q+'&itemKey=5');
+    assert.deepEqual(detail.baseline[0].sourceTraceIds,['original']);
+    const readKey=api(baseUrl,(await admin('/keys',{name:'reports',scopes:['read']})).secret);
+    const limited=await readKey(route+'/compare/case'+q+'&itemKey=5');
+    assert.equal(limited.baseline[0].sourceTraceIds,undefined);
     assert.equal(detail.candidate.length,2);
     const trace=await admin('/traces/'+detail.candidate[1].traceId);
     assert.equal(trace.output,'5 output');assert.equal(trace.pinned,1);

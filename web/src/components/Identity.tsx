@@ -24,6 +24,7 @@ export function EvidenceBadge({source}:{source?:string|null}) {
     'live-model':['good',t('真实模型','Live model')],
     'external-agent':['info',t('外部上报','External')],
     'quality-gate':['purple',t('质量门禁','Gate')],
+    'application-boundary-contract':['neutral',t('应用边界测试','Boundary tests')],
     'legacy-job':['neutral',t('历史任务','Archive')],
     'simulation':['purple',t('模拟对话','Simulation')],
     'diagnostic_only':['info',t('仅供诊断','Diagnostic')],
