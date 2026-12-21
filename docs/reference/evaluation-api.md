@@ -4,6 +4,8 @@ Use the paths below under `/api/v1`. Sign in as an administrator and pass the se
 
 ## Save a case
 
+In the console, open **Datasets** and create a draft. In replay mode, **New case → Use runnable replay example** fills in the prompt, attachment and two contrasting responses. Give the case a key. Confirm the rule catches the original and accepts the correction, save it and choose **Publish snapshot**. The version selector switches between the editable draft and its read-only snapshots.
+
 1. Send `POST /datasets` with `{"name":"Answer quality","kind":"regression"}`. Other kinds are `capability`, `calibration` and `mixed`.
 2. Send `POST /datasets/:id/items/from-trace` with a `traceId` and optional `spanId`. This pins the trace and copies the observed input and output.
 3. Edit a draft with `PATCH /datasets/:id/items/:itemId`. Supply `expected.failedOutput`, `expected.correctedOutput` and [executable assertions](evaluation-artifacts.md). Send the same fields to `POST /datasets/:id/items/verify` to check that the original fails and the correction passes.
@@ -12,6 +14,8 @@ Use the paths below under `/api/v1`. Sign in as an administrator and pass the se
 Use `GET /datasets/:id` for versions. Filter `GET /datasets/:id/items` by `versionId`, `split`, `q`, `offset` and `limit`. Add or delete drafts through `POST /datasets/:id/items` or `DELETE /datasets/:id/items/:itemId`. Import up to 1,000 rows as an `items` array or a JSONL `content` string at `POST /datasets/:id/import`. Download `GET /datasets/:id/export?format=jsonl&versionId=…` for a reproducible snapshot. JSON is the default.
 
 ## Run and compare
+
+Start from a snapshot with **Run experiment**. To compare two completed runs, select **Set baseline** on one and **Compare** on the other. The case drawer shows aligned assertions and output changes. **View spans** opens the recorded trial. Administrators also get **Original trace** links when the contributing traces still exist locally.
 
 Send `POST /experiments` with the frozen `versionId`, `action` set to `run`, optional `variant`, `repeat` and `k`. A run uses fresh accounts, up to 20 repeats, at most 200 trials and one active job. Native runs require independently reviewed cases. Query `GET /experiments/:id` until the status changes. CLI reports and imports use the same result store.
 

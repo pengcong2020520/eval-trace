@@ -13,6 +13,8 @@ import { Logo } from './Identity';
 import TracesPage from '../pages/TracesPage';
 
 const Sandbox=lazy(()=>import('../pages/SandboxPage'));
+const Datasets=lazy(()=>import('../pages/DatasetsPage'));
+const Experiments=lazy(()=>import('../pages/ExperimentsPage'));
 const Settings=lazy(()=>import('./SettingsModal'));
 const icons={traces:RouteIcon,datasets:Database,experiments:FlaskConical,review:ClipboardCheck,rollout:Gauge,sandbox:SquareTerminal};
 const primary:Route[]=['traces','datasets','experiments','review','rollout'];
@@ -108,6 +110,8 @@ export default function AppShell() {
         <Suspense fallback={<Busy/>}>
           {current==='traces'?<TracesPage openSettings={()=>setSettings(true)}/>:
             current==='sandbox'?<Sandbox/>:
+            current==='datasets'?<Datasets/>:
+            current==='experiments'?<Experiments/>:
               <div className="card"><Empty title={labels[current]} detail={t('可在现有控制台继续处理。','Continue in the existing console.')}>
                 <a className="button primary" href={current==='review'?'/review?legacy=1':'/?legacy=1#eval'}>
                   {t('打开控制台','Open console')}</a>

@@ -1,0 +1,20 @@
+.comparison { gap:16px; }
+.comparison summary { cursor:pointer; font-size:13px; color:var(--teal); margin-bottom:8px; }
+.comparison td { overflow-wrap:anywhere; }
+.arms, .line { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.arms { gap:10px; }
+.arms>div { display:flex; flex-direction:column; gap:5px; background:var(--soft); padding:12px; align-items:flex-start; border-radius:8px; overflow-wrap:anywhere; }
+.arms>div>div { width:100%; }
+.diff { border:1px solid var(--rule); border-radius:8px; overflow:auto; max-height:60dvh; }
+.line pre { padding:5px 10px 5px 37px; font-size:12px; line-height:1.75; min-height:30px; position:relative; }
+.line pre+pre { border-left:1px solid var(--rule); }
+.line pre>span { position:absolute; left:3px; width:27px; text-align:right; color:var(--muted); font-size:10px; user-select:none; }
+.line:not([data-kind=same]) pre:first-child[data-present=true] { background:var(--negative-bg); }
+.line:not([data-kind=same]) pre+pre[data-present=true] { background:var(--positive-bg); }
+.fold { display:block; padding:7px; background:var(--soft); font-size:12px; width:100%; color:var(--teal); }
+.fold:hover { background:var(--wash); }
+@media (max-width:540px) {
+  .line pre { font-size:11px; padding:5px; }
+  .line pre>span { display:none; }
+  .arms>div { padding:9px; }
+}

@@ -18,13 +18,24 @@ function completed(db,id) {
   if (run.status !== 'completed') reject(409,'EXPERIMENT_NOT_COMPLETE');
   return publicRun(run);
 }
-function comparison(db,params,detail) {
+function comparison(db,params,detail,user) {
   const a=completed(db,params.get('baseline')),b=completed(db,params.get('candidate'));
   if (a.id===b.id) reject(400,'SAME_EXPERIMENT');
   if (detail) {
     const itemKey=textField(params.get('itemKey') ?? params.get('caseId'),160);
     const baseline=loadTrials(db,a.id,itemKey,true),candidate=loadTrials(db,b.id,itemKey,true);
     if (!baseline.length && !candidate.length) reject(404,'ITEM_NOT_FOUND');
+    // Imported IDs are claims, not necessarily addressable in this installation.
+    // Resolve links only for admins. Read keys cannot use this endpoint to probe runtime traces.
+    if (user?.role==='admin') {
+      const trials=[...baseline,...candidate];
+      const refs=trial=>[...new Set([trial.result?.reportedTraceId??trial.result?.traceId,
+        ...(Array.isArray(trial.result?.traceIds)?trial.result.traceIds:[])])]
+        .filter(id=>typeof id==='string' && id && id!==trial.traceId);
+      const ids=new Set(db.prepare('SELECT trace_id FROM traces WHERE trace_id IN (SELECT value FROM json_each(?))')
+        .all(json(trials.flatMap(refs))).map(row=>row.trace_id));
+      for (const trial of trials) trial.sourceTraceIds=refs(trial).filter(id=>ids.has(id));
+    }
     return {itemKey,baseline,candidate};
   }
   const left=loadTrials(db,a.id),right=loadTrials(db,b.id);
@@ -171,7 +182,7 @@ export function createExperiments({db,provider,baseUrl,rollout,jobs,redactor,eva
       return result;
     }
     if (route==='GET /api/v1/experiments/compare') return comparison(db,params,false);
-    if (route==='GET /api/v1/experiments/compare/case') return comparison(db,params,true);
+    if (route==='GET /api/v1/experiments/compare/case') return comparison(db,params,true,user);
     if (route==='GET /api/v1/experiments/pareto') {
       return {live:jobs?.list().pareto ?? {available:false},diagnostic:diagnosticFrontiers(db)};
     }

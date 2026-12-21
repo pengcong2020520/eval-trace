@@ -25,6 +25,11 @@ export function message(error: unknown, t: Translate): string {
 }
 
 const reasons: Record<string, [string,string]> = {
+  INVALID_JSON: ['JSON 格式错误，请检查引号和括号。','Invalid JSON. Check quotes and brackets.'],
+  INVALID_ASSERTIONS: ['断言需要使用支持的规则和正确的参数。','Use supported assertion rules and valid arguments.'],
+  INPUT_TEXT_REQUIRED: ['每条输入需要有文字或消息内容。','Give each input a prompt or a user message.'],
+  INVALID_SPLIT: ['请选择训练、开发、测试、回归或能力划分。','Select a valid data split.'],
+  EXPERIMENT_FAILED: ['实验未完成，请核对输入和运行环境。','Experiment failed. Check the inputs and runtime.'],
   HASH_MISMATCH: ['文件内容与校验值不一致，已停止操作。','Hash verification failed. Operation stopped.'],
   FILE_CONFLICT: ['同名文件的内容不同，请更换文件名。','A file with different contents exists. Change the name.'],
   PREVIEW_EXPIRED: ['预览已失效，请重新校验。','This preview expired. Verify it again.'],
