@@ -18,12 +18,17 @@ const pricing = { inputPerMillion: 3, cachedInputPerMillion: 0.3, outputPerMilli
 const fixtureObservability = (...secrets) => createObservability({ secrets: ['fixture-parent-key-no-real-credential', ...secrets] });
 async function setup(t, options = {}) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-native-'));
-  const gateway = await nativeGateway(options.gateway);
-  const provider = createNativeProvider({ dataDir, upstreamBaseUrl: gateway.url, gatewayApiKey: 'fixture-parent-key-no-real-credential', model: 'native-fixture-model', usageSource: 'native-protocol-fixture', pricing, timeoutMs: 15000, ...options.provider });
+  let gateway,provider;
+  // The binary version probe can reject before the provider is constructed.
   t.after(async () => {
-    await provider.close(); await gateway.close();
-    await rm(dataDir, { recursive: true, force: true });
+    try { await provider?.close(); }
+    finally {
+      try { await gateway?.close(); }
+      finally { await rm(dataDir, { recursive: true, force: true }); }
+    }
   });
+  gateway = await nativeGateway(options.gateway);
+  provider = createNativeProvider({ dataDir, upstreamBaseUrl: gateway.url, gatewayApiKey: 'fixture-parent-key-no-real-credential', model: 'native-fixture-model', usageSource: 'native-protocol-fixture', pricing, timeoutMs: 15000, ...options.provider });
   return { provider, gateway, dataDir };
 }
 const input = (ownerId, threadId = 'thread-1', extra = {}) => ({ ownerId, threadId, taskId: 'task-1', prompt: `OWNER_MARKER_${ownerId}`, step: 'outline', revision: '', attachments: [], ...extra });

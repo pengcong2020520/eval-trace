@@ -25,11 +25,27 @@
     "eval:calibrate": "node --env-file-if-exists=.env app/scripts/eval-calibrate.mjs",
     "eval:compare": "node --env-file-if-exists=.env app/scripts/eval-compare.mjs",
     "verify": "npm run check && npm test && npm run smoke && npm run test:e2e && npm run eval:offline && npm run eval:meta && npm run docs:check && npm run test:deploy",
-    "observability:prepare": "node scripts/prepare-observability.mjs"
+    "observability:prepare": "node scripts/prepare-observability.mjs",
+    "dev:web": "vite --config web/vite.config.ts",
+    "build:web": "tsc -p web && vite build --config web/vite.config.ts && node scripts/check-web.mjs",
+    "pretest:browser": "npm run build:web",
+    "pretest:deploy": "npm run build:web",
+    "pretest:e2e": "npm run build:web",
+    "prestart": "node scripts/ensure-web.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
-    "ajv": "8.20.0"
+    "@tanstack/react-virtual": "3.15.4",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "4.7.0",
+    "ajv": "8.20.0",
+    "lucide-react": "1.94.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3",
+    "vite": "6.4.6"
   },
   "dependencies": {
     "@openai/codex": "0.154.0"

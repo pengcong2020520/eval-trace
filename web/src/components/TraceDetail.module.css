@@ -1,0 +1,41 @@
+.detail { height:100%; min-width:0; display:flex; flex-direction:column; background:var(--paper); container-type:inline-size; overflow:hidden; }
+.detail[data-embedded=true] { min-height:65dvh; height:auto; }
+.top { padding:10px 20px 0; background:var(--paper); flex-shrink:0; }
+.head, .tools { gap:7px; }
+.head strong { font-size:15px; }
+.head > span { max-width:32%; }
+.right { display:flex; margin-right:-8px; }
+.tools { display:flex; align-items:center; flex-wrap:wrap; margin:7px 0 4px; }
+.body { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:16px 20px 24px; }
+.summary { display:flex; align-items:center; flex-wrap:wrap; gap:5px 16px; font-size:12px; color:var(--muted); margin:0 0 12px; overflow-wrap:anywhere; }
+.datasets, .tags { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-bottom:12px; }
+.datasets a { max-width:100%; overflow-wrap:anywhere; }
+.tags { margin:20px 0 0; }
+.insight { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:center; gap:9px; color:var(--teal); margin-bottom:18px; padding:0 0 14px; border-bottom:1px solid var(--rule); }
+.insight button { display:flex; align-items:center; white-space:nowrap; min-width:0; max-width:100%; gap:5px; font-size:12px; }
+.insight strong { color:inherit; max-width:11em; }
+.insight button:hover { text-decoration:underline; }
+.raw { font-size:12px; color:var(--muted); margin-top:24px; border-top:1px solid var(--rule); }
+.raw summary { padding:12px 0; cursor:pointer; }
+.pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
+.pair>div { min-width:0; container-type:inline-size; }
+.pair>div>div:first-child { margin-bottom:14px; }
+.pair>div+div { border-left:1px solid var(--rule); padding-left:20px; }
+@container (max-width:690px) {
+  .pair { grid-template-columns:minmax(0,1fr); }
+  .pair>div+div { padding:20px 0 0; border-top:1px solid var(--rule); border-left:0; }
+}
+@container (max-width:460px) {
+  .top { padding:8px 13px 0; }
+  .tools { gap:5px; }
+  .tools button { padding:5px 7px; gap:4px; }
+  .body { padding:13px 13px 20px; }
+  .head strong { font-size:14px; }
+  .summary { gap:4px 10px; }
+  .detail[data-embedded=true] .body { padding:12px 1px; }
+  .detail[data-embedded=true] .top { padding:0; }
+}
+@container (max-width:360px) {
+  .tools button svg { display:none; }
+  .head > span:last-child { display:none; }
+}

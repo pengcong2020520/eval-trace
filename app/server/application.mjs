@@ -48,6 +48,7 @@ import { mkdir, readFile, writeFile, lstat, readdir, realpath, rm } from 'node:f
 import { mkdirSync } from 'node:fs';
 import { createCore } from '../core/api.mjs';
 import { importLegacyRun } from '../core/legacy.mjs';
+import { serveConsole } from './console-assets.mjs';
 import { backupBeforeUpgrade } from '../core/migration.mjs';
 import { storeTurn } from '../core/trace-store.mjs';
 import path from 'node:path';
@@ -253,7 +254,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     const steps = workflowStepsFor(task);
     const stepConfig = steps[task.step_index] || steps.at(-1);
     return { id: task.id, taskId: task.id, threadId: task.session_id, status: task.status, stepIndex: task.step_index, stepId: stepConfig.id, totalSteps: steps.length, reviseCount: task.revise_count,
-      partialReply:q('SELECT text FROM task_streams WHERE owner_id=? AND task_id=?',task.owner_id,task.id)?.text || '',partialTurnId:q('SELECT turn_id FROM task_streams WHERE owner_id=? AND task_id=?',task.owner_id,task.id)?.turn_id || null,text: task.prompt, revision: task.revision, proposal:parse(task.proposal_json), createdAt: task.created_ms, updatedAt: task.updated_ms, error: parse(task.error_json), ...publicResult(task.result_json) };
+      partialReply:q('SELECT text FROM task_streams WHERE owner_id=? AND task_id=?',task.owner_id,task.id)?.text || '',partialTurnId:q('SELECT turn_id FROM task_streams WHERE owner_id=? AND task_id=?',task.owner_id,task.id)?.turn_id || null,text: task.prompt, revision: task.revision, proposal:parse(task.proposal_json), createdAt: task.created_ms, updatedAt: task.updated_ms, error: parse(task.error_json), ...publicResult(task.result_json), prompt: task.prompt };
   }
   function state(session) {
     const turns = all('SELECT * FROM turns WHERE session_id=? AND owner_id=? ORDER BY created_ms,rowid', session.id, session.owner_id).map((turn) => ({
@@ -523,6 +524,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
+    if (url.searchParams.get('legacy')!=='1' && await serveConsole(req,res,url)) return;
     if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/demo-login.js','/review','/review.js','/review.css'].includes(url.pathname)) {
       const filename = url.pathname === '/review' ? 'review.html' : url.pathname==='/' ? 'index.html' : url.pathname.slice(1);
       try {

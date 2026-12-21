@@ -23,6 +23,20 @@ try {
   await run('node', ['--input-type=module','-e',`import {evaluateL1Assertions as check} from './app/eval/l1-assertions.mjs';
     if (!check({jsonSchema:{type:'object'}},{job:{status:'completed'},replyText:'{}'}).pass) process.exit(1)`], directory);
   await run('node', ['scripts/smoke.mjs'], directory);
+  await run('node', ['--input-type=module','-e',`
+    import { withApplication } from './scripts/test-helpers.mjs';
+    import assert from 'node:assert/strict';
+    await withApplication(async({baseUrl})=>{
+      const shell=await fetch(baseUrl+'/traces?trace=example',{headers:{Accept:'text/html'}});
+      assert.equal(shell.status,200);
+      assert.ok(shell.headers.get('content-security-policy').includes("script-src 'self'"));
+      const body=await shell.text();
+      const urls=[...body.matchAll(/(?:src|href)="(\\/assets\\/[^"]+)"/g)].map(m=>m[1]);
+      assert.ok(urls.length>=2);
+      for (const url of urls) assert.equal((await fetch(baseUrl+url)).status,200);
+      const api=await fetch(baseUrl+'/traces');
+      assert.equal(api.status,401);
+    });`], directory);
   await run('tar', ['-czf', artifact, '-C', directory, '.']);
   console.log('DEPLOYMENT PASS: packaged application boots and completes replay workflow');
 } finally { await rm(directory, { recursive: true, force: true }); }

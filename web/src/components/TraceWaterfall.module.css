@@ -1,0 +1,27 @@
+.tree { border:1px solid var(--rule); border-radius:8px; overflow:auto; max-height:min(34dvh,314px); flex-shrink:0; }
+.nodeRow { display:flex; align-items:center; gap:0; border-bottom:1px solid var(--rule); padding:0 10px 0 2px; min-height:32px; }
+.nodeRow:last-child { border-bottom:0; }
+.nodeRow:hover { background:var(--hover); }
+.nodeRow[data-active=true] { background:var(--selected); color:var(--teal); box-shadow:inset 3px 0 0 var(--teal); }
+.nodeRow .toggle, .indent { width:20px; flex-shrink:0; height:28px; }
+.item { flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1.3fr) minmax(30px,1fr) 63px; align-items:center; gap:5px; font-size:12px; text-align:left; height:33px; }
+.item:focus-visible { outline-offset:-2px; }
+.nodeName { display:flex; align-items:center; gap:7px; min-width:0; }
+.indicator,.legend i { width:7px; height:7px; border-radius:2px; background:#acbdc9; flex-shrink:0; }
+.item[data-kind=generation] .indicator { background:var(--teal-mid); }
+.item[data-kind=retrieval] .indicator { background:var(--purple); }
+.item[data-kind=agent] .indicator { background:var(--blue); }
+.item .nodeName .indicator[data-failed=true] { background:var(--negative); }
+.legend { display:flex; align-items:center; gap:4px; font-size:11px; color:var(--muted); }
+.legend i { margin-left:6px; width:12px; }
+.legend i:first-child { background:var(--teal-light); }
+.legend i:nth-child(2) { background:var(--teal); }
+.line { min-width:0; }
+.time { text-align:right; font-size:11px; }
+.missing { font-size:11px; color:var(--muted); }
+.node { display:flex; flex-direction:column; gap:8px; margin-top:5px; min-width:0; }
+.metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(95px,1fr)); gap:5px; background:var(--soft); border-radius:7px; padding:10px 13px; }
+.metrics b { display:block; font-size:13px; }
+.meta { border-top:1px solid var(--rule); margin-top:6px; }
+.meta summary { padding:10px 0; cursor:pointer; font-size:13px; color:var(--muted); }
+@media (max-width:500px) { .nodeRow { padding-right:4px; } .item { grid-template-columns:minmax(0,1.5fr) minmax(24px,1fr) 52px; gap:3px; } }
