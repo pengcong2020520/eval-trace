@@ -14,15 +14,22 @@ function list({db,url,user}) {
     AND NOT EXISTS(SELECT 1 FROM review_decisions p WHERE p.queue_id=q.id AND p.status='confirmed' AND p.updated_ms>?)`;
   const args=[user.id,Date.now()-undoWindow];
   const total=db.prepare('SELECT count(*) n '+from).get(...args).n;
-  const items=db.prepare(`SELECT q.id,q.kind,d.id IS NOT NULL has_draft ${from} ORDER BY q.priority DESC,q.created_ms,q.id LIMIT ? OFFSET ?`)
+  // The selector may show a short excerpt of the same visible user message.
+  // Never send a trace preview, a rating, an assistant response or a reason.
+  const items=db.prepare(`SELECT q.id,q.kind,d.id IS NOT NULL has_draft,
+    (SELECT substr(json_extract(m.value,'$.content'),1,80)
+      FROM json_each(q.material_json,'$.messages') m
+      WHERE json_extract(m.value,'$.role')='user' ORDER BY m.key DESC LIMIT 1) prompt
+    ${from} ORDER BY q.priority DESC,q.created_ms,q.id LIMIT ? OFFSET ?`)
     .all(...args,limit,offset).map(decode);
   const completed=db.prepare("SELECT count(*) n FROM review_decisions WHERE reviewer_id=? AND status='confirmed'").get(user.id).n;
   const categories=taxonomy(db).items.filter(item=>!item.mergedInto).map(({id,name,description})=>({id,name,description}));
   return {items,limit,offset,total,completed,categories};
 }
 
-function checkFields(db,payload,fields,final) {
+function checkFields(db,payload,fields,action) {
   requireValue(isObject(fields),'INVALID_REVIEW');
+  const final=action==='submit';
   const limits={note:4000,correctedOutput:16000,phrase:2000,failureId:16,check:20,quote:3000};
   for (const [key,value] of Object.entries(fields)) {
     if (key==='verdict') {
@@ -30,17 +37,17 @@ function checkFields(db,payload,fields,final) {
     } else requireValue(Object.hasOwn(limits,key) && typeof value==='string' && value.length<=limits[key],'INVALID_REVIEW');
   }
   if (fields.quote && !payload.outputs.some(s=>s.includes(fields.quote))) reject(422,'QUOTE_NOT_FOUND');
-  if (!final) return;
+  if (action==='draft') return;
   requireValue(!!fields.verdict,'VERDICT_REQUIRED');
-  textField(fields.note,4000);
+  if (final) textField(fields.note,4000);
   if (payload.independent || fields.verdict!=='fail') return;
-  requireValue(activeFailure(db,fields.failureId),'PRIMARY_FAILURE_REQUIRED');
+  if (final) requireValue(activeFailure(db,fields.failureId),'PRIMARY_FAILURE_REQUIRED');
   const key={include:'mustInclude',exclude:'mustExclude',once:'atMostOnce'}[fields.check];
   requireValue(typeof key==='string','INVALID_REVIEW_CHECK');
   const assertions={[key]:[textField(fields.phrase,2000)]};
   const correctedOutput=textField(fields.correctedOutput,16000);
   const tdd=verifyItem({failedOutput:payload.outputs[0],correctedOutput,assertions});
-  if (!tdd.passed) reject(422,tdd.reasonCode ?? 'TDD_FAILED');
+  if (final && !tdd.passed) reject(422,tdd.reasonCode ?? 'TDD_FAILED');
   return {assertions,tdd};
 }
 
@@ -83,11 +90,14 @@ function decide(context,queueId,body,action) {
   const {payload,row,previous,primary,material}=loadReview(context,queueId);
   const {binding,revision,fields}=body;
   if (payload.binding!==binding || payload.revision!==revision) reject(409,'STALE_REVIEW');
-  const final=action!=='draft';
-  const verified=checkFields(db,payload,fields,final);
+  const final=action==='submit';
+  const verified=checkFields(db,payload,fields,action);
   if (action==='verify') return {tdd:verified?.tdd ?? null};
   const id=previous?.id ?? randomUUID(), role=primary?'independent':'primary';
-  const now=Date.now(),data={binding,revision:revision+1,fields};
+  // Switching a draft from fail to pass must not retain a hidden correction
+  // or category in confirmed evidence. Independent decisions are blind too.
+  const confirmed=final && !verified ? {verdict:fields.verdict,note:fields.note,...(fields.quote?{quote:fields.quote}:{})}:fields;
+  const now=Date.now(),data={binding,revision:revision+1,fields:confirmed};
   const failureId=fields.verdict==='fail' && !primary && final ? fields.failureId : null;
   if (final && role==='primary' && row.kind==='single') Object.assign(data,promote(db,row,material,fields,id,verified));
   db.prepare(`INSERT INTO review_decisions(id,queue_id,reviewer_id,role,status,verdict,failure_id,data_json,created_ms,updated_ms)
@@ -137,8 +147,11 @@ function results({db,url}) {
   const filter=" FROM review_decisions d JOIN review_queue q ON q.id=d.queue_id WHERE d.status='confirmed'";
   const total=db.prepare('SELECT count(*) n'+filter).get().n;
   const items=db.prepare(`SELECT d.*,q.trace_id,q.other_trace_id,q.kind,q.status review_status,
-    q.material_json,coalesce(f.merged_into,f.id) effective_failure_id FROM review_decisions d
+    q.material_json,coalesce(f.merged_into,f.id) effective_failure_id,
+    r.dataset_id regression_set,c.dataset_id calibration_set FROM review_decisions d
     JOIN review_queue q ON q.id=d.queue_id LEFT JOIN failure_taxonomy f ON f.id=d.failure_id
+    LEFT JOIN dataset_items r ON r.id=json_extract(d.data_json,'$.regressionId')
+    LEFT JOIN dataset_items c ON c.id=json_extract(d.data_json,'$.calibrationId')
     WHERE d.status='confirmed' ORDER BY d.updated_ms DESC LIMIT ? OFFSET ?`).all(limit,offset).map(decode);
   return {items,total,limit,offset,saturation:taxonomy(db).saturation};
 }

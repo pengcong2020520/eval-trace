@@ -29,7 +29,10 @@ test('blind roles only see source chat, partial drafts are isolated, immutable r
       const queued=await admin(path,{traceId:example.traceId});
       const item=path+'/'+queued.id;
       assert.equal((await admin(path,{traceId:example.traceId})).duplicate,true);
-      assert.equal((await review(path)).total,1);
+      const listing=await review(path);
+      assert.equal(listing.total,1);
+      assert.equal(listing.items[0].prompt,'When?');
+      assert.doesNotMatch(JSON.stringify(listing),/hidden-|tomorrow|gold|verdict/i);
       const old=await admin(item);
       const material=await review(item);
       assert.deepEqual(material.messages,[{role:'user',content:'When?'}]);
@@ -43,6 +46,11 @@ test('blind roles only see source chat, partial drafts are isolated, immutable r
       assert.equal((await admin(item)).draft,null);
       const next=await review(item);
       assert.deepEqual(next.draft,wrong);
+      const preview=await review(item+'/verify',envelope(next,{verdict:'fail',check:'include',phrase:'tomorrow',correctedOutput:'May 12'}));
+      assert.equal(preview.tdd.passed,false);
+      assert.equal(preview.tdd.red.pass,true);
+      assert.equal((await review(item)).revision,next.revision);
+      assert.equal((await admin('/review/results')).total,0);
       await review(item+'/submit',envelope(material,wrong),409);
       await review(item+'/submit',envelope(next,{...wrong,phrase:'tomorrow'}),422);
       await review(item+'/submit',envelope(next,{...wrong,quote:'made up'}),422);
@@ -59,6 +67,9 @@ test('blind roles only see source chat, partial drafts are isolated, immutable r
       const regression=(await admin(set+'/items')).items[0];
       assert.equal(regression.tddStatus,'verified_red_green');
       assert.equal(regression.status,'reviewed');
+      const result=(await admin('/review/results')).items[0];
+      assert.equal(result.regressionSet,sets.find(d=>d.kind==='regression').id);
+      assert.equal(result.calibrationSet,sets.find(d=>d.kind==='calibration').id);
       await admin(set+'/versions',{},409);
       await admin(set+'/items/'+regression.id,{},409,'DELETE');
       assert.equal((await admin('/review/results')).saturation.totalConvergentReviews,1);

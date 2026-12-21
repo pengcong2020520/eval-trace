@@ -1,14 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { createServer } from 'node:http';
+import { withJudgeFixture } from './judge-protocol.mjs';
 import { setTimeout as tick } from 'node:timers/promises';
-import { DatabaseSync } from 'node:sqlite';
 import { login, request, withApplication } from '../scripts/test-helpers.mjs';
-import { createApplication } from '../app/server/application.mjs';
-import { createReplayProvider } from '../app/runtime/replay-provider.mjs';
 import { agreementStats, calibrateJudge, validateCalibrationArtifact } from '../app/eval/calibration.mjs';
 import { exampleRubric, exampleJudge, calibrationFixtureRecords } from '../app/eval/examples.mjs';
 import { digest } from '../app/eval/validation.mjs';
@@ -50,6 +44,14 @@ test('server recomputes disagreement cells, forbids test aliases and rejects bro
     const held=await admin(items,{input:{text:'  First   question  '},split:'test',expected:label});
     const alias=await admin(items,{input:'first question',split:'dev',expected:label});
     const train=await admin(items,{input:'second question',split:'train',expected:label});
+    const examples=route+'/examples';
+    await admin(examples+'?split=test',undefined,400);
+    const devPage=await admin(examples);
+    assert.equal(devPage.total,1);
+    assert.equal(devPage.items[0].blocked,'TEST_LEAKAGE');
+    assert.equal(devPage.items[0].output,undefined);
+    assert.equal((await admin(examples+'?split=train&q=second')).items[0].id,train.id);
+    assert.equal((await admin(examples+'?split=train&q=missing')).total,0);
     await admin(route,{...spec,fewShotIds:[held.id]},400);
     await admin(route,{...spec,fewShotIds:[alias.id]},409);
     await admin(route,{...spec,apiKey:'forbidden'},400);
@@ -76,87 +78,35 @@ test('server recomputes disagreement cells, forbids test aliases and rejects bro
 
 // Protocol-only double, isolated database and fake credentials. No actual
 // model, human labels or production admission evidence are created here.
-test('bounded server judging binds independent labels to immutable versions and exposes separate L2 prerequisites',async t=>{
-  const dataDir=await mkdtemp(join(tmpdir(),'alignment-protocol-'));
-  const calls=[];
-  let first,release;
-  const blocked=new Promise(resolve=>{release=resolve;});
-  const started=new Promise(resolve=>{first=resolve;});
-  const server=createServer(async(req,res)=>{
-    let bytes='';
-    for await(const chunk of req) bytes+=chunk;
-    const prompt=JSON.parse(JSON.parse(bytes).messages[0].content);
-    const number=calls.push({prompt,authorization:req.headers.authorization});
-    if (number===1) { first();await blocked; }
-    const verdict=output=>({pass:output.startsWith('accepted'),evidenceQuotes:[output]});
-    const content=JSON.stringify({A:verdict(prompt.A),B:verdict(prompt.B)});
-    res.writeHead(200,{'content-type':'application/json'});
-    res.end(JSON.stringify({id:'protocol-'+number,model:'fixture',system_fingerprint:'r1',choices:[{message:{content}}]}));
+test('bounded server judging binds independent labels to immutable versions and exposes separate L2 prerequisites',async()=>{
+  await withJudgeFixture(async({admin,version,db,calls,started,release,env})=>{
+    const item=await admin(route,spec);
+    const path=route+'/'+item.id;
+    const body={revision:1,versionId:version.id,split:'test'};
+    const run=await admin(path+'/calibrate',body);
+    assert.equal(run.status,'running');
+    await Promise.race([started,tick(2000,undefined,{ref:false})]);
+    await admin(path+'/calibrate',body,409);
+    release();
+    let result;
+    const deadline=Date.now()+15000;
+    do { await tick(25);result=await admin(path); } while(result.task.status==='running' && Date.now()<deadline);
+    assert.equal(result.task.status,'completed',JSON.stringify(result.task));
+    assert.equal(calls.length,100);
+    assert.ok(calls.every(call=>call.authorization==='Bearer '+env.EVAL_JUDGE_API_KEY));
+    assert.ok(!JSON.stringify(calls.map(c=>c.prompt)).includes('private-label-note'));
+    const summary=result.calibrations[0];
+    assert.equal(summary.cohenKappa,1);assert.equal(summary.passed,1);
+    const cleared=await admin(path+'/publish',{revision:1,calibrationId:summary.id});
+    assert.equal(cleared.available,true);
+    const gates=await admin('/experiments/gates');
+    assert.equal(gates.calibration.available,true);
+    assert.equal(gates.capabilities.L2.available,false);
+    assert.ok(!gates.capabilities.L2.reasonCodes.includes('HUMAN_CALIBRATION_REQUIRED'));
+    assert.ok(gates.capabilities.L2.reasonCodes.includes('LIVE_BASELINE_REQUIRED'));
+    assert.equal(db.prepare("SELECT count(*) n FROM scores WHERE source='judge'").get().n,50);
+    assert.equal(db.prepare('SELECT count(*) n FROM calibrations WHERE instr(report_json,?)>0').get(env.EVAL_JUDGE_API_KEY).n,0);
+    await admin(path,{revision:1,rubric:'Changed'},200,'PATCH');
+    assert.equal((await admin('/experiments/gates')).calibration.available,false);
   });
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const env={EVAL_JUDGE_URL:'http://127.0.0.1:'+server.address().port,EVAL_JUDGE_MODEL:'fixture',
-    EVAL_JUDGE_MODEL_REVISION:'r1',EVAL_JUDGE_API_KEY:'ephemeral-judge-test-value'};
-  const previous={...process.env};
-  Object.assign(process.env,env);
-  let app,db;
-  t.after(async()=>{
-    release();await app?.close();db?.close();
-    await new Promise(resolve=>server.close(resolve));
-    for (const key of Object.keys(env)) { if (previous[key]==null) delete process.env[key];else process.env[key]=previous[key]; }
-    await rm(dataDir,{recursive:true,force:true});
-  });
-  const accounts=['admin','reviewer'].map(role=>({role,username:role,password:'ephemeral-password-'+role}));
-  app=createApplication({dataDir,provider:createReplayProvider(),accounts,allowDemoAccounts:false});
-  await app.listen(0);
-  db=new DatabaseSync(join(dataDir,'eval-trace.sqlite'));
-  const [admin,review]=await Promise.all(accounts.map(async({username,password})=>{
-    const auth=await request(app.baseUrl,'/auth/login',{method:'POST',body:{username,password}});
-    return api(app.baseUrl,auth.token);
-  }));
-  const submit=async(client,id,fields)=>{
-    const path='/review/queue/'+id;
-    const {binding,revision}=await client(path);
-    await client(path+'/submit',{binding,revision,fields});
-  };
-  const expire=db.prepare('UPDATE review_decisions SET updated_ms=updated_ms-5100 WHERE queue_id=?');
-  for(let i=0;i<50;i++) {
-    const traceId='judged-'+i;
-    await admin('/traces',{traceId,spanId:'s',input:'question '+i,output:(i<25?'accepted':'rejected')+' '+i});
-    const {id}=await admin('/review/queue',{traceId});
-    const fields={verdict:i<25?'pass':'fail',note:'private-label-note'};
-    await submit(admin,id,i<25?fields:{...fields,check:'include',phrase:'accepted',correctedOutput:'accepted '+i,failureId:'F1'});
-    expire.run(id);await submit(review,id,fields);expire.run(id);
-  }
-  const d=(await admin('/datasets')).items.find(i=>i.kind==='calibration');
-  const ds='/datasets/'+d.id;
-  for (const i of (await admin(ds+'/items')).items) await admin(ds+'/items/'+i.id,{split:'test'},200,'PATCH');
-  const version=await admin(ds+'/versions',{});
-  const item=await admin(route,spec);
-  const path=route+'/'+item.id;
-  const body={revision:1,versionId:version.id,split:'test'};
-  const run=await admin(path+'/calibrate',body);
-  assert.equal(run.status,'running');
-  await Promise.race([started,tick(2000,undefined,{ref:false})]);
-  await admin(path+'/calibrate',body,409);
-  release();
-  let result;
-  const deadline=Date.now()+15000;
-  do { await tick(25);result=await admin(path); } while(result.task.status==='running' && Date.now()<deadline);
-  assert.equal(result.task.status,'completed',JSON.stringify(result.task));
-  assert.equal(calls.length,100);
-  assert.ok(calls.every(call=>call.authorization==='Bearer '+env.EVAL_JUDGE_API_KEY));
-  assert.ok(!JSON.stringify(calls.map(c=>c.prompt)).includes('private-label-note'));
-  const summary=result.calibrations[0];
-  assert.equal(summary.cohenKappa,1);assert.equal(summary.passed,1);
-  const cleared=await admin(path+'/publish',{revision:1,calibrationId:summary.id});
-  assert.equal(cleared.available,true);
-  const gates=await admin('/experiments/gates');
-  assert.equal(gates.calibration.available,true);
-  assert.equal(gates.capabilities.L2.available,false);
-  assert.ok(!gates.capabilities.L2.reasonCodes.includes('HUMAN_CALIBRATION_REQUIRED'));
-  assert.ok(gates.capabilities.L2.reasonCodes.includes('LIVE_BASELINE_REQUIRED'));
-  assert.equal(db.prepare("SELECT count(*) n FROM scores WHERE source='judge'").get().n,50);
-  assert.equal(db.prepare('SELECT count(*) n FROM calibrations WHERE instr(report_json,?)>0').get(env.EVAL_JUDGE_API_KEY).n,0);
-  await admin(path,{revision:1,rubric:'Changed'},200,'PATCH');
-  assert.equal((await admin('/experiments/gates')).calibration.available,false);
 });
