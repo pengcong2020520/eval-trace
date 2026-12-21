@@ -1,65 +1,50 @@
-# 3. L1 code gates, Red→Green TDD, and mutation meta-evaluation
+# 3. L1 用规则拦住同类错误
 
-Turn deterministic failures into runnable L1 assertions, prove each assertion catches its originating badcase before passing on a corrected answer, and verify the checker itself with mutations. Completing this chapter gives you verified `verified_red_green` cases and a mutation-tested gate suite that runs without model API calls.
+对于“501 个文件怎么导入”这道题，有两件可以确定的事。回答要保留当前上限 500，还要教用户把文件分成两批。先验证第一项，再用下一章的裁判判断答复是否真正可用。
 
-Implementations live in `app/eval/doc-checks.mjs`, `app/eval/tdd-verify.mjs`, and `app/eval/meta-eval.mjs`.
+## 先试错答案，再试修正答案
 
-## Add deterministic contracts before model judging
+打开 **审核与校准 → 标注队列**，对模拟样本判定失败。选择 **必须包含**，检查短语填 `500`，并输入修正回答。
 
-Each L1 case supplies `expectedStatus` along with executable skill, literal text, timing, artifact-count, or `checks[]` rules. Unknown or malformed rules fail closed.
+> 每批最多 500 个文件。先导入前 500 个，再单独导入剩下的 1 个。
 
-| Type | Deterministic question |
+| 测试输入 | 预期 | 原因 |
+| --- | --- | --- |
+| 每批最多 100 个，分六批。 | 红，原回答被拦截 | 缺少新上限 |
+| 上面的修正回答 | 绿，修正回答通过 | 明确给出 500 |
+| 上限 500，但 501 个文件也可以一次导入。 | 字面检查可能通过 | 短语存在，结论仍有问题 |
+
+第三行是刻意构造的反例。它告诉你这条规则能保证什么。也要当心“禁止包含 100”这样的宽泛条件，助手可能正确地解释旧上限为何失效。
+
+提交后，在 **标注成果** 找到新回归用例。服务端会复核原输出和修正输出。`verified_red_green` 说明这条规则能区分这两个样本。还要真正重跑修复后的智能体，才能知道它是否改对了。
+
+## 选择最直接的检查
+
+| 想保护的约束 | 可用规则 |
 | --- | --- |
-| `regexInclude` | Are all—or any—required patterns present? |
-| `regexExclude` | Are forbidden claims and redline phrases absent? |
-| `lengthRange` | Is effective mixed Chinese/English length within bounds? |
-| `headings` | Are heading counts and required sections present outside code fences? |
-| `urlsFromInputs` | Does every external output URL occur in attachments or explicit allowed URLs? |
-| `markdownStructure` | Does the document start correctly and avoid empty headings, empty sections, or unclosed fences? |
+| 必须出现或不能出现的文字 | 包含、排除、出现次数，或 `regexMatch`、`regexNotMatch` |
+| 固定结构的 JSON 输出 | `jsonSchema`，使用受限的自包含 Schema |
+| 必须查资料、不能调用某种工具 | `toolContract` 约束必需工具、禁用工具、调用上限和参数结构 |
+| 首字延迟、Token 总量、费用 | `budgetLimits`。缺少要求的采样或计价时不能通过 |
+| 文档结构和引用来源 | `checks[]` 中的正则、长度、标题、URL 来源和 Markdown 结构检查 |
 
-`target:"document"` selects the last Markdown or text artifact and falls back to other artifacts. `target:"all"` includes artifact content and reply text. Defaults vary by check, so verify behavior in the [artifact contract](../reference/evaluation-artifacts.md#deterministic-document-checks-checks) before authoring rules. Length checks strip Markdown syntax, fence lines, link URLs, and whitespace before counting.
+在 **评测集** 编辑草稿时可以直接核验。检查结构化内容时，确认规则针对的是回复、文档还是全部产物。正则受长度、数量和运行时间限制。详细字段见[断言与产物格式](../reference/evaluation-artifacts.md)。
 
-Run the zero-cost local gates with the command below.
+## 冻结可重复的输入
+
+保留原始问题、附件、用例键和来源链路。对已有结论做回归时放入 Regression，探索新增能力时放入 Capability。用于裁判的示例和最终测试样本分开。确认规则和修正回答后，点击 **发布新版本**。下一次改动继续留在草稿里，已经发布的快照保持不变。
+
+内置回放只能处理有录制事件的请求。第一章导入的是追踪记录，单独一条记录无法代替可执行的智能体。要体验完整运行，在新用例里选择可运行的回放示例，再从快照启动实验。
+
+## 也要测试检查器本身
+
+在仓库根目录执行下列命令。
 
 ```bash
 npm run eval:offline
 npm run eval:meta
 ```
 
-Reports land in ignored `artifacts/`. With `modelApiCalls:0` and handwritten fixture provenance, these runs test the harness itself and do not measure live model quality.
+第一个命令验证手写回放样本。第二个命令先核对合格文档，再故意删掉关键内容、改变长度、伪造链接或破坏标题与代码围栏。每个变异都应被预期的规则发现。报告在 `artifacts/` 下。这两项都不调用真实模型。
 
-## Verify every regression assertion Red→Green
-
-After saving an L1 annotation, invoke the administrator verification endpoint.
-
-```text
-POST /admin/cases/verify-tdd
-{"caseId":"case-id","candidateOutput":"optional corrected candidate"}
-```
-
-`verifyCaseRedGreen()` checks both directions.
-
-1. **Red** — the assertion must fail on the originating failed output and tools. Passing on the badcase rejects the check with `ASSERTION_TOO_WEAK_PASSED_ON_BADCASE`.
-2. **Green** — the assertion must pass on `candidateOutput`, or on the case's `correctedOutput` when omitted. Failing there rejects the check with `ASSERTION_REJECTED_CORRECTED_OUTPUT`.
-
-Successful checks persist `tdd_status:"verified_red_green"`. Failures persist `failed_tdd`. Calibration and L2 cases are unsupported.
-
-For a `mustReadSkill` assertion, Green can synthesize the missing completed `skill_read` observation only when explicit corrected tools were omitted. That models the required fix without claiming the original agent made the call.
-
-> [!IMPORTANT]
-> Never weaken an assertion solely to force Red, and never rewrite the badcase into a different example. Fix the rule or the corrected answer, then rerun verification.
-
-## Mutation-test the evaluator itself
-
-A passing suite can mask a checker that silently accepts broken outputs. `npm run eval:meta` first confirms every valid baseline document passes, then mutates those baselines and requires the expected check ID and type to fail.
-
-Shipped deterministic mutations cover short and long length, missing sections and headings, headings hidden inside code fences, fabricated URLs including CJK-adjacent links, missing facts, forbidden redlines, missing heading starts, unclosed fences, and empty sections. The overall gate passes only at **100% baseline acceptance and 100% expected-mutant detection**.
-
-When adding a new rule, follow four steps.
-
-1. Add at least one valid baseline document that should survive.
-2. Add a minimal mutant that breaks only the intended rule.
-3. Assert the specific check ID and type because an unrelated parser error fails to prove detection.
-4. Run `npm run eval:meta` and inspect escaped mutants before trusting new L1 results.
-
-Once deterministic contracts hold, calibrate the residual semantic judge in [chapter 4](04-l2-binary-judge-and-rogan-gladen-calibration.md).
+接着看[第四章，哪些语义判断可以交给模型](04-l2-binary-judge-and-rogan-gladen-calibration.md)。

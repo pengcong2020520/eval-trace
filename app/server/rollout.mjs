@@ -270,6 +270,16 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
   }
 
   function simulate(input = {}) {
+    if (!input || typeof input!=='object' || Array.isArray(input)) invalid('INVALID_SIMULATION');
+    const {stableUsers=20,canaryUsers=20,tasksPerUser=1}=input;
+    if (input.tasks!==undefined && (!Array.isArray(input.tasks)||input.tasks.length>10000)) invalid('INVALID_SIMULATION_SIZE');
+    if (!input.tasks?.length) {
+      if (![stableUsers,canaryUsers,tasksPerUser].every(v=>Number.isSafeInteger(v)&&v>0) ||
+        (stableUsers+canaryUsers)*tasksPerUser>10000) invalid('INVALID_SIMULATION_SIZE');
+      for (const rate of [input.stableAdoptionRate,input.canaryAdoptionRate]) {
+        if (rate!==undefined && (!Number.isFinite(rate)||rate<0||rate>1)) invalid('INVALID_SIMULATION_RATE');
+      }
+    }
     const at = now();
     const row = rawPolicy();
     const policy = { experimentId: 'simulation', stableVersion: 'sim-stable', canaryVersion: 'sim-canary', stableHash: 'sim-stable-hash', canaryHash: 'sim-canary-hash',
@@ -277,10 +287,10 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
       minUsersPerArm: 5, minTasksPerArm: 5, baselineRate: 0.2, mde: 0.5, unitValueKnown: true, unitValue: row.unit_adopted_value || 1, rollbackEpoch: 0, revision: 1, ...(input.policy || {}) };
     let tasks = Array.isArray(input.tasks) && input.tasks.length ? input.tasks : null;
     if (!tasks) {
-      const cost = typeof input.cost === 'number' ? input.cost : 0.1, tasksPerUser = input.tasksPerUser || 1;
+      const cost = typeof input.cost === 'number' ? input.cost : 0.1;
       const start = Date.parse(policy.windowStart), end = Date.parse(policy.windowEnd);
       tasks = [];
-      for (const [arm, users, rate, offset] of [['stable', input.stableUsers || 20, input.stableAdoptionRate ?? 0.05, 0], ['canary', input.canaryUsers || 20, input.canaryAdoptionRate ?? 0.8, 1]]) {
+      for (const [arm, users, rate, offset] of [['stable', stableUsers, input.stableAdoptionRate ?? 0.05, 0], ['canary', canaryUsers, input.canaryAdoptionRate ?? 0.8, 1]]) {
         for (let i = 0; i < users; i++) for (let k = 0; k < tasksPerUser; k++) {
           const created = start + 3600000 + (offset * 1000) + i * 100 + k;
           const finished = created + 60000;

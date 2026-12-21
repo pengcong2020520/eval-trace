@@ -172,6 +172,9 @@ test('application check failure closes its outer observation as ERROR', async ()
     let state;
     for (let attempt = 0; attempt < 200; attempt++) { state = await request(`/state?threadId=${session.id}`, 'GET', undefined, auth.token); if (state.queue.jobs[0]?.status === 'failed') break; await new Promise((resolve) => setTimeout(resolve, 5)); }
     assert.equal(state.queue.jobs[0].status, 'failed'); assert.equal(state.queue.jobs[0].observation.snapshot.spans[0].status, 'ERROR');
+    const {items}=await request('/api/v1/traces','GET',undefined,auth.token);
+    assert.equal(items[0].provenance,'protocol-fixture');
+    assert.equal(items[0].environment,'native-protocol-fixture');
   } finally { await app.close(); await rm(directory, { recursive: true, force: true }); }
 });
 

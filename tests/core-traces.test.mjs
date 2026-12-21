@@ -61,6 +61,15 @@ test('OTLP child-first batches, retry accounting, scores, joins and FTS updates 
     const llm=t.spans.find(s => s.kind==='generation');
     assert.equal(llm.parentSpanId,spanId);assert.equal(llm.input[0].content,'hello');
     assert.equal(llm.decodeMs,250);assert.equal(llm.ttftMs,150);
+    assert.equal(t.ttftMs,250,'the trace includes the 100 ms before generation');
+    const later={...child,spanId:'e'.repeat(16),startTimeUnixNano:'1800000000',endTimeUnixNano:'1900000000',
+      attributes:[attr('gen_ai.operation.name','chat'),attr('latency.ttft_ms',20)],
+      events:[{name:'gen_ai.evaluation.result',attributes:[attr('gen_ai.evaluation.score.value',0.1)]}]};
+    await call('/v1/traces',batch(later));
+    assert.equal((await detail()).ttftMs,250,'a faster later call cannot replace the first observed token');
+    assert.equal((await call('/api/v1/traces?minScore=0.4&maxScore=0.6')).total,0);
+    assert.equal((await call('/api/v1/traces?maxScore=0.1')).total,1);
+    await call('/v1/traces',batch({...later,events:[]}));
     assert.doesNotMatch(JSON.stringify(t),/must-never-surface/);
     const search = async q => (await call('/api/v1/traces?q='+encodeURIComponent(q))).total;
     assert.equal(await search('original'),1);
@@ -121,13 +130,41 @@ test('runtime turns carry observed status, owner filtering, facets and audit for
     await api(baseUrl,alice)('/api/v1/keys',undefined,403);
     const trace=await admin(route);
     assert.equal(trace.status,'waiting');assert.equal(trace.provenance,'replay-fixture');
+    assert.equal(trace.environment,'replay');assert.equal(trace.agentId,'doc-architect');
+    assert.notEqual(trace.agentVersion,'unknown');
     assert.equal(trace.input.text,provider.scenario.prompt);assert.ok(trace.output);assert.ok(trace.spans.length);
+    await admin('/api/v1/traces',{traceId:'quality',spanId:'s',input:'answer?',output:'unacceptable',
+      metadata:{gates:[null,'bad',{layer:'L1',status:'passed'},{layer:'L2',status:'failed'}]}});
+    const [flagged]=(await admin('/api/v1/traces?source=http')).items;
+    assert.equal(flagged.status,'ok');assert.equal(flagged.failedLayer,'L2');
     const reader=await admin('/api/v1/keys',{name:'viewer',scopes:['read']});
     await api(baseUrl,reader.secret)(route,undefined,404);
     const db=new DatabaseSync(join(dataDir,'eval-trace.sqlite'));
     assert.ok(db.prepare("SELECT 1 FROM platform_audit WHERE action='trace_payload_viewed'").get());
     db.exec("UPDATE users SET role='reviewer' WHERE username='bob'");db.close();
     await bob(route,undefined,403);await bob('/api/v1/traces',undefined,403);
+  });
+});
+
+test('duration-only and out-of-order spans never use ingestion time or a false zero for elapsed time',async()=>{
+  await withApplication(async({baseUrl})=>{
+    const call=api(baseUrl,(await login(baseUrl,'admin')).token);
+    const data={traceId:'history',spanId:'s',name:'sample',elapsedMs:108};
+    await call('/api/v1/traces',data);
+    const first=await call('/api/v1/traces/history');
+    assert.equal(first.elapsedMs,108);assert.equal(first.startMs,null);
+    assert.equal(first.endMs,null);assert.equal(first.spans[0].startMs,null);
+    assert.equal((await call('/api/v1/traces')).items[0].startMs,null);
+    await call('/api/v1/traces',{spans:[
+      {...data,startMs:1000},
+      {...data,spanId:'partial',parentSpanId:'s',kind:'generation',ttftMs:58,elapsedMs:28},
+      {...data,spanId:'bad',parentSpanId:'s',startMs:1500,endMs:1100},
+    ]});
+    const final=await call('/api/v1/traces/history');
+    assert.equal(final.elapsedMs,108);assert.equal(final.startMs,1000);assert.equal(final.endMs,1108);
+    assert.equal(final.ttftMs,null);
+    assert.equal(final.spans.find(s=>s.spanId==='bad').elapsedMs,null);
+    assert.equal(final.spans.find(s=>s.spanId==='partial').elapsedMs,28);
   });
 });
 

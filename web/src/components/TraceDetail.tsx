@@ -23,9 +23,9 @@ interface Props extends Selection {
   traceId:string;close:()=>void;change:(q:Selection)=>void;expand?:()=>void;expanded?:boolean;embedded?:boolean;
 }
 
-export function TraceDrawer({id,span,close}:{id:string;span?:string;close:()=>void}) {
+export function TraceDrawer({id,span,waterfall=false,close}:{id:string;span?:string;waterfall?:boolean;close:()=>void}) {
   const {t}=useLang();
-  const [selection,select]=useState<Selection>({tab:span?'path':'chat',span});
+  const [selection,select]=useState<Selection>({tab:span||waterfall?'path':'chat',span});
   return <Dialog drawer title={t('查看链路','Trace detail')} close={close}>
     <TraceDetail embedded traceId={id} {...selection} change={select} close={close}/>
   </Dialog>;
@@ -117,9 +117,12 @@ function Overview({trace,select}:{trace:Trace;select:(id:string)=>void}) {
   return <>
     <div className={styles.summary}>
       {typeof meta.platform==='string'&&<b>{meta.platform}</b>}
+      {trace.agentId&&trace.name!==trace.agentId&&<b>{trace.name}</b>}
+      {trace.parentTraceId&&<a href={href('traces',{trace:trace.parentTraceId})}>{t('查看上一步','Previous step')}</a>}
       <span>{dateTime(trace.startMs)}</span>
       <span>{t('总耗时','Total')} {duration(trace.elapsedMs)}</span>
-      {trace.ttftMs!=null&&<span>{t('首字','TTFT')} {duration(trace.ttftMs)}</span>}
+      {trace.queueWaitMs!=null&&<span>{t('排队','Queue')} {duration(trace.queueWaitMs)}</span>}
+      {trace.ttftMs!=null&&<span title={t('优先展示根节点上报的首字时间，否则从链路开始算到第一个有时间戳的生成首字。','Reported root TTFT, or time from trace start to the first recorded generation token.')}>{t('首字','TTFT')} {duration(trace.ttftMs)}</span>}
       {trace.inputTokens!=null&&<span>Token ↑ {number(trace.inputTokens)} ↓ {number(trace.outputTokens)}</span>}
       {trace.costAmount!=null&&<span>{trace.costCurrency} {number(trace.costAmount,6)}</span>}
       {trace.model&&<span>{trace.model}</span>}
@@ -132,7 +135,7 @@ function Overview({trace,select}:{trace:Trace;select:(id:string)=>void}) {
         {failed?t('异常节点','Failed span'):empty?t('检索返回为空','No documents'):t('耗时最长的子步骤','Slowest child step')}
         <strong className="truncate">{primary.name}</strong> {duration(primary.elapsedMs)} <ArrowRight size={13}/>
       </button>}
-      {lookup&&lookup!==primary&&<button onClick={()=>select(lookup.spanId)}>{t('知识检索','Retrieval')} {lookups.length}{t(' 个节点',' spans')}<ArrowRight size={13}/></button>}
+      {lookup&&lookup!==primary&&<button onClick={()=>select(lookup.spanId)}>{t('知识检索','Retrieval')} {lookups.length}{t(' 个节点',lookups.length===1?' span':' spans')}<ArrowRight size={13}/></button>}
     </div>}
     {trace.errorCode&&<div className="problem">{trace.errorCode}</div>}
     {!!trace.truncated&&<p className="small danger">{t('此记录在采集时已截断，部分内容不可见。','Part of this record was truncated during ingestion.')}</p>}

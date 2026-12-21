@@ -1,53 +1,54 @@
-# 6. Lightweight rollout and A/B statistics
+# 6. 灰度发布、A/B 测试与上线值班
 
-Move evaluated agent versions into sticky local cohorts, halt regressions quickly, and measure adoption economics at the user level. This chapter covers `app/server/rollout.mjs`, `app/eval/guardrails.mjs`, and `app/eval/ab-statistics.mjs`.
+离线对比表明，新版助手能正确回答 501 个文件如何分批。上线还要回答两个问题。真实用户是否更愿意采纳新版的建议？为了这点改善，用户要多等多久，团队要多付多少钱？
 
-## Configure a single SQLite rollout policy
+打开[灰度发布](http://127.0.0.1:4317/rollout?lang=zh)。先确认页面写的是“回放演练”还是“真实环境”。演练会留下推进和恢复记录，不能证明真实流量的结果。
 
-`POST /admin/rollout` stores one policy per agent inside the existing `eval-trace.sqlite` database. You need no second database or rollout environment variable. Supported modes are `off`, `shadow`, `canary`, `ab_50_50`, and `full`. Both stable and canary versions must be distinct trusted catalogue variants with distinct hashes.
+## 先看当前阶段，再决定是否推进
 
-For non-whitelisted users, the server assigns each session deterministically.
-
-```text
-bucket = uint32(first 8 hex digits of SHA-256(instanceId + ":" + experimentId + ":" + ownerId)) mod 100
-```
-
-Canary mode compares the bucket against `canaryWeightPct`. A/B mode uses a 50% split. Each session persists its variant, hash, experiment, and whitelist status. Whitelisted owners always receive canary and stay excluded from A/B cohorts and guardrails. Later policy changes never rewrite existing session bindings.
-
-## Isolate shadow traffic and halt fast on rollback
-
-Shadow mode invokes the canary only when fewer than four owners are active. It runs in a temporary isolated directory and never writes the user's workspace, task or usage ledgers, or token budget. Shadow observations stay separate from production A/B samples.
-
-`POST /admin/rollout/rollback` flips the mode to `off`, increments `rollback_epoch`, appends the canary hash to blocked hashes, and refreshes the in-memory cache. Every new message, revision, or confirmation checks that cache without disk I/O. A blocked session receives `409 {error:"CANARY_ROLLED_BACK",stableVersion}`. That sub-1 ms halt stops local dispatch and makes no promise about external gateway cancellation.
-
-Guardrails wait for at least `minSamples` (default 20) and complete live cost provenance before judging a rollout.
-
-| Guardrail metric | Default ceiling |
+| 阶段 | 负责人要核对的事 |
 | --- | --- |
-| Error rate | `<=0.02` |
-| Review rate | `<=0.05` |
-| Nearest-rank p95 latency | `<=12000 ms` |
-| Average cost | `<=0.25 CNY` |
+| 未放量 | 绑定两个来自可信目录且内容哈希不同的版本。设好护栏、每组最低用户数和任务数、基准采纳率、最小可检测差异及采纳价值。 |
+| 影子试跑 | 用户收到稳定版回答。空闲容量允许时，候选版在隔离目录运行。真实推进前至少观察 24 小时，积累 50 次真实影子样本且没有影子失败。 |
+| 5% | 小范围接入新会话，检查异常、复核、耗时和成本。优先看失败样本的链路。 |
+| 20% | 保留已有分组，扩大候选覆盖。核对新出现的场景。5% 和 20% 两个阶段各有至少 24 小时的观察期。 |
+| 50/50 | 使用新实验标识和七天窗口。结算前核对两组独立用户、版本绑定、未完成任务和分流比例。 |
+| 全量 | 新会话使用通过评估的版本。继续查看近五分钟的护栏，保留回滚入口。 |
 
-A strict breach of any ceiling triggers rollback before the next dispatch. Unknown currency, non-live provenance, or incomplete pricing marks measurement unavailable so the engine avoids treating unmeasured traffic as safe.
+只有未放量时可以修改版本绑定和阈值。每次推进要填写理由。服务端重新检查当前修订号和下一阶段，拒绝跳步。离开影子阶段及后续真实推进时，还要复查 L1、安全检查、匹配版本与配置的 L2 和 L3。页面显示的阻塞原因比单一总分更能指明下一项工作。
 
-## Analyze frozen independent-user cohorts
+演练需要两个可用版本。选择 **开始影子演练**，按顺序走到全量，再练习一次回滚。演练收据会记录跳过的生产条件。使用程序接入时，依次调用[发布控制接口](../reference/evaluation-api.md#control-a-release)。
 
-`GET /admin/ab-metrics` filters to terminal tasks inside `[windowStart,windowEnd)` and excludes whitelist, shadow, and evaluation-trial work. `computeABEvidence()` also requires a frozen ended window, matching hashes, unique tasks, nonoverlapping owners, known unit adoption value, positive cost and adoptions, and adequate users and tasks.
+## 读懂五分钟护栏
 
-| Method | Role in the cohort readout |
-| --- | --- |
-| Wilson 95% interval | Bounds each arm's task-level adoption proportion without assuming normality near zero or one |
-| User-cluster permutation | Computes each user's adopted-task fraction, averages users per arm, and permutes full user clusters across 4,000 seeded iterations so one active user cannot dominate by task volume (significance `p < 0.05`) |
-| True Token ROI | Computes `adoptions * unitAdoptedValue / total observed token cost` in the configured common `CNY` or `USD` currency, alongside `costPerAdopted = cost / adoptions` |
+| 指标 | 默认上限 | 超过后先查什么 |
+| --- | --- | --- |
+| 错误率 | 2% | 失败节点、上游错误和重试 |
+| 待复核率 | 5% | 产物是否缺失，确认流程是否中断 |
+| P95 耗时 | 12 秒 | 排队、检索、首字和后续生成 |
+| 平均费用 | 0.25 元，默认币种 CNY | 上下文长度、重复调用、Token 单价和缓存 |
 
-The minimum users per arm is the larger of the configured floor and the normal-approximation planning estimate derived from baseline rate and MDE. Returning `canPromote:true` also requires a positive significant difference and canary ROI at or above stable ROI.
+护栏默认至少需要 20 个合格样本。少量样本仍可能触发预警。没有可核验的计价信息时，费用保持未知且阻止继续放量。已经能确认的错误或延迟超限仍可触发自动回滚。
 
-## Keep fixtures out of promotion decisions
+## A/B 结论要按用户计算
 
-> [!IMPORTANT]
-> `POST /admin/ab-metrics/simulate` always returns `provenance:"fixture-analysis-only"` and `canPromote:false`, even when arithmetic significance appears.
+系统用实例、实验和用户标识计算稳定分桶，会话创建后保留版本和哈希。白名单、影子流量和评测试验账号不参与正式比较。两个版本不能共享同一个实验用户。
 
-That endpoint accepts supplied tasks or synthetic cohort knobs to exercise Wilson intervals, cluster permutation, and ROI without model spend. Its output never qualifies as a production result.
+一个人连做 100 个任务，不能当作 100 个独立用户。平台给出两种互补的读法。
 
-See [Integrated console contracts](../reference/platform-console-api.md#lightweight-rollout-and-ab-adoption) for exact policy and metric payloads. The local engine generates evidence and stops failing cohorts, while an operator retains ownership of deployment policy, independent review, and real-traffic interpretation.
+- **任务采纳率与 Wilson 95% 区间** 描述各组任务中有多少被采纳。
+- **用户聚类置换检验** 先算每位用户的采纳比例，再比较两组用户的均值。置换时整组移动一个用户的任务，默认做 4,000 次。
+
+先查窗口是否结束、分流有没有显著失衡，以及每组用户数是否满足配置下限和样本量估计。若样本不足，保留“不足”结论。正式放量还要求候选版有显著的正向改善、每单位成本带来的采纳价值不低于稳定版，并且护栏合格。
+
+`采纳价值回报率 = 采纳次数 × 单次采纳价值 ÷ 已观测到的总成本`。先核对币种、账单是否完整以及业务对单次采纳的估值。模拟器可以帮助理解这些数字，输出始终带 `canPromote: false`。
+
+## 回滚后怎样交接
+
+1. 在异常样本中打开具体链路，记下版本、节点、观察窗口、样本量和超限指标。情况紧急时先回滚，再继续调查。
+2. 点击 **紧急回滚**，填写原因并确认。系统停止向候选构建分流，封锁对应哈希，生成回滚事件。受影响的旧会话可能收到 `CANARY_ROLLED_BACK`，需要新建稳定版会话。
+3. 在 **值班与恢复** 认领事件。比较回滚前样本和回滚之后新产生的稳定版样本。等告警窗口过期，不能证明服务已经恢复。
+4. 由认领人填写恢复说明，点击 **核验恢复**。正式环境要有足够的新样本，且能确认指标未越界。演练使用独立的 **核验演练恢复**。事件关闭前不能开启下一轮发布。
+5. 把出错链路送审，记录恢复依据和仍待验证的假设。修复后用新的候选构建重新开始，先跑[已保存的回归规则](03-l1-code-gates-tdd-and-mutation-meta-eval.md)。
+
+这个页面控制的是当前服务里智能体版本的分流。服务器上的程序版本仍须通过独立的代码发布流程上线。

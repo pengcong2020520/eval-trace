@@ -110,6 +110,10 @@ test('one rollout path exercises all six states and incident recovery with expli
     let view=await call('/rollout/config',config,200,'PATCH');
     const mode='fixture-drill',reason='dry run';
     assert.equal(view.policy.mode,'off');assert.equal(view.policy.thresholds.maxP95Ms,8000);
+    assert.equal(view.history[0].thresholds.maxP95Ms,8000);
+    await call('/rollout/simulate',{tasksPerUser:50000},400);
+    await call('/rollout/simulate',{stableAdoptionRate:2},400);
+    assert.equal((await call('/rollout/simulate',{})).evidence.canPromote,false);
     for(const target of ['shadow','canary_5','canary_20','ab_50_50','full']) {
       const current=view.revision;
       if (target==='canary_5') await call('/rollout/advance',{target,reason,revision:current},409);
@@ -121,9 +125,14 @@ test('one rollout path exercises all six states and incident recovery with expli
     view=await call('/rollout/rollback',{revision:view.revision,reason});
     const base='/rollout/incidents/'+view.incidents[0].revision;
     assert.equal(view.policy.mode,'off');assert.equal(view.incidents[0].snapshot.drill,true);
+    await call('/rollout/config',{stableVersion:'r3',canaryVersion:'r4'},409,'PATCH');
+    const pending=await call('/rollout/config',{stableVersion:'r1',canaryVersion:'r3'},200,'PATCH');
+    assert.deepEqual(pending.step.blockers,['RECOVERY_REQUIRED']);
+    await call('/rollout/advance',{mode,target:'shadow',reason,revision:pending.revision},409);
     await call(base+'/claim',{});
     await call(base+'/resolve',{reason},409);
     await call(base+'/resolve',{reason,mode});
     assert.equal((await call('/rollout/overview')).incidents[0].recovery.status,'fixture-drill');
+    assert.equal((await call('/rollout/overview')).step.ready,true);
   });
 });

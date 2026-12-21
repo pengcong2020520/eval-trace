@@ -38,6 +38,8 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
     'ended INTEGER,signal TEXT NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS active_release_warning ' +
     'ON release_warnings(agent) WHERE ended IS NULL');
   const agent = rollout.agentId;
+  const recovering=()=>db.prepare(`SELECT 1 FROM release_incidents i JOIN release_log l USING(revision)
+    WHERE l.agent=? AND i.state<>'resolved' LIMIT 1`).get(agent);
   const last = () => db.prepare("SELECT revision,at,managed,json_extract(receipt,'$.drill') AS drill FROM release_log WHERE agent=? ORDER BY revision DESC LIMIT 1").get(agent)
     || { revision: 0, at: null, managed: 0 };
   const clean = text => {
@@ -49,8 +51,8 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
     const receipt = { from: stageOf(before), to: stageOf(after), experimentId: after.experimentId,
       drill: Boolean(evidence.drill), source: evidence.drill ? 'fixture-drill' : rollout.live ? 'live' : 'local',
       stableVersion: after.stableVersion, stableHash: after.stableHash, canaryVersion: after.canaryVersion,
-      canaryHash: after.canaryHash, rollbackEpoch: after.rollbackEpoch, thresholds: before.thresholds,
-      currency: before.currency, ...evidence };
+      canaryHash: after.canaryHash, rollbackEpoch: after.rollbackEpoch, thresholds: after.thresholds,
+      currency: after.currency, ...evidence };
     const revision = db.prepare('INSERT INTO release_log(agent,at,actor,action,reason,managed,receipt) VALUES(?,?,?,?,?,?,?)')
       .run(agent, at, actor, action, reason, Number(managed), JSON.stringify(receipt)).lastInsertRowid;
     db.prepare('UPDATE release_warnings SET ended=? WHERE agent=? AND ended IS NULL').run(at,agent);
@@ -69,6 +71,12 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
     const shadow = rollout.shadowSummary();
     const ab = policy.mode === 'ab_50_50' ? rollout.abMetrics(safety) : null;
     const step = nextStep({ policy, managed: Boolean(latest.managed), startedAt: latest.at, now: now(), stages, shadow, safety, ab });
+    // Rebinding a candidate must not bypass recovery of a rollback. A drill
+    // closes with an explicit drill receipt, never with production evidence.
+    if (step.current==='off' && recovering()) {
+      step.blockers.push('RECOVERY_REQUIRED');
+      step.ready=false;
+    }
     return { revision: latest.revision, policy, stages, safety, shadow, ab, step,
       drill: Boolean(latest.drill && policy.mode !== 'off'), drillAvailable: Boolean(rollout.fixture),
       versions: rollout.versions(), live: rollout.live };
@@ -99,6 +107,7 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
       if (input.thresholds !== undefined && (!input.thresholds || typeof input.thresholds !== 'object' ||
           Array.isArray(input.thresholds) || Object.keys(input.thresholds).some(k => !Object.hasOwn(before.thresholds,k)))) conflict('INVALID_ROLLOUT_THRESHOLD',400);
       const versions = [input.stableVersion ?? before.stableVersion,input.canaryVersion ?? before.canaryVersion];
+      if (before.stableVersion && versions[0]!==before.stableVersion && recovering()) conflict('RECOVERY_REQUIRED');
       if (versions.some(v => typeof v !== 'string' || !v.trim() || v.length > 128) || versions[0] === versions[1]) conflict('INVALID_ROLLOUT_VERSIONS',400);
       return record(user, 'configure', 'console', before, rollout.configure({...input,mode:'off'}), true);
     });

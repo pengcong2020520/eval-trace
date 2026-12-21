@@ -22,6 +22,16 @@ async function setup(t, provider = fixture()) {
   t.after(async () => { await app.close(); await rm(dataDir, { recursive: true, force: true }); });
   return { app, dataDir };
 }
+
+test('public listeners cannot serve local demo logins, including during replay',async t=>{
+  const dataDir=await mkdtemp(path.join(os.tmpdir(),'eval-trace-demo-'));
+  const app=createApplication({dataDir,provider:fixture({mode:'replay'})});
+  t.after(async()=>{await app.close();await rm(dataDir,{recursive:true,force:true});});
+  await assert.rejects(app.listen(0,'0.0.0.0'),/APP_ADMIN_PASSWORD/);
+  await assert.rejects(app.listen(0,'::'),/APP_ADMIN_PASSWORD/);
+  await app.listen(0,'127.0.0.1');
+  assert.equal((await login(app,'admin')).user.role,'admin');
+});
 async function api(app, route, { token, method = 'GET', body, raw, headers = {} } = {}) {
   const response = await fetch(app.baseUrl + route, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
     body: raw !== undefined ? raw : body !== undefined ? JSON.stringify(body) : undefined });

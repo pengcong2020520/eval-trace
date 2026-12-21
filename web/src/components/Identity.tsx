@@ -22,6 +22,7 @@ export function EvidenceBadge({source}:{source?:string|null}) {
   const {t}=useLang();
   const evidence:Record<string,[Tone,ReactNode]>={
     'live-model':['good',t('真实模型','Live model')],
+    'unverified':['neutral',t('来源待核验','Unverified')],
     'external-agent':['info',t('外部上报','External')],
     'quality-gate':['purple',t('质量门禁','Gate')],
     'application-boundary-contract':['neutral',t('应用边界测试','Boundary tests')],

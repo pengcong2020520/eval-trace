@@ -26,17 +26,24 @@ export function TraceQuality({trace}:{trace:Trace}) {
   const rows=titles.map((title,i)=>{
     const layer='L'+(i+1),data=gates.find(g=>g.layer===layer)??{};
     const scores=trace.scores.filter(s=>s.name.toUpperCase()===layer);
-    const checks=list(data.checks).map(object);
-    const votes=scores.map(s=>s.label??(s.value===1?'passed':s.value===0?'failed':'')).filter(Boolean);
+    const runtime=i===0&&trace.source==='runtime'&&!data.checks&&list(metadata.checks).length>0;
+    const checks=list(runtime?metadata.checks:data.checks).map(object);
+    const votes=scores.map(s=>{
+      if(s.source==='judge'&&s.label) {
+        if(['fp','fn'].includes(s.label))return 'disputed';
+        if(['tp','tn'].includes(s.label))return s.label==='tp'?'pass':'fail';
+      }
+      return s.label??(s.value===1?'pass':s.value===0?'fail':'');
+    }).filter(Boolean);
     const status=pretty(data.status) || (votes.length?new Set(votes).size>1?'review':votes[0]:'');
     const [tone,label]=state(status,t);
-    const diagnostic=data.basis==='diagnostic_only';
+    const diagnostic=data.basis==='diagnostic_only'||(i===1&&!data.status&&scores.some(s=>s.source==='judge'));
     const count=checks.filter(check=>check.passed===true).length;
-    const hint=i===0&&checks.length?count+' / '+checks.length+t(' 项',' checks'):
-      i===1&&diagnostic?t('仅供诊断','Diagnostic'):
+    const hint=runtime?t('有执行检查','Runtime checks'):i===0&&checks.length?count+' / '+checks.length+t(' 项',' checks'):
+      i===1&&diagnostic&&status!=='diagnostic_only'?t('仅供诊断','Diagnostic'):
       i===2&&Number(data.missing)>0?t('缺 ','Missing ')+data.missing+t(' 次',' trials'):
       scores.length>1?scores.length+t(' 条评分',' scores'):null;
-    return {layer,title,label,tone,data,checks,scores,hint,diagnostic};
+    return {layer,title,label,tone,data,checks,scores,hint,diagnostic,runtime};
   });
   const active=rows.find(row=>row.layer===selected);
   const additional=trace.scores.filter(s=>!/^L[123]$/i.test(s.name));
@@ -50,9 +57,11 @@ export function TraceQuality({trace}:{trace:Trace}) {
     {active&&<div className={styles.expanded}>
       <div className="row spread"><strong>{active.layer} · {active.title}</strong>
         <Badge tone={active.tone}>{active.label}</Badge></div>
+      {active.runtime&&<p>{t('以下检查只验证产物是否生成和格式是否符合要求。','These runtime checks cover file creation and format only.')}</p>}
       {active.checks.map((check,i)=><div className="row" key={i}>
         {check.passed===true?<Check size={14} className="positive"/>:check.passed===false?<X size={14} className="danger"/>:'—'}
-        <span>{pretty(check.title??check.name??check.id)} {pretty(check.reason)}</span>
+        <span>{check.name==='file-exists'?t('产物存在','File exists'):check.name==='format'?t('格式检查','Format'):
+          pretty(check.title??check.name??check.id)} {pretty(check.reason)}</span>
       </div>)}
       {active.diagnostic&&<p>{t('诊断结果未作为发布依据。','Diagnostic results do not authorize releases.')}</p>}
       {selected==='L2'&&metadata.judge!=null&&<p>{t('裁判','Judge')} · {pretty(metadata.judge)}</p>}

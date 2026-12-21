@@ -97,7 +97,7 @@ function decide(context,queueId,body,action) {
   // Switching a draft from fail to pass must not retain a hidden correction
   // or category in confirmed evidence. Independent decisions are blind too.
   const confirmed=final && !verified ? {verdict:fields.verdict,note:fields.note,...(fields.quote?{quote:fields.quote}:{})}:fields;
-  const now=Date.now(),data={binding,revision:revision+1,fields:confirmed};
+  const now=Date.now(),data={binding,revision:revision+1,fields:confirmed,demo:context.demo};
   const failureId=fields.verdict==='fail' && !primary && final ? fields.failureId : null;
   if (final && role==='primary' && row.kind==='single') Object.assign(data,promote(db,row,material,fields,id,verified));
   db.prepare(`INSERT INTO review_decisions(id,queue_id,reviewer_id,role,status,verdict,failure_id,data_json,created_ms,updated_ms)

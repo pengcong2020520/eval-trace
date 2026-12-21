@@ -1,6 +1,6 @@
 # Integrated console contracts
 
-Connect the Workbench, Diagnostics and Evaluation consoles to these implemented server contracts. Every payload reports real state without substituting simulated counters for live results, and unavailable values return `null` alongside a reason code. HTTP acceptance covers owner checks, durable state, previews, adoption, annotations, evaluation jobs and flywheel delivery, while the console package provides the matching views.
+The sandbox uses the session and workspace contracts below. The consolidated console uses the [trace API](ui-and-api-contracts.md#trace-ingestion-and-lookup) and the [evaluation API](evaluation-api.md). Older administrative routes remain available to clients working with historical cases.
 
 Authentication and owner checks guard every data endpoint. Administrative endpoints require the server-resolved administrator.
 
@@ -25,7 +25,7 @@ In the Workbench, users can edit a copy before adopting. The server stores only 
 
 ### Blind review workspace
 
-The [standalone blind review page](../guides/prepare-human-review.md) at `/review` has its own restricted API. Reviewers have access to the four `/reviews/` routes and their own authentication endpoints. The final row is administrator-only. Administrators can use both consoles.
+The [blind queue](../guides/prepare-human-review.md) at `/review` uses [`/api/v1/review/queue`](evaluation-api.md#review-and-calibrate). Reviewer accounts can work only with their own blind material. The following v0.2 endpoints are restricted to administrators for compatibility with the earlier archive.
 
 | Method and path | Contract |
 | --- | --- |
@@ -65,7 +65,7 @@ Attribution links each hypothesis to evidence in the same trace. Missing spans l
 - Convergent failure requires exactly one F1–F5 code. Each convergent annotation appends an audit row to `saturation_log` in `eval-trace.sqlite` recording `addedNewCategory` and `modifiedCategoryBoundary` (both default `false`).
 - The corrected answer captures one acceptable solution without imposing exact-match grading.
 
-Follow the [review workflow](../playbook/01-error-analysis-and-saturation.md) for the full review sequence.
+Follow the [review workflow](../playbook/02-error-analysis-and-saturation.md) for the full review sequence.
 
 ### Triage summary, green audits and TDD checks
 
@@ -75,11 +75,11 @@ Follow the [review workflow](../playbook/01-error-analysis-and-saturation.md) fo
 
 ## Reviewed datasets
 
-Open Diagnostics as admin, pick a queue item, then record the verdict, review note, corrected answer, destination and optional slices. The server binds each review to the authenticated reviewer. Repeating an identical annotation reuses its case, and modifying an existing annotation returns `409`.
+For current reviews, open **Review & Align → Results** and follow a case to its [dataset](evaluation-api.md#save-a-case). The APIs below serve the v0.2 case archive. The server binds an annotation to the authenticated administrator. Repeating an identical annotation reuses its case, and modifying an existing annotation returns `409`.
 
 `POST /admin/annotations` supports optional dataset slices separate from failure taxonomy tags, including `tier` (`simple`, `medium`, `complex`), `caseType` (`requirement_acceptance`, `redline`) and `tags` (up to 20 unique nonempty strings of up to 64 characters).
 
-`GET /admin/dataset` returns reviewed cases, including `tddStatus`. From Reviewed datasets, choose the export content and version. Administrator-only `POST /admin/dataset/export` accepts a JSON body or a single `target` query parameter, and conflicting or unknown targets return `400`.
+`GET /admin/dataset` returns the older reviewed cases, including `tddStatus`. Administrator-only `POST /admin/dataset/export` accepts a JSON body or a single `target` query parameter. Conflicting or unknown targets return `400`.
 
 | Target | Download | Use |
 | --- | --- | --- |
@@ -88,7 +88,7 @@ Open Diagnostics as admin, pick a queue item, then record the verdict, review no
 | `calibration` | L2 `records` with rubric, input and candidate hashes, labels and review receipts | Prepare independent human review. Live calibration remains blocked |
 | `optimization` | Disjoint `splits.train`, `splits.val`, `splits.holdout` from regression cases | Materialize the three JSON files for the Node.js optimizer |
 
-A failure confirmed in `/review` has the same ID in both regression and calibration exports. The optimizer excludes these linked cases to protect independent calibration. Use `GET /admin/review-sets/<fingerprint>` for agreed eligible examples.
+In the v0.2 archive, a failure confirmed through `/reviews/confirm` shares an ID across regression and calibration exports. The optimizer excludes linked cases. Use `GET /admin/review-sets/<fingerprint>` for agreed eligible examples. New review decisions have their own links in [Results](../guides/prepare-human-review.md#locate-the-result).
 
 Targeted bodies may specify `datasetVersion` (default `0.1.0`). Optimization also accepts `ratios`, `minPerSplit` and `seed`. Aliases `optimizer` and `dspy` emit the same Node.js format. Check [dataset commands](cli-commands.md#export-and-verify-reviewed-data) for split rules and file verification.
 
@@ -99,11 +99,11 @@ Targeted bodies may specify `datasetVersion` (default `0.1.0`). Optimization als
 
 The Canary/Shadow/A-B funnel runs in `app/server/rollout.mjs` on top of the same `eval-trace.sqlite` file. One `rollout_policies` row per agent adds no new environment variable or CLI flag. When no policy is active (`mode:"off"`), session creation and task dispatch preserve the previous stable binding and keep replay behaviour unchanged.
 
-- `POST /admin/rollout` (administrator only) accepts `{experimentId,mode:"off"|"shadow"|"canary"|"ab_50_50"|"full",canaryWeightPct,stableVersion,canaryVersion,whitelistUsers,currency,unitAdoptedValue,windowStart,windowEnd,thresholds:{minSamples,maxErrorRate,maxReviewRate,maxP95Ms,maxAvgCost},minUsersPerArm,minTasksPerArm,baselineRate,mde}`. Configuration stays local and replay friendly without a wall-clock dwell lock, while blocked hashes remain enforced.
+- `POST /admin/rollout` is a compatibility entry for configuration while off. Attempts to select an active mode return `USE_GATED_RELEASE`. Use the [versioned controller](evaluation-api.md#control-a-release) for progression, rollback and incident handling.
 - `GET /admin/rollout` returns the policy, verified `versions`, `guardrails` and `cohort {stable,canary,whitelistExcluded}`.
 - `POST /sessions` resolves a variant via `SHA-256(instanceId + ':' + experimentId + ':' + ownerId) mod 100`, persists `agent_variant`, `agent_hash`, `experiment_id` and `is_whitelist`, and stays sticky for the session. Whitelisted owners always receive the canary variant and are marked so A/B statistics exclude them. `GET /sessions` exposes those fields for inspection.
 - Before every new turn (`POST /messages`, `/tasks/revise`, `/tasks/confirm`), in-memory `blocked_hashes` are checked. A bound session whose hash was halted receives `409 {error:"CANARY_ROLLED_BACK",stableVersion}`.
-- `POST /admin/rollout/rollback` sets `mode:"off"`, clears `canary_weight_pct`, increments `rollback_epoch`, appends the canary hash to `blocked_hashes` and invalidates the cache. That halt path performs zero I/O and stays below one millisecond.
+- `POST /admin/rollout/rollback` sets `mode:"off"`, clears `canary_weight_pct`, increments `rollback_epoch`, appends the candidate hash to `blocked_hashes` and invalidates the cache.
 - A `shadow` policy may launch the canary variant in an ephemeral temporary directory with `isShadow:true` when spare owner capacity exists. Shadow work never writes the user workspace, never enters user task/usage ledgers and never charges the token budget.
 - `GET /admin/ab-metrics` aggregates terminal cohort tasks inside `[windowStart,windowEnd)`, excludes whitelist, shadow and evaluation-trial accounts, and feeds `summarizeGuardrails` (`app/eval/guardrails.mjs`) plus `computeABEvidence` (`app/eval/ab-statistics.mjs`). It returns `{status:"measured"|"insufficient"|"unavailable",guardrails,evidence,reasonCodes}`. Guardrail breaches trigger an automatic rollback before the next dispatch.
 - `POST /admin/ab-metrics/simulate` accepts an optional supplied `tasks` array or synthetic knobs such as `{stableUsers,canaryUsers,stableAdoptionRate,canaryAdoptionRate,tasksPerUser,unitValue,cost}` and runs `computeABEvidence` with `allowFixtures:true`. Simulation always reports `provenance:"fixture-analysis-only"` and `canPromote:false`. It exercises Wilson intervals, cluster-permutation p-values and True Token ROI at zero model spend and never promotes a candidate.
@@ -128,4 +128,4 @@ Snapshots and maintainer reviews live in `eval_run_records` and `comparison_revi
 
 ## Browser expectations
 
-Preserve the existing main journey, mobile width and safe text rendering. A real default replay run exercises diagnostics, feedback, export, L1/security reports and unavailable Pareto evidence. Native and external modes show their actual provider, billing and telemetry state. No panel fills missing data with the design mockup's numbers.
+For navigation, roles and browser journeys see [console controls](console-controls.md). The [release API](evaluation-api.md#control-a-release) uses revision-aware steps, incident claims and recovery receipts.

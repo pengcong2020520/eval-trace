@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { ArrowUpRight, Check, RotateCcw, ThumbsDown, ThumbsUp } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, message } from '../lib/api';
 import type { Job, RunState, Scenario } from '../lib/sandbox';
-import { useLang, duration, pretty } from '../lib/i18n';
+import { useLang, duration, object, pretty } from '../lib/i18n';
 import { useToast } from '../lib/context';
 import { href } from '../lib/router';
 import { Conversation, Markdown } from './PayloadRenderer';
@@ -10,9 +10,11 @@ import { Badge, Busy, Problem } from './Shared';
 import SandboxArtifact from './SandboxArtifact';
 import styles from '../pages/SandboxPage.module.css';
 
-export function SandboxTask({job,run,scenario,refresh}:{job:Job;run:RunState;scenario?:Scenario;refresh:()=>void}) {
+export function SandboxTask({job,run,scenario,refresh,busy,setBusy}:{
+  job:Job;run:RunState;scenario?:Scenario;refresh:()=>Promise<void>;busy:boolean;setBusy:(value:boolean)=>void;
+}) {
   const {t}=useLang(),toast=useToast();
-  const [busy,setBusy]=useState(false),[error,setError]=useState<unknown>();
+  const [error,setError]=useState<unknown>();
   const [revision,edit]=useState('');
   const [feedback,write]=useState('');
   const [saved,rate]=useState('');
@@ -36,7 +38,10 @@ export function SandboxTask({job,run,scenario,refresh}:{job:Job;run:RunState;sce
       } else {
         edit('');write('');rate('');
       }
-      refresh();
+      // SSE may deliver a new step while its confirmation is still in flight.
+      // Keep related actions locked through the authoritative state refresh.
+      try { await refresh(); }
+      catch {toast({text:t('操作已保存，暂时无法刷新。请重新加载核对。','Action saved. Reload to check the latest state.'),error:true});}
     }catch(e){setError(e);}finally{setBusy(false);}
   }
   return <article className={'card pad column '+styles.task} data-testid="sandbox-task">
@@ -59,7 +64,10 @@ export function SandboxTask({job,run,scenario,refresh}:{job:Job;run:RunState;sce
       <Markdown text={job.partialReply}/></section>}
     {streaming&&!job.partialReply&&<Busy label={labels[status]}/>}
     {status==='proposed'&&<pre>{pretty(job.proposal)}</pre>}
-    {job.error!=null&&<pre className="problem">{pretty(job.error)}</pre>}
+    {job.error!=null&&<div className="column">
+      <p className="danger">{message(object(job.error).code,t)}</p>
+      <details className="small break"><summary>{t('失败详情','Failure details')}</summary><pre>{pretty(job.error)}</pre></details>
+    </div>}
     {status==='unconfirmed'&&<p>{t('服务在运行中重启。重试前请核对工作区，任务不会自动重放。','Server restarted. Check the workspace before retrying. No automatic replay.')}</p>}
     {job.artifacts?.map(file=><SandboxArtifact key={file.path+file.sha256} file={file} job={job}/>)}
     <Problem error={error}/>

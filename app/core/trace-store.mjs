@@ -11,10 +11,13 @@ const spanFields = [
 const spanSql = `INSERT INTO spans(${spanFields}) VALUES(${spanFields.map(() => '?')})
   ON CONFLICT(trace_id,span_id) DO UPDATE SET ${spanFields.slice(2).map(f => f + '=excluded.' + f)}`;
 const totals = ['input_tokens','cached_input_tokens','output_tokens','reasoning_tokens','cost_amount'];
-const aggregation = `SELECT min(start_ms) AS started, max(end_ms) AS ended, count(*) AS n,
+const usableTime = `start_ms IS NOT NULL AND coalesce(json_extract(attributes_json,'$."timing.unavailable"'),0)=0`;
+const aggregation = `SELECT min(CASE WHEN ${usableTime} THEN start_ms END) AS started,
+  max(CASE WHEN ${usableTime} THEN end_ms END) AS ended, count(*) AS n,
   max(status='ERROR') AS failed, max(payload_bytes) AS bytes, max(truncated) AS clipped,
   min(CASE WHEN parent_span_id IS NULL THEN span_id END) AS root_id,
-  min(CASE WHEN kind='generation' THEN ttft_ms END) AS first_token,
+  min(CASE WHEN kind='generation' AND ttft_ms>=0 AND (elapsed_ms IS NULL OR ttft_ms<=elapsed_ms)
+    AND coalesce(json_extract(attributes_json,'$."timing.unavailable"'),0)=0 THEN start_ms+ttft_ms END) AS first_token_at,
   group_concat(DISTINCT CASE WHEN kind='tool' THEN name END) AS tools,
   count(DISTINCT CASE WHEN cost_amount IS NOT NULL THEN coalesce(cost_currency,'unknown') END) AS currencies,
   max(cost_currency) AS currency, max(cost_source) AS pricing,
@@ -38,7 +41,7 @@ export function storeSpans(db, records, { ownerId, source, provenance, now = Dat
     const first = batch.values().next().value;
     db.prepare(`INSERT INTO traces(trace_id,name,owner_id,source,provenance,start_ms,status,created_ms,experiment_id,dataset_item_id,trial_index)
       VALUES(?,?,?,?,?,?,'waiting',?,?,?,?) ON CONFLICT(trace_id) DO NOTHING`)
-      .run(traceId, first.name, ownerId, source, provenance, first.startMs, now, experimentId, itemId, trialIndex);
+      .run(traceId, first.name, ownerId, source, provenance, first.startMs ?? now, now, experimentId, itemId, trialIndex);
     const previous = db.prepare('SELECT * FROM traces WHERE trace_id=?').get(traceId);
     if (previous.owner_id !== ownerId || previous.source !== source || previous.experiment_id !== experimentId) reject(409,'TRACE_ID_CONFLICT');
     for (const s of batch.values()) {
@@ -54,9 +57,9 @@ export function storeSpans(db, records, { ownerId, source, provenance, now = Dat
     if (a.n > 4096) reject(413,'TOO_MANY_SPANS');
     const root = batch.get(a.root_id);
     const meta = root ?? (previous.span_count ? {} : first);
-    const best = db.prepare(`SELECT model,ttft_ms FROM spans WHERE trace_id=? AND model IS NOT NULL
+    const best = db.prepare(`SELECT model FROM spans WHERE trace_id=? AND model IS NOT NULL
       ORDER BY kind='generation' DESC,start_ms,span_id LIMIT 1`).get(traceId);
-    const savedRoot = a.root_id && db.prepare('SELECT trace_status,error_code,ttft_ms FROM spans WHERE trace_id=? AND span_id=?').get(traceId,a.root_id);
+    const savedRoot = a.root_id && db.prepare('SELECT trace_status,error_code,ttft_ms,elapsed_ms FROM spans WHERE trace_id=? AND span_id=?').get(traceId,a.root_id);
     const state = a.failed ? 'error' : !savedRoot ? 'waiting' : savedRoot.trace_status ?? 'ok';
     const input = root ? root.input : parse(previous.input_json);
     const output = root ? root.output : parse(previous.output_json);
@@ -71,8 +74,9 @@ export function storeSpans(db, records, { ownerId, source, provenance, now = Dat
         meta.agentHash ?? previous.agent_hash, best?.model ?? null, state, savedRoot?.error_code ?? errorCode,
         preview(input ?? ''), preview(output ?? ''), a.tools || '', json(input), json(output),
         meta.metadata ? json(meta.metadata) : previous.metadata_json, meta.tags ? json(meta.tags) : previous.tags_json,
-        a.started, a.ended, a.ended == null ? null : a.ended - a.started, meta.queueWaitMs ?? previous.queue_wait_ms,
-        savedRoot?.ttft_ms ?? best?.ttft_ms ?? a.first_token,
+        a.started ?? previous.created_ms, a.ended, savedRoot?.elapsed_ms ?? (a.ended == null ? null : a.ended-a.started),
+        meta.queueWaitMs ?? previous.queue_wait_ms,
+        savedRoot?.ttft_ms ?? (a.first_token_at==null ? null : a.first_token_at-a.started),
         a.input_tokens, a.cached_input_tokens, a.output_tokens, a.reasoning_tokens, a.currencies > 1 ? null : a.cost_amount,
         a.currencies === 1 ? a.currency : null, a.currencies === 1 ? a.pricing : null, a.n, Number(a.bytes > 16384), a.clipped, traceId);
   }
@@ -85,11 +89,16 @@ export function storeTurn(db, turn, redactor) {
   const source = Array.isArray(observed?.spans) ? observed.spans : [];
   const task = db.prepare('SELECT * FROM tasks WHERE owner_id=? AND id=?').get(turn.owner_id,turn.task_id);
   const knownRoot = source.find(s => s.spanId === turn.span_id);
-  const provenance = result.mode === 'replay' ? 'replay-fixture' : result.mode === 'native' ? 'live-model' : 'external-agent';
+  const fixture = result.evidenceMode === 'protocol-fixture' || /fixture/.test(result.usage?.source ?? '') ||
+    knownRoot?.attributes?.['langfuse.environment'] === 'native-protocol-fixture';
+  const provenance = result.mode === 'replay' ? 'replay-fixture' : fixture ? 'protocol-fixture' :
+    result.mode === 'external' ? 'external-agent' :
+      result.mode === 'native' && (result.evidenceMode === 'live-model' || result.usage?.source === 'live-model') ? 'live-model' : 'unverified';
   const root = {
     ...knownRoot, traceId: turn.trace_id, spanId: turn.span_id, name: result.stepId || knownRoot?.name || 'workflow-step',
     kind: 'agent', sessionId: turn.session_id, parentTraceId: turn.previous_trace_id,
-    agentVersion: result.variant ?? task?.agent_variant, agentHash: result.agentHash ?? task?.agent_hash, model: result.selectedModel,
+    agentId: result.agentId, environment: result.mode === 'replay' ? 'replay' : fixture ? 'native-protocol-fixture' : knownRoot?.environment,
+    agentVersion: result.variant ?? task?.agent_variant ?? '', agentHash: result.agentHash ?? task?.agent_hash, model: result.selectedModel,
     status: result.error ? 'ERROR' : turn.status, errorCode: result.error?.code,
     statusMessage: result.error?.message, usage: result.usage, startMs: turn.created_ms, endMs: turn.created_ms + turn.elapsed_ms,
     input: result.input ?? { text: task?.prompt ?? '' }, output: result.reply || result.rejectedOutput || '',
@@ -107,7 +116,7 @@ export function storeTurn(db, turn, redactor) {
       status: tool?.error ? 'ERROR' : 'UNSET', attributes: { 'timing.unavailable': true },
     }));
   }
-  return storeSpans(db, spans.map(s => normalize(s, redactor, turn.created_ms)), {
+  return storeSpans(db, spans.map(s => normalize(s, redactor)), {
     source: 'runtime', provenance, ownerId: turn.owner_id, now: turn.created_ms,
   });
 }
@@ -142,14 +151,19 @@ export function traceList(db, user, params) {
     if (!params.get(field)) continue;
     const value = Number(params.get(field));
     requireValue(Number.isFinite(value), 'INVALID_FILTER');
-    where.push(field.endsWith('Ms') ? 't.elapsed_ms' + op + '?' : 'EXISTS(SELECT 1 FROM scores WHERE trace_id=t.trace_id AND value' + op + '?)');
+    where.push(field.endsWith('Ms') ? 't.elapsed_ms' + op + '?' : '(SELECT min(value) FROM scores WHERE trace_id=t.trace_id)' + op + '?');
     args.push(value);
   }
   const from = ' FROM traces t' + (where.length ? ' WHERE ' + where.join(' AND ') : '');
   const { limit,offset } = paging(params);
   const rows = db.prepare(`SELECT t.trace_id,t.name,t.session_id,t.source,t.provenance,t.environment,t.agent_id,t.agent_version,t.model,
-    t.status,t.error_code,t.input_preview,t.output_preview,t.start_ms,t.elapsed_ms,t.ttft_ms,t.input_tokens,t.output_tokens,t.span_count,
-    t.has_bloat,t.truncated,t.pinned,t.created_ms,(SELECT min(value) FROM scores WHERE trace_id=t.trace_id) AS min_score
+    t.status,t.error_code,t.input_preview,t.output_preview,
+    CASE WHEN EXISTS(SELECT 1 FROM spans WHERE trace_id=t.trace_id AND ${usableTime}) THEN t.start_ms END AS start_ms,
+    t.elapsed_ms,t.ttft_ms,t.input_tokens,t.output_tokens,t.span_count,
+    t.has_bloat,t.truncated,t.pinned,t.created_ms,(SELECT min(value) FROM scores WHERE trace_id=t.trace_id) AS min_score,
+    (SELECT min(json_extract(g.value,'$.layer')) FROM json_each(t.metadata_json,'$.gates') g
+      WHERE CASE WHEN g.type='object' THEN json_extract(g.value,'$.layer') IN ('L1','L2','L3')
+        AND json_extract(g.value,'$.status') IN ('failed','fail','blocked') END) AS failed_layer
     ${from} ORDER BY created_ms DESC,t.rowid DESC LIMIT ? OFFSET ?`).all(...args,limit,offset);
   const facets = {};
   const scope = [], values = [];
@@ -166,7 +180,8 @@ export function traceDetail(db, user, id) {
   visibility(user,where,args);
   const trace = db.prepare('SELECT * FROM traces t WHERE ' + where.join(' AND ')).get(...args);
   if (!trace) reject(404,'TRACE_NOT_FOUND');
-  const spans = db.prepare('SELECT * FROM spans WHERE trace_id=? ORDER BY start_ms, rowid').all(id).map(decode);
+  const spans = db.prepare('SELECT * FROM spans WHERE trace_id=? ORDER BY start_ms NULLS LAST, rowid').all(id).map(decode);
+  if (!spans.some(s=>s.startMs!=null && !s.attributes['timing.unavailable'])) trace.start_ms=null;
   const scores = db.prepare('SELECT * FROM scores WHERE trace_id=? ORDER BY created_ms,rowid').all(id).map(decode);
   const datasets = user.role !== 'admin' ? [] : db.prepare(`SELECT DISTINCT d.id,d.name,d.slug FROM dataset_items i
     JOIN datasets d ON i.dataset_id=d.id WHERE i.source_trace_id=?`).all(id);

@@ -1,71 +1,67 @@
 # Console controls and evidence boundaries
 
-This reference documents how the Eval Trace web console renders sessions, streaming updates, file verification, review queues, metrics, and the execution waterfall, plus where UI evidence ends. Check it alongside the [workbench controller](../../app/web/app.js) and [diagnostic/evaluation views](../../app/web/console-views.js).
+Use the [walkthrough](../guides/use-the-consoles.md) for a first run and the [HTTP reference](ui-and-api-contracts.md) to integrate another client. The [application shell](../../web/src/components/AppShell.tsx) filters navigation by role. The server authorizes every request.
 
-## Views
+## Access and navigation
 
-| View | Reader | Data source | Write controls |
-| --- | --- | --- | --- |
-| Workbench | Authenticated owner | Workbench, sessions, state, files | Message, review, feedback, adoption |
-| Diagnostics | Owner; admin queue | Traces and redacted queue context | Admin annotation and export |
-| Evaluation | Administrator | Eval, Pareto, flywheel and outbox | Run eligible evaluation gates; refresh evidence |
+| View | Route | Access |
+| --- | --- | --- |
+| Traces | `/traces` | Administrators and owners of their own traces |
+| Datasets | `/datasets` | Administrator |
+| Experiments | `/experiments` | Administrator |
+| Review & Align | `/review` | Administrators see all tabs. Reviewers see their blind queue. |
+| Rollout | `/rollout` | Administrator |
+| Sandbox | `/sandbox` | Administrators and developers in their own workspaces |
+| Connections | Open from the sidebar or **Connect app** | Administrator |
 
-The feedback shortcut opens the Diagnostics review section and never adds a fourth execution plane.
+Local demo sign-in preselects the administrator. The account switch opens another local demo session. Provisioned accounts start with blank fields. Use `?lang=zh` or `?lang=en` for a language-specific link. The language switch remembers the choice on this browser.
 
-## State and reconnection
+## Reading a trace
 
-Login, streaming, and recovery follow server state so interrupted work stays clearly marked as incomplete.
+- Press `/` to focus search. Use the arrow keys on a row to move through a page. Filters apply on the server. Each page contains at most 200 results, and only visible rows plus a small buffer are mounted.
+- A check mark means execution completed. A red layer code identifies a reported failed gate. The minimum score column and both score bounds use the lowest numeric score on the trace. An absent score stays unavailable.
+- Drag the divider or focus it and use the arrow keys. Double-click to restore its default. On narrow screens the selected detail takes the available width.
+- **Chat & quality** shows roles, messages, the three quality layers, and links to a failure, empty retrieval or slow step when recorded. A file or format check verifies delivery only. The quality cards require evaluation evidence.
+- **Spans** connects the tree to the waterfall. Use a row to inspect the recorded input and output, retrieved documents, tool parameters and timing. A large payload starts folded at 4 KiB. Size warnings start above 16 KiB. A truncated capture cannot recover omitted bytes.
+- Trace TTFT uses a reported root value first. Otherwise it measures from trace start to the earliest observed generation token, including work before that call. A generation span uses its own start. Hidden timing and unavailable intervals cannot establish a duration. Overlapping spans are concurrent evidence and their durations need not add up to wall time.
+- **Copy link** preserves the trace, tab and selected node. The recipient needs permission. **Add to dataset** and **Queue review** target the selected span in **Spans**, or the entire trace in the conversation view.
+- **Compare** offers traces from the same session and lets you enter another ID. A blind comparison requires matching inputs. Reviewers receive anonymized alternatives in stable randomized order.
 
-- Login accepts a username and shows local demonstration suggestions when `GET /health` reports `authMode: demo`, including loopback native runs. Preprovisioned deployments default to `admin` without a demo password. Credentials entered for any username go to the server login endpoint, and password fields clear after successful login and logout.
-- The browser opens an authenticated fetch-based SSE stream. Numbered state and snapshot events update the selected session, while `{ownerId,threadId,taskId,turnId,text}` deltas apply only to the current authenticated owner's running task and turn.
-- Duplicate event IDs are discarded. Reconnection sends `Last-Event-ID`, a 30-second heartbeat watchdog reconnects stalled streams, and state polling remains a recovery path.
-- Server `partialReply` and `partialTurnId` values restore saved text after a refresh via `textContent`. Cancelled, failed, and interrupted work displays an explicit incomplete-output label, and saved fragments do not become successful artifacts.
-- Session search queries the server endpoint and discards older responses without silently replacing the selected session. Durable partial-state warnings remain visible for the selected session.
-- Failed, needs-review, and unconfirmed tasks expose recovery controls. Unconfirmed work is not automatically dispatched after a restart. The server authorizes every task action, so local role flags grant no access.
+## Datasets and experiments
 
-## File and delivery integrity
+Drafts are editable. A published snapshot freezes its hash and split membership. Filter by split, open **Source trace** to check provenance or export the version as JSON or JSONL. A red/green check runs the same assertion against the observed and corrected responses.
 
-Uploads, retries, previews, and adoptions verify byte hashes against the backend so content stays intact from upload to adoption.
+In **Experiments**, select a completed baseline and candidate. The comparison reports paired differences, sample counts, uncertainty and unavailable metrics. Open a row for individual assertions, changed output lines and links to trials. Repeated trials and missing pairs affect which conclusions are supported. See [evaluation math](../concepts/evaluation-math-and-flywheel.md).
 
-- Uploads transmit original bytes and compare the server's SHA-256 receipt. Text uploads cap at 256 KiB, each task accepts at most four references, and the backend checks upload type and immutable storage.
-- Retrying an unchanged message preserves its ID and request fingerprint. The browser persists only the pending ID and fingerprint, leaving prompt and attachment contents out of browser retry storage.
-- Signed previews require a same-origin `/preview/` capability and the currently read file hash inside an iframe with an empty sandbox policy.
-- Adoption sends the owned task, path, and current hash, then verifies the receipt hash.
+Use **Runs** for execution history and **Gates & Pareto** for release prerequisites. Jobs refresh while active. Live results, replay reports and incomplete evidence carry different labels.
 
-## Annotation
+## Review and calibration
 
-Start with the [standalone blind review page](../guides/prepare-human-review.md) to submit a decision and automatically create a regression for a confirmed failure. The following controls apply to the advanced form in **Feedback & regression**.
+| Shortcut | Action |
+| --- | --- |
+| `J` / `K` | Next / previous item |
+| `Y` / `N` | Pass / fail |
+| `1`–`9` | Mark fail and pick one of the first nine visible categories on a first review |
+| `A` / `T` / `B` | Prefer answer A, tie or prefer B on a pair |
+| `C` | Focus the reason field |
+| `Ctrl+Enter` or `⌘+Enter` | Submit and continue |
 
-- Blind mode removes taxonomy fields from displayed queue context and omits a primary failure from submission. No binary verdict is preselected, and Convergent Fail requires one radio selection among F1–F5.
-- Regression uses L1 guards. Calibration uses L2 with rubric `{id,version,instruction}` plus a reviewer verdict, note, and corrected output. A rubric version is distinct from a provider model revision.
-- Exports use an authenticated fetch and a local Blob download. Model keys are never requested or stored by these controls.
+Drafts belong to one reviewer and one version of the material. The service rechecks the revision on save. A submitted decision has a five-second undo window. Inspect **Results** for the source trace and created cases. **Taxonomy** manages failure categories.
 
-## Metric formatting
+**Judge alignment** uses the human label as reference. Select a false positive (FP) or false negative (FN) to read the human reason alongside verified judge quotations. Recalibration runs on the server. See [blind review](../guides/prepare-human-review.md) for eligibility rules.
 
-Displayed metrics reflect recorded server evidence and fall back to unavailable states when data is missing or incomplete.
+## Rollout
 
-- Missing or nonfinite numbers display as unavailable. Cash and list costs carry their reported currency, provider allowance is not reinterpreted as dollars, and subscription allocation can stay unknown.
-- Reported sample counts come from the server. A failed evaluation refresh leaves Pareto evidence unavailable and disables gate controls.
-- Trace timing comes from stored execution records, reasoning mode remains raw, summary, or unavailable, and attributes display as text. The viewer does not generate substitute model explanations or traces.
+The server checks the current revision, configuration and evidence before advancing. Editing version bindings and thresholds requires traffic to be off. Refresh stale state before retrying. The five-minute guardrail window, user-cluster A/B test and incident history have different time horizons. Follow a flagged sample back to its trace.
 
-### Execution waterfall
+Emergency rollback halts the candidate and opens an incident. Claim the incident and verify recovery before starting a new release. The service distinguishes a drill receipt from fresh live stable-version observations. Fixture A/B simulations have no promotion rights.
 
-- Hierarchy uses `spanId` and `parentSpanId`, and geometry uses numeric `startMs`/`endMs`.
-- Roots and siblings sort by start time, with retained snapshot order resolving ties. All valid intervals share one scale beginning at the earliest retained start.
-- Rows keep textual duration, offset, and parent labels at desktop and mobile widths. Selecting a row opens and focuses its existing payload details.
-- Missing, negative, nonfinite, or reversed timestamps have no bar and no inferred duration. Zero-duration intervals use a thin marker.
-- Unknown or ambiguous parent IDs remain roots with a warning, and cyclic references break with a warning. A child extending outside its recorded parent's interval preserves its actual timing and is labeled.
-- Snapshot truncation remains visible above the waterfall.
+## Sandbox
+
+The authenticated event stream resumes with the last acknowledged event ID. A 30-second heartbeat watchdog reconnects a stalled stream. Action buttons wait for the refreshed server snapshot, preventing a late event from authorizing a second submission. Search retrieves a page of the signed-in owner's sessions.
+
+**Verify & preview** checks bytes against the recorded SHA-256. Adopting a file requires that same digest in the receipt. Interrupted or rejected work cannot create a successful artifact. A negative rating enters review for the logical step.
 
 ## Verification scope
 
-Automated UI checks confirm rendering and contract behavior against the integrated backend. They do not measure model quality.
-
-| Check | Coverage |
-| --- | --- |
-| [Browser cases](../../tests/console.browser.spec.mjs) | Actual trace APIs, signed preview and adoption, convergent annotation, executable export, L1 runs, unavailable Pareto evidence, session search, and waiting feedback. The desktop and mobile main journey remains a separate regression. |
-| Waterfall browser case | Explicitly labeled trace protocol fixture checking ordering, geometry, keyboard payload selection, unavailable values, safe text, and mobile bounds. |
-| [Timeline unit cases](../../tests/trace-timeline.test.mjs) | Cyclic and ambiguous parents, zero durations, and children outside their parent interval. |
-
-> [!NOTE]
-> These checks require the integrated backend. A front-end build or an unavailable-state screenshot cannot establish endpoint or live model acceptance.
+The desktop and mobile journeys cover [sandbox](../../tests/v1-sandbox.browser.spec.mjs), [traces](../../tests/v1-traces.browser.spec.mjs), [datasets and experiments](../../tests/v1-experiments.browser.spec.mjs), [review](../../tests/v1-review.browser.spec.mjs), [rollout](../../tests/v1-rollout.browser.spec.mjs) and [cross-page actions](../../tests/v1-workflow.browser.spec.mjs). Each browser journey checks for script errors and content-security violations. A protocol double can exercise a configured judge or Pareto layout without establishing live quality.

@@ -8,7 +8,7 @@ Open [Traces](http://127.0.0.1:4317/traces) to inspect a conversation. Use **Con
 
 The trace list loads at most 200 rows per request. Select a row to see the response and evaluation layers. Open **Spans** for timing and payloads, then **Copy link** to share a location with someone who already has access. **Add to dataset** and **Queue review** act on the selected span in this view and on the whole trace in the conversation view. Unscored layers and missing timestamps stay empty.
 
-The transitional console remains available at [the local compatibility entry](http://127.0.0.1:4317/?legacy=1) for workflows still moving to the new pages.
+The Node service returns one browser application for the six [console routes](console-controls.md#access-and-navigation). `GET /traces` with an HTML Accept header loads the console. API clients should use `/api/v1/traces` for search and detail. Requests to `/traces?threadId=…` without an HTML Accept header retain the authenticated session response.
 
 ## Trace ingestion and lookup
 
@@ -22,7 +22,7 @@ Use an administrator session to create a key with `POST /api/v1/keys`. Send a na
 | `experiments:write` | `POST /api/v1/experiments` | Upload results. Only administrator sessions can start trials or run gates. |
 | `read` | `GET /api/v1/datasets` and `GET /api/v1/experiments` | Query datasets, comparisons and gate summaries. Runtime workspaces and review decisions remain private. |
 
-Use `q`, `source`, `status`, `model`, `version`, `environment`, `sessionId`, `experimentId`, `minMs`, `maxMs`, `minScore`, `maxScore` and `bloat=true` to narrow results. The list includes facets and a total. Use `limit` (1–200) and `offset` for paging.
+Use `q`, `source`, `status`, `model`, `version`, `environment`, `sessionId`, `experimentId`, `minMs`, `maxMs`, `minScore`, `maxScore` and `bloat=true` to narrow results. Score bounds apply to the minimum numeric score of each trace. The list includes facets and a total. Use `limit` (1–200) and `offset` for paging.
 
 Send uncompressed JSON up to 4 MiB and 2,048 spans per request. A child can arrive first. Retry with the same identity and IDs to replace a span without double counting. Payloads above 16 KiB receive a size warning. At 32 KiB the server clips the redacted content and marks the span. See [retention and configuration](env-and-config.md).
 
@@ -40,7 +40,7 @@ All data routes require a Bearer token, and the server derives the owner from th
 | `GET /auth/me` | Authenticated viewer |
 | `POST /auth/logout` | Revoke the current token |
 | `POST /sessions` | Create an owner session |
-| `GET /sessions` | List the owner's sessions |
+| `GET /sessions` | Owner sessions. Use `q`, `limit` and `offset` for search and paging. |
 | `POST /messages` | Idempotent task submission |
 | `GET /state?threadId=` | Execution attempts and task states |
 | `GET /events?threadId=` | Numbered SSE state updates |
@@ -51,7 +51,7 @@ All data routes require a Bearer token, and the server derives the owner from th
 | `GET /workspace` | Authorized file entries and SHA-256 |
 | `GET /workspace/read?path=` | Authorized text and SHA-256 |
 | `POST /tasks/feedback` | Update rating, deduplicate failure cluster |
-| `GET /admin/queue` | Reviewer queue (`?sort=priority` ranks unlabelled items first) |
+| `GET /admin/queue` | Administrative triage archive. Use [the review queue](evaluation-api.md#review-and-calibrate) for blind decisions. |
 | `GET /admin/triage/summary` | Tier 1 `knownL1Errors`, queue breakdown, and live theoretical saturation progress; administrator only |
 | `POST /admin/triage/sample-green` | Deterministically sample clean green completions (`weekly_green_audit`); administrator only |
 | `POST /admin/annotations` | Save note, saturation audit flags, and executable assertion |
@@ -59,7 +59,7 @@ All data routes require a Bearer token, and the server derives the owner from th
 | `GET /admin/dataset` | Reviewed regression and calibration cases |
 | `POST /admin/dataset/export` | Download the full review archive or a [versioned export](platform-console-api.md#reviewed-datasets) for regression, calibration review or optimization |
 | `GET /admin/rollout` | Current rollout policy, verified versions, guardrail status and cohort counts; administrator only |
-| `POST /admin/rollout` | Configure Canary/Shadow/A-B stage and thresholds; administrator only |
+| `POST /admin/rollout` | Maintain bindings and thresholds while off. Use the versioned release API for advancement. |
 | `POST /admin/rollout/rollback` | Immediate in-memory halt that bumps `rollback_epoch` and blocks the canary hash; administrator only |
 | `GET /admin/ab-metrics` | Cohort A/B evidence and guardrails, or reason codes when unavailable; administrator only |
 | `POST /admin/ab-metrics/simulate` | Fixture-only A/B analysis (`canPromote:false`); administrator only |
@@ -78,7 +78,7 @@ Mounted Agent Packs declare workflows with `1..10` steps and optional `confirm: 
 
 When a rollout policy is active, `POST /sessions` resolves a sticky `agent_variant`/`agent_hash` from a SHA-256 bucket. `GET /sessions` returns that assignment together with `experimentId` and `isWhitelist`. Whitelisted owners always receive the canary version and stay excluded from A/B cohorts.
 
-A halted canary hash rejects new turns with `409 {error:"CANARY_ROLLED_BACK",stableVersion}`. Because the halt is served from memory, it takes effect in under one millisecond. See the [console API reference](platform-console-api.md) for policy configuration, guardrail-driven rollback, cohort evidence, and the fixture-only simulation endpoint.
+A halted canary hash rejects new turns with `409 {error:"CANARY_ROLLED_BACK",stableVersion}`. The server checks its cached halt state before dispatch. The [release API](evaluation-api.md#control-a-release) covers configuration, guardrails, rollback and recovery.
 
 ## Replay catalogue
 
@@ -86,12 +86,4 @@ A halted canary hash rejects new turns with `409 {error:"CANARY_ROLLED_BACK",sta
 
 ## Browser views and controls
 
-The topbar `中文 / EN` switch persists in `localStorage` under `eval_trace_lang` and defaults to English. When `/health` reports Replay demo mode, the topbar also shows a 1-click `alice ⇄ admin` perspective switcher backed by `POST /auth/login`.
-
-| English view | Chinese view | Key indicators and routes |
-| --- | --- | --- |
-| Workbench | `工作台` | Task execution and review flow |
-| Diagnostics | `诊断与标注` | Waterfall context-bloat (`>16 KiB`) and truncation indicators, theoretical saturation progress with 3-tier pre-triage counts (`GET /admin/triage/summary`, `POST /admin/triage/sample-green`), and 1-click Red→Green TDD verification (`POST /admin/cases/verify-tdd`) |
-| Evaluation | `评测与灰度` | Pareto provenance (`live-model` vs `fixture-demo`), rollout policy controls with `<1ms` emergency rollback, and fixture-only A/B cohort simulation (`canPromote: false`) |
-
-Admin evaluation routes are `GET/POST /admin/evals` and `GET /admin/flywheel`, with evidence fields documented in the [console API reference](platform-console-api.md). An evaluation-only variant override must match a trusted catalogue version and come from an ephemeral trial account.
+See [console controls](console-controls.md) for all six views, language selection, keyboard shortcuts and evidence boundaries. The [administrative API](platform-console-api.md) also supports historical exports, evaluation jobs and outbox state. An evaluation-only variant override requires a trusted catalogue version and an ephemeral trial account.

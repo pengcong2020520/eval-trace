@@ -150,7 +150,7 @@ function eventScores(events) {
   }).filter(score => score.value !== null || score.label);
 }
 
-export function normalize(raw, redactor, now = Date.now()) {
+export function normalize(raw, redactor) {
   const span = redactor.object(raw);
   for (const id of [span.traceId,span.spanId,...(span.parentSpanId ? [span.parentSpanId] : [])]) {
     requireValue(typeof id === 'string' && /^[\w:.@-]{1,160}$/.test(id), 'INVALID_TRACE_OR_SPAN_ID');
@@ -168,10 +168,14 @@ export function normalize(raw, redactor, now = Date.now()) {
   const output = span.output ?? a['gen_ai.output.messages'] ?? a['gen_ai.tool.call.result'] ?? a['retrieval.documents']
     ?? a['gen_ai.retrieval.documents'] ?? a['output.value'] ?? a['langfuse.observation.output'] ?? a['langfuse.trace.output']
     ?? a['gen_ai.completion'] ?? (kind === 'retrieval' ? documents(a) : null);
-  const startMs = numeric(span.startMs) ?? numeric(span.endMs) ?? now;
-  if (numeric(span.startMs) === null) a['timing.unavailable'] = true;
-  const endMs = numeric(span.endMs) ?? (numeric(span.elapsedMs) == null ? null : startMs + Number(span.elapsedMs));
-  const elapsedMs = endMs == null ? null : Math.max(0, endMs - startMs);
+  // Duration-only events can be inspected but cannot be placed on a wall
+  // clock. Using ingestion time as a start would inflate old trace durations.
+  const startMs = numeric(span.startMs);
+  const recordedDuration = numeric(span.elapsedMs);
+  const endMs = numeric(span.endMs) ?? (startMs==null || recordedDuration==null ? null : startMs+recordedDuration);
+  const invalid = startMs!=null && endMs!=null && endMs<startMs;
+  if (startMs==null || invalid) a['timing.unavailable'] = true;
+  const elapsedMs = invalid ? null : startMs==null || endMs==null ? recordedDuration : endMs-startMs;
   const seconds = numeric(a['gen_ai.response.time_to_first_chunk']);
   const ttftMs = numeric(span.ttftMs ?? a['latency.ttft_ms'] ?? a['gen_ai.ttft_ms']) ?? (seconds == null ? null : Math.round(seconds * 1000));
   const decodeMs = numeric(span.decodeMs) ?? (ttftMs == null || elapsedMs == null || elapsedMs < ttftMs ? null : elapsedMs - ttftMs);

@@ -1,6 +1,9 @@
 .page { max-width:1260px; }
 .work { display:grid; grid-template-columns:minmax(0,1.9fr) minmax(290px,1fr); align-items:start; gap:18px; }
-.switcher { max-width:min(100%,450px); }
+.switcher { max-width:min(100%,450px); flex-wrap:wrap; }
+.previous { display:flex; text-align:left; justify-content:space-between; align-items:center; gap:10px; padding:10px; border-radius:7px; }
+.previous span { white-space:nowrap; }
+.previous:hover { background:var(--selected); }
 .compose { position:sticky; top:0; }
 .task { gap:16px; }
 .turn { display:flex; flex-direction:column; gap:6px; border-top:1px solid var(--rule); padding-top:14px; overflow-wrap:anywhere; }

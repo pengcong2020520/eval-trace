@@ -1,4 +1,5 @@
 import { activeFailure } from '../core/taxonomy.mjs';
+import { paging } from '../core/contracts.mjs';
 import { createReleaseControl } from './release-control.mjs';
 import { createBlindReview } from './blind-review.mjs';
 import { traceAttribution, blindQueueItem, blindMaterial, isBlindView, reviewProgress } from './trace-attribution.mjs';
@@ -52,11 +53,9 @@ import { serveConsole } from './console-assets.mjs';
 import { backupBeforeUpgrade } from '../core/migration.mjs';
 import { storeTurn } from '../core/trace-store.mjs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const MAX_BODY = 256 * 1024;
 const ROOTS = new Set(['inputs', 'drafts', 'outputs']);
-const WEB_DIR = fileURLToPath(new URL('../web/', import.meta.url));
 const DEMO_USERS = ['alice', 'bob', 'admin'];
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const json = (value) => JSON.stringify(value);
@@ -99,6 +98,12 @@ function workspacePath(value = '', allowRoot = false) {
   const parts = value.split('/');
   if (!ROOTS.has(parts[0]) || parts.some((part) => !part || part === '.' || part === '..')) fail(400, 'PATH_REJECTED');
   return parts.join('/');
+}
+
+export function checkDemoHost(host,allowDemoAccounts) {
+  if (allowDemoAccounts && !['127.0.0.1','localhost','::1'].includes(host)) {
+    throw new Error('Non-loopback APP_HOST requires APP_ADMIN_PASSWORD. Demo accounts are local only.');
+  }
 }
 
 /** A durable, loopback-first demonstrator. It provides no Linux uid sandbox. */
@@ -344,7 +349,8 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     const turnId = randomUUID(); let traceId = randomBytes(16).toString('hex'), spanId = randomBytes(8).toString('hex');
     const previous = q('SELECT trace_id,span_id FROM turns WHERE owner_id=? AND task_id=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', task.owner_id, task.id);
     let observationContext = provider.observability?.startStep({ ownerId: task.owner_id, threadId: task.session_id, step: stepId, reviseCount: task.revise_count, queuedAtMs: task.updated_ms,
-      environment: provider.evidenceMode === 'protocol-fixture' ? 'native-protocol-fixture' : 'production', previousTrace: previous ? { traceId: previous.trace_id, spanId: previous.span_id } : null,
+      environment: providerMode === 'replay' ? 'replay' : provider.evidenceMode === 'protocol-fixture' ? 'native-protocol-fixture' : 'production',
+      agentHash: task.agent_hash, previousTrace: previous ? { traceId: previous.trace_id, spanId: previous.span_id } : null,
       input: { text: task.prompt, attachments: parse(task.attachments_json, []).map(({ path, sha256 }) => ({ path, sha256 })) } });
     const endObservation = (outcome) => { if (!observationContext) return null; const context = observationContext; observationContext = null; return context.end(outcome); };
     let result, status, turnStatus, nextStepIndex = task.step_index, observedGeneration, failureUsage, knownFailure;
@@ -425,6 +431,8 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if(result.error && (observedGeneration?.usage || failureUsage)){const usage=observedGeneration?.usage || failureUsage;if(Number.isSafeInteger(usage.inputTokens) && usage.inputTokens>=0 && Number.isSafeInteger(usage.outputTokens) && usage.outputTokens>=0 && typeof usage.source==='string' && ((Number.isFinite(usage.estimatedCost) && usage.estimatedCost>=0 && ['CNY','USD'].includes(usage.currency)) || (providerMode==='native' && usage.priced===false && usage.estimatedCost===null))){result.usage=platform.redactor.object(usage);result.observedTools=platform.redactor.object(observedGeneration?.tools || []);result.rejectedOutput=platform.redactor.text(String(observedGeneration?.text || '')).slice(0,MAX_BODY);result.selectedModel=observedGeneration?.selectedModel || null;result.modelSource=observedGeneration?.modelSource || null;}}
     result.input={text:task.prompt,revision:task.revision,attachments:parse(task.attachments_json,[])};
+    result.agentId = platform.agentId;
+    result.evidenceMode = provider.evidenceMode;
     const elapsed = Date.now() - started;
     transaction(() => {
       run('INSERT INTO turns VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', turnId, task.owner_id, task.id, task.session_id, task.step_index, task.revise_count,
@@ -524,16 +532,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     }
     if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
-    if (url.searchParams.get('legacy')!=='1' && await serveConsole(req,res,url)) return;
-    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/demo-login.js','/review','/review.js','/review.css'].includes(url.pathname)) {
-      const filename = url.pathname === '/review' ? 'review.html' : url.pathname==='/' ? 'index.html' : url.pathname.slice(1);
-      try {
-        const content = await readFile(path.join(WEB_DIR,filename));
-        res.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
-        res.writeHead(200, { 'content-type': filename.endsWith('.js') ? 'text/javascript; charset=utf-8' : filename.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-        return res.end(content);
-      } catch (error) { if (error.code === 'ENOENT') fail(404, 'FILE_NOT_FOUND'); throw error; }
-    }
+    if (await serveConsole(req,res,url)) return;
     if (route === 'POST /auth/login') {
       const input = await body(req);
       const user = q('SELECT * FROM users WHERE username=?', string(input.username, 'username', 80));
@@ -554,8 +553,9 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       return send(res, 200, response);
     }
     const user = authenticate(req);
+    if (user.role==='reviewer' && !['GET /auth/me','POST /auth/logout'].includes(route)) fail(403,'REVIEW_ONLY');
     if (url.pathname.startsWith('/reviews/')) {
-      if (!['admin','reviewer'].includes(user.role)) fail(403,'REVIEWER_REQUIRED');
+      requireAdmin(user);
       if (route==='GET /reviews/queue') return send(res,200,blind.queue(user));
       if (route.startsWith('GET /reviews/items/')) return send(res,200,blind.detail(user,url.pathname.slice('/reviews/items/'.length)));
       if (route==='POST /reviews/draft' || route==='POST /reviews/confirm') {
@@ -563,7 +563,6 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       }
       fail(404,'NOT_FOUND');
     }
-    if (user.role==='reviewer' && !['GET /auth/me','POST /auth/logout'].includes(route)) fail(403,'REVIEW_ONLY');
     if (route==='GET /admin/review-sets' || route.startsWith('GET /admin/review-sets/')) {
       requireAdmin(user);
       const key=url.pathname.split('/')[3];
@@ -622,7 +621,17 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
         platform.sessionFact(q('SELECT * FROM sessions WHERE id=?',id)); });
       return send(res, 201, { id, ...(resolved ? { variant: resolved.variant, experimentId: resolved.experimentId, isWhitelist: resolved.isWhitelist } : {}) });
     }
-    if (route === 'GET /sessions') return send(res, 200, { sessions: all('SELECT * FROM sessions WHERE owner_id=? ORDER BY updated_ms DESC,rowid DESC', user.id).filter((session) => !url.searchParams.get('q') || session.name.includes(url.searchParams.get('q'))).map((session) => ({ id: session.id, name: session.name, updatedAt: session.updated_ms, replica_missing: false, agentVariant: session.agent_variant, agentHash: session.agent_hash, experimentId: session.experiment_id, isWhitelist: Boolean(session.is_whitelist) })) });
+    if (route === 'GET /sessions') {
+      const {limit,offset}=paging(url.searchParams);
+      const paged=url.searchParams.has('limit')||url.searchParams.has('offset');
+      const search=url.searchParams.get('q')||'';
+      const filter=' FROM sessions WHERE owner_id=? AND instr(name,?)>0';
+      const rows=all('SELECT *'+filter+' ORDER BY updated_ms DESC,rowid DESC LIMIT ? OFFSET ?',user.id,search,paged?limit:-1,offset);
+      const sessions=rows.map(s=>({id:s.id,name:s.name,updatedAt:s.updated_ms,replica_missing:false,
+        agentVariant:s.agent_variant,agentHash:s.agent_hash,experimentId:s.experiment_id,isWhitelist:Boolean(s.is_whitelist)}));
+      const meta=paged?{total:q('SELECT count(*) n'+filter,user.id,search).n,limit,offset}:{};
+      return send(res,200,{sessions,...meta});
+    }
     if (route === 'GET /state') return send(res, 200, state(ownedSession(user, url.searchParams.get('threadId'))));
     if (route === 'GET /events') {
       const session = ownedSession(user, url.searchParams.get('threadId'));
@@ -1070,6 +1079,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     async proposeTask(context,input){if(closing || context.signal?.aborted)fail(409,'TASK_CANCELLED');const user=q('SELECT * FROM users WHERE id=?',context.ownerId);if(!user)fail(403,'PROPOSAL_PERMISSION_DENIED');const source=ownedTask(user,{threadId:context.threadId,taskId:context.taskId});return proposeFor(user,source,input,{fromModel:true,signal:context.signal});},
     async listen(port = 0, host = '127.0.0.1') {
       if (closing || server.listening) throw new Error('Application is closed or already listening');
+      checkDemoHost(host,allowDemoAccounts);
       await platform.ready();
       await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, () => { server.off('error', reject); resolve(); }); });
       const address = server.address(); appBaseUrl = `http://${host.includes(':') ? `[${host}]` : host}:${address.port}`;

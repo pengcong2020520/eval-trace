@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withJudgeFixture } from './judge-protocol.mjs';
+import { independentReview } from '../app/core/review-material.mjs';
+import { decode } from '../app/core/contracts.mjs';
 import { setTimeout as tick } from 'node:timers/promises';
 import { login, request, withApplication } from '../scripts/test-helpers.mjs';
 import { agreementStats, calibrateJudge, validateCalibrationArtifact } from '../app/eval/calibration.mjs';
@@ -80,6 +82,17 @@ test('server recomputes disagreement cells, forbids test aliases and rejects bro
 // model, human labels or production admission evidence are created here.
 test('bounded server judging binds independent labels to immutable versions and exposes separate L2 prerequisites',async()=>{
   await withJudgeFixture(async({admin,version,db,calls,started,release,env})=>{
+    const example=decode(db.prepare('SELECT * FROM dataset_items WHERE version_id=? LIMIT 1').get(version.id));
+    assert.ok(independentReview(db,example));
+    db.exec('SAVEPOINT evidence');
+    for (const change of ["environment='simulation'","provenance='protocol-fixture'","provenance='replay-fixture'"]) {
+      db.exec('UPDATE traces SET '+change);
+      assert.equal(independentReview(db,example),undefined);
+      db.exec('ROLLBACK TO evidence');
+    }
+    db.exec("UPDATE review_decisions SET data_json=json_set(data_json,'$.demo',1) WHERE role='independent'");
+    assert.equal(independentReview(db,example),undefined);
+    db.exec('ROLLBACK TO evidence; RELEASE evidence');
     const item=await admin(route,spec);
     const path=route+'/'+item.id;
     const body={revision:1,versionId:version.id,split:'test'};

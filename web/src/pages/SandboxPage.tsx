@@ -1,23 +1,50 @@
 import { useEffect, useRef, useState } from 'react';
-import { Paperclip, Play, Plus, Send, SquareTerminal, X } from 'lucide-react';
+import { History, Paperclip, Play, Plus, Search, Send, SquareTerminal, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useWorkspace } from '../lib/context';
 import { useAbortableFetch, useActiveJobPolling, useEventStream } from '../lib/hooks';
-import { useLang } from '../lib/i18n';
+import { dateTime, useLang } from '../lib/i18n';
 import { useQueryState } from '../lib/router';
 import { reduceEvent, send, sum, upload } from '../lib/sandbox';
 import type { FileRef, RunState, Scenario, SessionInfo } from '../lib/sandbox';
-import { Badge, Busy, Empty, IconButton, Problem } from '../components/Shared';
+import { Badge, Busy, Dialog, Empty, IconButton, Pager, Problem } from '../components/Shared';
 import { SandboxTask } from '../components/SandboxTask';
 import styles from './SandboxPage.module.css';
 
-function Run({thread,scenario,refresh}:{thread:string;scenario?:Scenario;refresh:number}) {
+function SessionHistory({choose,close}:{choose:(id:string)=>void;close:()=>void}){
+  const {t}=useLang();
+  const [offset,move]=useState(0),[q,search]=useState('');
+  const params=new URLSearchParams({q,limit:'12',offset:String(offset)});
+  const {data,error,loading,retry}=useAbortableFetch<{sessions:(SessionInfo&{updatedAt:number})[];limit:number;offset:number;total:number}>('/sessions?'+params);
+  return <Dialog title={t('历史会话','Session history')} close={close}>
+    <div className="column">
+      <div className="search"><Search size={16}/>
+        <input type="search" autoFocus aria-label={t('搜索会话','Search sessions')} placeholder={t('按会话名称搜索','Search by session name')}
+          value={q} maxLength={150} onChange={e=>{search(e.target.value);move(0);}}/></div>
+      <Problem error={error} retry={retry}/>
+      {loading&&!data&&<Busy/>}
+      {data?.total===0&&<Empty title={t('没有匹配的会话','No matching sessions')}/>}
+      {data?.sessions.map(s=><button type="button" className={styles.previous} key={s.id} onClick={()=>choose(s.id)}>
+        <b className="truncate">{s.name}</b><span className="quiet small">{dateTime(s.updatedAt,true)}</span>
+      </button>)}
+      {data&&<Pager {...data} change={move}/>}
+    </div>
+  </Dialog>;
+}
+
+function Run({thread,scenario,refresh,busy,setBusy}:{
+  thread:string;scenario?:Scenario;refresh:number;busy:boolean;setBusy:(value:boolean)=>void;
+}) {
   const {t}=useLang(),{user}=useWorkspace();
   const [state,set]=useState<RunState>();
   const url='?threadId='+encodeURIComponent(thread);
   const channel=useEventStream('/events'+url,event=>set(prev=>reduceEvent(prev,event,thread,user.id)));
   const initial=useAbortableFetch<RunState>('/state'+url);
   const {retry,data}=initial;
+  async function reconcile() {
+    const data=await api<RunState>('/state'+url);
+    set(prev=>reduceEvent(prev,{type:'state',id:0,data},thread,user.id));
+  }
   useEffect(()=>{
     // A snapshot must never replace later deltas from an already connected stream.
     if(data)set(old=>reduceEvent(old,{type:'state',id:0,data},thread,user.id));
@@ -37,14 +64,14 @@ function Run({thread,scenario,refresh}:{thread:string;scenario?:Scenario;refresh
     {state&&!state.queue.jobs.length&&<div className="card">
       <Empty title={t('开始一段新对话','Start a new chat')} detail={t('发送消息或运行示例。','Send a message or run a sample.')}/></div>}
     {state&&[...state.queue.jobs].reverse().map(job=>
-      <SandboxTask key={job.taskId} job={job} run={state} scenario={scenario} refresh={retry}/>)}
+      <SandboxTask key={job.taskId} job={job} run={state} scenario={scenario} refresh={reconcile} busy={busy} setBusy={setBusy}/>)}
   </>;
 }
 
 export default function SandboxPage() {
   const {t}=useLang(),{health}=useWorkspace();
   const demo=health.mode==='replay';
-  const sessions=useAbortableFetch<{sessions:SessionInfo[]}>('/sessions');
+  const [history,showHistory]=useState(false);
   const scenario=useAbortableFetch<Scenario>('/demo-scenario');
   const {get,update}=useQueryState(),thread=get('thread');
   const [prompt,write]=useState(''),[files,attach]=useState<FileRef[]>([]);
@@ -59,7 +86,7 @@ export default function SandboxPage() {
   }
   async function create(name?:string) {
     const {id}=await api<SessionInfo>('/sessions',{body:{name:name?.slice(0,55)||t('演练 ','Session ')+new Date().toLocaleTimeString()}});
-    sessions.retry();update({thread:id});
+    update({thread:id});
     return id;
   }
   async function launch(example=false) {
@@ -67,7 +94,7 @@ export default function SandboxPage() {
     const refs=example?await Promise.all(sample!.attachments.map(upload)):files;
     const id=thread||await create(text);
     await send(id,text,refs);
-    write('');attach([]);refresh(n=>n+1);sessions.retry();
+    write('');attach([]);refresh(n=>n+1);
   }
   async function add(file:File) {
     if(file.size>1024*1024)throw new ApiError('FILE_TOO_LARGE');
@@ -79,18 +106,17 @@ export default function SandboxPage() {
     <div className="page-head wrap">
       <h1>{t('演练沙箱','Sandbox')}</h1>
       <div className={'row '+styles.switcher}>
-        <select aria-label={t('会话','Session')} value={thread} disabled={busy} onChange={e=>update({thread:e.target.value})}>
-          <option value="">{t('选择历史会话','Select a session')}</option>
-          {sessions.data?.sessions.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
+        <button className="button" disabled={busy} onClick={()=>showHistory(true)}>
+          <History size={15}/>{t('历史会话','Session history')}</button>
         <button className="button" disabled={busy} onClick={()=>act(async()=>{await create();})}>
           <Plus size={15}/>{t('新建会话','New session')}</button>
       </div>
     </div>
-    <Problem error={sessions.error} retry={sessions.retry}/><Problem error={scenario.error} retry={scenario.retry}/>
+    {history&&<SessionHistory close={()=>showHistory(false)} choose={id=>{update({thread:id});showHistory(false);}}/>}
+    <Problem error={scenario.error} retry={scenario.retry}/>
     <div className={styles.work}>
       <div className="column">
-        {thread?<Run key={thread} thread={thread} scenario={sample} refresh={revision}/>:<div className="card">
+        {thread?<Run key={thread} thread={thread} scenario={sample} refresh={revision} busy={busy} setBusy={setBusy}/>:<div className="card">
           <Empty icon={<SquareTerminal size={25}/>} title={demo?t('用一次回放试走完整流程','Try a recorded workflow'):t('发送第一条消息','Send a message')}
             detail={demo?t('运行示例后，逐步确认 AI 的回复。最后校验文件并采纳，每一步都有独立链路。','Run the sample, confirm each step and verify the artifact before adopting it. Each step has its own trace.'):
               t('将使用当前配置的运行环境。','Uses the configured runtime.')}/>

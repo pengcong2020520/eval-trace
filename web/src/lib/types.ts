@@ -9,9 +9,9 @@ export interface Page<T> {items:T[];limit:number;offset:number;total:number}
 export interface TraceRow {
   traceId:string; name:string; status:string; source:string; provenance:string; environment:string;
   agentId:string|null; agentVersion:string|null; sessionId:string|null; inputPreview:string;outputPreview:string;
-  model:string|null; elapsedMs:number|null; startMs:number; createdMs:number; ttftMs:number|null;
+  model:string|null; elapsedMs:number|null; startMs:number|null; createdMs:number; ttftMs:number|null;
   inputTokens:number|null;outputTokens:number|null; spanCount:number; pinned:number;
-  minScore:number|null; hasBloat:number; truncated:number; errorCode:string|null;
+  minScore:number|null; hasBloat:number; truncated:number; errorCode:string|null;failedLayer?:string|null;
 }
 export interface TraceList extends Page<TraceRow> { facets: Record<string,{value:string;count:number}[]> }
 export interface Score {
@@ -26,7 +26,7 @@ export interface Span {
   links:{traceId?:string;spanId?:string}[];costAmount:number|null;costCurrency:string|null;
 }
 export interface Trace extends TraceRow {
-  input:unknown;output:unknown;metadata:Record<string,unknown>;endMs:number|null;
+  input:unknown;output:unknown;metadata:Record<string,unknown>;endMs:number|null;queueWaitMs:number|null;
   scores:Score[]; spans:Span[]; datasets:{id:string;slug:string;name:string}[];
   tags:string[];costAmount:number|null;costCurrency:string|null;parentTraceId?:string;
   cachedInputTokens:number|null;reasoningTokens:number|null;experimentId?:string;

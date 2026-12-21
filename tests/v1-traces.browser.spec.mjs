@@ -1,8 +1,30 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { test, expect, button, signIn, apiClient, fits } from './v1-browser.mjs';
 
 const attr=(key,value)=>({key,value:{stringValue:typeof value==='string'?value:JSON.stringify(value)}});
 const id=()=>randomBytes(8).toString('hex');
+test('the Chinese walkthrough connects a bad answer to the exact retrieval and generation spans',async({page,request})=>{
+  const manual=await readFile('docs/playbook/01-four-layer-context-and-trace-diagnosis.md','utf8');
+  // Extract only the example data and local paths. Never execute commands in documentation.
+  const sample=JSON.parse(manual.split("<<'JSON'\n")[1].split('\nJSON\n')[0]);
+  const links=[...manual.matchAll(/\(http:\/\/127\.0\.0\.1:4317(\/traces\?[^)]+)\)/g)].map(m=>m[1]);
+  expect(links).toHaveLength(3);
+  const api=await apiClient(request);
+  expect((await api('traces',sample)).received).toBe(3);
+  const record=await api('traces/'+sample.traceId);
+  expect(record.ttftMs).toBe(370);
+  expect(record.spans.find(s=>s.spanId==='answer').ttftMs).toBe(150);
+  await signIn(page,links[0],'admin','zh');
+  await expect(page.getByText('每批最多 100 个，分六批。',{exact:true}).last()).toBeVisible();
+  await expect(page.getByRole('button',{name:/L1 规则检查/})).toContainText('未通过');
+  for(const [path,evidence] of [[links[1],'导入旧版说明'],[links[2],'参考旧版说明，每批最多 100 个。']]){
+    await page.goto(path);
+    await expect(page.getByTestId('node-info')).toContainText(evidence);
+    await fits(page);
+  }
+});
+
 test('login uses demo defaults only on loopback demo and preserves password manager fields',async({page})=>{
   let logins=0;
   page.on('request',req=>{if(req.url().endsWith('/auth/login'))logins++;});

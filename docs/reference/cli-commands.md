@@ -32,7 +32,7 @@ Run these commands from the repository root with Node.js 24 or later to launch l
 
 ## Export and verify reviewed data
 
-Download **All reviewed cases** from [Diagnostics](platform-console-api.md#reviewed-datasets) and save the archive as `artifacts/reviews.json`. With at least one L1 case that has a matching replay tape, run the following command.
+For the v0.2 case archive, send an authenticated administrator request to [`POST /admin/dataset/export`](platform-console-api.md#reviewed-datasets) with target `all` and save the result as `artifacts/reviews.json`. With at least one L1 case that has a matching replay tape, run the commands below. For current cases, use [snapshot export](evaluation-api.md#save-a-case) and run the experiment on that snapshot.
 
 ```sh
 npm run eval:dataset -- --input artifacts/reviews.json --target regression --dataset-version 1.0.0

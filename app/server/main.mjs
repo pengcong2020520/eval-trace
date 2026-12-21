@@ -6,7 +6,7 @@ import { createLiveEvaluationRunner } from './live-evaluation.mjs';
 import { liveEvaluationConfig } from './live-evaluation-config.mjs';
 import { nativeToolSpecs, createParentToolHandler } from './native-tools.mjs';
 import { createLangfuseV4Transport } from '../flywheel/langfuse-v4.mjs';
-import { createApplication } from './application.mjs';
+import { checkDemoHost, createApplication } from './application.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
 import { createNativeProvider } from '../runtime/native-provider.mjs';
 import { createExternalAdapter } from '../runtime/external-adapter.mjs';
@@ -20,11 +20,9 @@ const gatewayReady = ['AGENT_GATEWAY_URL', 'AGENT_GATEWAY_KEY', 'CODEX_MODEL'].e
 const mode = process.env.APP_PROVIDER || (gatewayReady ? 'native' : 'replay');
 if (!['replay', 'native', 'external'].includes(mode)) throw new Error('APP_PROVIDER must be replay, native or external');
 if (process.env.APP_STORAGE && process.env.APP_STORAGE !== 'sqlite') throw new Error('APP_STORAGE must be sqlite');
-const host = process.env.APP_HOST || '127.0.0.1';
-const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
+const host = process.env.APP_HOST === '[::1]' ? '::1' : process.env.APP_HOST || '127.0.0.1';
 const adminPassword = process.env.APP_ADMIN_PASSWORD || null;
-if (!loopback && (mode === 'native' || mode === 'external') && (!adminPassword || adminPassword.length < 16 || adminPassword.length > 512))
-  throw new Error('Non-loopback APP_HOST requires APP_ADMIN_PASSWORD of 16..512 characters');
+checkDemoHost(host,!adminPassword);
 if (adminPassword && (adminPassword.length < 16 || adminPassword.length > 512 || adminPassword === 'local-demo'))
   throw new Error('APP_ADMIN_PASSWORD must contain 16..512 characters and differ from local-demo');
 const reviewerPassword = process.env.APP_REVIEWER_PASSWORD || null;
