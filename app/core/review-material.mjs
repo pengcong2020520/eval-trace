@@ -19,11 +19,18 @@ function view(input,output) {
   const transcript=visible(output);
   const messages=transcript.some(m=>m.role==='user')?transcript:visible(input);
   let reply=text(output);
-  if (transcript.length && transcript.at(-1).role==='assistant') reply=transcript.at(-1).content;
+  const responseIndex=transcript.findLastIndex(m=>m.role==='assistant');
+  // A conversation often ends with a user acknowledgement. Keep that visible
+  // to the reviewer, outside the input that was available to the assistant.
+  const followup=responseIndex>=0 ? transcript.slice(responseIndex+1) : [];
+  if (responseIndex>=0) {
+    reply=transcript[responseIndex].content;
+    if (messages===transcript) messages.splice(responseIndex);
+  }
   if (!messages.some(m=>m.role==='user') && text(input)) messages.unshift({role:'user',content:text(input)});
   if (input?.revision && typeof input.revision==='string' && !transcript.length) messages.push({role:'user',content:input.revision});
-  if (messages.at(-1)?.role==='assistant' && messages.at(-1).content===reply) messages.pop();
-  return {messages,reply};
+  if (messages!==transcript && messages.at(-1)?.role==='assistant' && messages.at(-1).content===reply) messages.pop();
+  return {messages,reply,followup,silent:responseIndex<0 && transcript.length>0 && !reply.trim()};
 }
 function fromTrace(db,traceId,spanId=null) {
   const row=spanId?db.prepare('SELECT * FROM spans WHERE trace_id=? AND span_id=?').get(traceId,spanId):
@@ -33,11 +40,13 @@ function fromTrace(db,traceId,spanId=null) {
   return {...view(source.input,source.output),truncated:!!source.truncated,spanId};
 }
 function snapshot(left,right=null) {
-  if (!left.messages.some(m=>m.role==='user' && m.content.trim()) || !left.reply.trim() || (right && !right.reply.trim()))
+  if (!left.messages.some(m=>m.role==='user' && m.content.trim()) || (!left.reply.trim() && !left.silent) ||
+      (right && !right.reply.trim() && !right.silent))
     reject(422,'REVIEW_EVIDENCE_INCOMPLETE');
   if (right && json(left.messages)!==json(right.messages)) reject(409,'PAIR_INPUT_MISMATCH');
   const swap=right && randomInt(2)===1;
   return {messages:left.messages,outputs:right?(swap?[right.reply,left.reply]:[left.reply,right.reply]):[left.reply],
+    followup:right?[]:left.followup,
     swap:!!swap,truncated:left.truncated || !!right?.truncated,spanId:left.spanId ?? null,otherSpanId:right?.spanId ?? null};
 }
 
@@ -98,6 +107,7 @@ export function loadReview({db,user,redactor},id) {
   const material=materialFor(db,row,redactor);
   const binding=hash(json([id,user.id,material,primary?.id ?? null]));
   const payload={id,kind:row.kind,messages:material.messages,outputs:material.outputs,truncated:material.truncated,
+    followup:material.followup ?? [],noReply:material.outputs.map(output=>!output.trim()),
     independent:!!primary,binding,revision:previous?.data.revision ?? 0,
     draft:previous?.data.binding===binding?previous.data.fields:null};
   return {payload,row,previous,primary,material};

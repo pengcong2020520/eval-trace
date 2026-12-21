@@ -57,9 +57,11 @@ function promote(db,row,material,fields,id,verified) {
   const expected={decisionId:id,humanPass:!fail,candidateOutput:material.outputs[0],
     ...(fail?{failedOutput:material.outputs[0],correctedOutput:fields.correctedOutput.trim()}:{}),note:fields.note};
   const entry={input,expected,itemKey:id,sourceTraceId:row.traceId,sourceSpanId:material.spanId,tags:fail?[fields.failureId]:[]};
-  const calibration=saveItem(db,ensureSet(db,'calibration'),{...entry,split:'dev'},{reviewed:true});
+  // An explicit no-reply decision is reviewable but cannot supply a verbatim
+  // answer quote to a binary judge. Keep it out of the calibration set.
+  const calibration=material.outputs[0].trim()?saveItem(db,ensureSet(db,'calibration'),{...entry,split:'dev'},{reviewed:true}):null;
   const regression=fail ? saveItem(db,ensureSet(db,'regression'),{...entry,split:'regression',assertions:verified.assertions},{reviewed:true}) : null;
-  return {calibrationId:calibration.id,regressionId:regression?.id ?? null};
+  return {calibrationId:calibration?.id ?? null,regressionId:regression?.id ?? null};
 }
 
 function scoreDecision(db,id,row,material,verdict,role,now) {

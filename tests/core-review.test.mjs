@@ -98,6 +98,41 @@ test('second review hides first answers, prevents stale submission and respects 
   });
 });
 
+test('a closing user message stays visible without entering the answer or its regression input',async()=>{
+  await withApplication(async context=>{
+    const {admin,db}=await setup(context);
+    try {
+      const messages=[{role:'user',content:'When?'},{role:'assistant',content:'Tomorrow morning.'},
+        {role:'user',content:'What time?'},{role:'assistant',content:'Around ten.'},{role:'user',content:'Thanks'}];
+      await admin('/traces',{traceId:'conversation',spanId:'s',input:'When?',output:{messages}});
+      const item=path+'/'+(await admin(path,{traceId:'conversation'})).id;
+      const material=await admin(item);
+      assert.deepEqual(material.messages,messages.slice(0,3));
+      assert.deepEqual(material.outputs,['Around ten.']);
+      assert.deepEqual(material.followup,[messages.at(-1)]);
+      await admin(item+'/submit',envelope(material,good));
+      const row=db.prepare('SELECT input_json,expected_json FROM dataset_items').get();
+      assert.deepEqual(JSON.parse(row.input_json),{messages:messages.slice(0,3)});
+      assert.equal(JSON.parse(row.expected_json).candidateOutput,'Around ten.');
+    } finally {db.close();}
+  });
+});
+
+test('a transcript with no reply can be reviewed without inventing calibration text',async()=>{
+  await withApplication(async context=>{
+    const {admin,db}=await setup(context);
+    try {
+      await admin('/traces',{traceId:'silent',spanId:'s',output:{messages:[{role:'user',content:'Just saying hi'}]}});
+      const item=path+'/'+(await admin(path,{traceId:'silent'})).id;
+      const material=await admin(item);
+      assert.deepEqual(material.noReply,[true]);
+      assert.equal(material.outputs[0],'');
+      await admin(item+'/submit',envelope(material,good));
+      assert.equal(db.prepare('SELECT count(*) n FROM dataset_items').get().n,0);
+    } finally {db.close();}
+  });
+});
+
 test('pairwise order is stable, input-matched and never leaks identities or flips scores',async()=>{
   await withApplication(async context=>{
     const {admin,review,db}=await setup(context);
