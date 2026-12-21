@@ -1,6 +1,49 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
+test('local admin pages prefill the demo login without submitting or overriding user input',async ({page})=>{
+  const username=page.locator('#login [autocomplete=username]');
+  const password=page.locator('#login [autocomplete=current-password]');
+  let submissions=0;
+  page.on('request',req=>{if(req.url().endsWith('/auth/login')) submissions++;});
+  for(const path of ['/review','/ops#traces']){
+    await page.goto(path);
+    await expect(username).toHaveValue('admin');
+    await expect(password).toHaveValue('local-demo');
+    await expect(password).toHaveAttribute('type','password');
+  }
+  expect(submissions).toBe(0);
+  await page.getByRole('button',{name:'登录运营台'}).click();
+  await expect(page.locator('#logout')).toBeVisible();
+  await page.locator('#logout').click();
+  await expect(password).toHaveValue('local-demo');
+  expect(submissions).toBe(1);
+
+  const pending=page.waitForRequest('**/health');
+  let resume;
+  const hold=new Promise(resolve=>{resume=resolve;});
+  await page.route('**/health',async route=>{await hold;await route.continue();});
+  await page.goto('/ops',{waitUntil:'domcontentloaded'});
+  await pending;
+  // A password manager can populate the form before the auth panel is shown.
+  await username.evaluate(field=>{field.value='another-account';});
+  resume();
+  await expect(page.locator('#demo')).toBeVisible();
+  await expect(username).toHaveValue('another-account');
+  await expect(password).toHaveValue('');
+});
+
+test('preprovisioned admin pages do not prefill demo credentials',async ({page})=>{
+  await page.route('**/health',route=>route.fulfill({json:{authMode:'preprovisioned'}}));
+  for(const path of ['/review','/ops']){
+    await page.goto(path);
+    await expect(page.locator('#login')).toBeVisible();
+    await expect(page.locator('#demo')).toBeHidden();
+    await expect(page.locator('#login [autocomplete=username]')).toHaveValue('');
+    await expect(page.locator('#login [autocomplete=current-password]')).toHaveValue('');
+  }
+});
+
 test('Pi trace links open the selected turn and keep Wiki citations separate from blocked drafts', async ({page})=>{
   const traceId='pi-trace-fixture',event='fixture-event';
   const rows=[{id:traceId,event,route:'wiki',tools:1,version:'1.3.0',signals:['draft_blocked'],platform:'douyin'}];
