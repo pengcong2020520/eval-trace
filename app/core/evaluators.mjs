@@ -6,7 +6,7 @@ import { digest } from '../eval/validation.mjs';
 import { decode, isObject, json, parse, reject, requireValue, textField } from './contracts.mjs';
 import { transaction } from './sql.mjs';
 import {
-  changeEvaluator, evaluator, exampleHashes, fewShots, history, calibrationDetail, importArtifact, rubricOf, storeCalibration,
+  changeEvaluator, evaluator, exampleHashes, examplePage, fewShots, history, calibrationDetail, importArtifact, rubricOf, storeCalibration,
 } from './calibration-store.mjs';
 
 function selectedRows(db,body,item,demo) {
@@ -147,6 +147,7 @@ export function createEvaluators({db,env,redactor,demo}) {
     const [method]=route.split(' ');
     const [id,action,reportId,...extra]=url.pathname.split('/').slice(4);
     if (extra.length) reject(404,'ROUTE_NOT_FOUND');
+    if (route==='GET /api/v1/evaluators/examples') return examplePage(db,url.searchParams);
     if (method==='GET' && !id) {
       const items=db.prepare('SELECT * FROM evaluators ORDER BY updated_ms DESC').all().map(decode);
       return {items,configured:!!config,missing,busy:!!active,publication:state(),demo,limit:100,concurrency:2};

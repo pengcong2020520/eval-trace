@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { agreementStats, validateCalibrationArtifact, validateRubric } from '../eval/calibration.mjs';
 import { digest } from '../eval/validation.mjs';
-import { decode, isObject, json, parse, reject, requireValue, textField } from './contracts.mjs';
+import { decode, isObject, json, paging, parse, reject, requireValue, textField } from './contracts.mjs';
 
 export function evaluator(db,id) {
   const row=decode(db.prepare('SELECT * FROM evaluators WHERE id=?').get(textField(id,128)));
@@ -17,26 +17,60 @@ export function exampleHashes(input) {
   return keys.map(digest);
 }
 
-export function fewShots(db,ids) {
-  requireValue(Array.isArray(ids) && ids.length<=8 && new Set(ids).size===ids.length,'INVALID_FEW_SHOTS');
-  if (!ids.length) return [];
+function heldOut(db) {
   const reserved=new Set();
   for (const row of db.prepare("SELECT source_trace_id,input_json FROM dataset_items WHERE split='test'").iterate()) {
     if (row.source_trace_id) reserved.add('trace:'+row.source_trace_id);
     for(const key of exampleHashes(parse(row.input_json))) reserved.add(key);
   }
-  return ids.map(id=>{
-    const row=decode(db.prepare('SELECT * FROM dataset_items WHERE id=?').get(textField(id)));
-    if (!row || !['train','dev'].includes(row.split)) reject(400,'TRAIN_DEV_REQUIRED');
-    if ((row.sourceTraceId && reserved.has('trace:'+row.sourceTraceId)) || exampleHashes(row.input).some(k=>reserved.has(k)))
-      reject(409,'TEST_LEAKAGE');
-    const exp=row.expected;
-    requireValue(isObject(exp) && typeof exp.humanPass==='boolean','HUMAN_LABEL_REQUIRED');
-    const output=textField(exp.candidateOutput ?? exp.failedOutput,4000);
-    if (row.status==='reviewed' && db.prepare('SELECT 1 FROM review_decisions WHERE id=? AND updated_ms>?')
-      .get(exp.decisionId ?? null,Date.now()-5000)) reject(409,'REVIEW_UNDO_PENDING');
-    return {input:textField(promptOf(row.input),4000),output,pass:exp.humanPass};
-  });
+  return reserved;
+}
+
+function example(db,row,reserved) {
+  if (!row || !['train','dev'].includes(row.split)) reject(400,'TRAIN_DEV_REQUIRED');
+  if ((row.sourceTraceId && reserved.has('trace:'+row.sourceTraceId)) || exampleHashes(row.input).some(k=>reserved.has(k)))
+    reject(409,'TEST_LEAKAGE');
+  const exp=row.expected;
+  requireValue(isObject(exp) && typeof exp.humanPass==='boolean','HUMAN_LABEL_REQUIRED');
+  const output=textField(exp.candidateOutput ?? exp.failedOutput,4000);
+  if (row.status==='reviewed' && db.prepare('SELECT 1 FROM review_decisions WHERE id=? AND updated_ms>?')
+    .get(exp.decisionId ?? null,Date.now()-5000)) reject(409,'REVIEW_UNDO_PENDING');
+  return {input:textField(promptOf(row.input),4000),output,pass:exp.humanPass};
+}
+
+export function fewShots(db,ids) {
+  requireValue(Array.isArray(ids) && ids.length<=8 && new Set(ids).size===ids.length,'INVALID_FEW_SHOTS');
+  if (!ids.length) return [];
+  const reserved=heldOut(db);
+  return ids.map(id=>example(db,decode(db.prepare('SELECT * FROM dataset_items WHERE id=?').get(textField(id))),reserved));
+}
+
+// Only offer labeled development data. Recheck the same eligibility rules
+// on save, at each run and when publishing, even for an old browser tab.
+export function examplePage(db,params) {
+  const {limit,offset}=paging(params);
+  const split=params.get('split')||'dev';
+  requireValue(['train','dev'].includes(split),'TRAIN_DEV_REQUIRED');
+  const args=[split];
+  let filter=` FROM dataset_items i JOIN datasets d ON i.dataset_id=d.id
+    WHERE i.version_id IS NULL AND i.split=? AND json_type(i.expected_json,'$.humanPass') IN ('true','false')`;
+  if (params.get('q')) {
+    filter+=' AND (instr(i.input_json,?) OR instr(d.name,?) OR instr(i.item_key,?))';
+    const text=textField(params.get('q'),150);
+    args.push(text,text,text);
+  }
+  const total=db.prepare('SELECT count(*) n'+filter).get(...args).n;
+  const reserved=total?heldOut(db):new Set();
+  const items=db.prepare('SELECT i.*,d.name dataset'+filter+' ORDER BY i.created_ms DESC,i.id LIMIT ? OFFSET ?')
+    .all(...args,limit,offset).map(decode).map(row=>{
+      const {id,dataset,itemKey}=row;
+      try { return {id,dataset,itemKey,split,...example(db,row,reserved)}; }
+      catch(error) {
+        if (![400,409].includes(error.status)) throw error;
+        return {id,dataset,itemKey,split,blocked:error.code};
+      }
+    });
+  return {items,total,limit,offset};
 }
 
 export function rubricOf(db,item) {

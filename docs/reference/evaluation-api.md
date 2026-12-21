@@ -44,11 +44,13 @@ Send `POST /review/queue` with a trace ID. Add `otherTraceId` for two answers to
 | Suffix | Effect |
 | --- | --- |
 | `/draft` | Save a private draft and use the new revision. |
-| `/verify` | Check a failure before submission. Include `failureId`, `correctedOutput`, `check` (include, exclude or once) and `phrase`. |
+| `/verify` | Preview a failed answer with `verdict` set to `fail`, `correctedOutput`, `check` (include, exclude or once) and `phrase`. The response shows both outcomes even if the check fails. Submission repeats the check and requires a note and active `failureId`. |
 | `/submit` | Submit a note and verdict (pass, fail, A, B or tie). A single failed answer with a verified correction creates a regression draft. A second reviewer sees the original evidence. |
 | `/undo` | Send the returned decision `id` within five seconds. Scores, saturation and derived samples revert together. |
 
 Administrators can query `GET /review/results` and `GET /taxonomy`. Add a category through `POST /taxonomy` or update it with `PATCH /taxonomy/:id`. Set `mergeInto` to an active category ID to merge. Each changed boundary resets the saturation window and keeps original labels auditable.
+
+Use `GET /evaluators/examples?split=dev` or `split=train` to find labeled few-shot candidates. Search by input, key or dataset name with `q` and paginate with `limit` and `offset`. A blocked row includes a reason and omits the answer. Save at most eight eligible IDs. Test examples and overlapping inputs are excluded from the rubric.
 
 Create a judge with `POST /evaluators` and a name, rubric and optional `fewShotIds`. Only Train or Dev items qualify. A matching Test input or source trace blocks reuse. Edit with `PATCH /evaluators/:id` and the current revision. An edit invalidates publication.
 
