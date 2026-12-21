@@ -1,0 +1,208 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { validateDataset } from '../eval/dataset.mjs';
+import { runEvaluation } from '../eval/runner.mjs';
+import { paretoFrontier } from '../eval/metrics.mjs';
+import { runMetaEvaluation } from '../eval/meta-eval.mjs';
+import { compareCases, runMetrics, summarizeCases } from '../eval/paired-statistics.mjs';
+import { decode, hash, integer, json, paging, reject, requireValue, textField } from './contracts.mjs';
+import { experiment, loadTrials, storeExperiment, storeReport } from './experiment-store.mjs';
+import { transaction } from './sql.mjs';
+
+const kOf = run => run.config.k ?? run.repeatK;
+const publicRun = run => {
+  const { createdBy, ...rest } = run;
+  return rest;
+};
+function completed(db,id) {
+  const run = experiment(db,id);
+  if (run.status !== 'completed') reject(409,'EXPERIMENT_NOT_COMPLETE');
+  return publicRun(run);
+}
+function comparison(db,params,detail) {
+  const a=completed(db,params.get('baseline')),b=completed(db,params.get('candidate'));
+  if (a.id===b.id) reject(400,'SAME_EXPERIMENT');
+  if (detail) {
+    const itemKey=textField(params.get('itemKey') ?? params.get('caseId'),160);
+    const baseline=loadTrials(db,a.id,itemKey,true),candidate=loadTrials(db,b.id,itemKey,true);
+    if (!baseline.length && !candidate.length) reject(404,'ITEM_NOT_FOUND');
+    return {itemKey,baseline,candidate};
+  }
+  const left=loadTrials(db,a.id),right=loadTrials(db,b.id);
+  const k=integer(params.get('k'),Math.min(kOf(a),kOf(b)),1,Math.min(a.repeatK,b.repeatK));
+  const {cases,statistics}=compareCases(summarizeCases(left,k),summarizeCases(right,k));
+  const buckets={all:cases.length,highVariance:0,disagreement:0};
+  for (const c of cases) {
+    buckets[c.bucket]=(buckets[c.bucket] ?? 0)+1;
+    if (c.highVariance) buckets.highVariance++;
+    if (c.disagreement) buckets.disagreement++;
+  }
+  const bucket=params.get('bucket') || 'all';
+  const filtered=cases.filter(c=>bucket==='all' || c.bucket===bucket ||
+    (bucket==='highVariance' && c.highVariance) || (bucket==='disagreement' && c.disagreement));
+  const {limit,offset}=paging(params);
+  const warnings=[
+    ...(a.provenance!==b.provenance?['PROVENANCE_MISMATCH']:[]),
+    ...(a.datasetSha256!==b.datasetSha256?['DATASET_CHANGED']:[]),
+    ...(a.repeatK!==b.repeatK?['REPEAT_COUNT_CHANGED']:[]),
+    ...(cases.some(c=>!c.paired)?['UNPAIRED_ITEMS_EXCLUDED']:[]),
+    ...(cases.some(c=>c.paired && (!c.before.inputHash || !c.after.inputHash))?['INPUT_UNVERIFIED']:[]),
+  ];
+  return {baseline:{...a,summary:runMetrics(left,k)},candidate:{...b,summary:runMetrics(right,k)},k,
+    statistics,buckets,warnings,admission:'diagnostic_only',items:filtered.slice(offset,offset+limit),limit,offset,total:filtered.length};
+}
+
+// Calibration and release evidence stays in the gate driver. Uploaded reports
+// never become live Pareto evidence, even if they claim a live provider.
+function diagnosticFrontiers(db) {
+  const groups=new Map();
+  const recent=db.prepare("SELECT * FROM experiments WHERE status='completed' ORDER BY created_ms DESC LIMIT 200").all();
+  for(const row of recent) {
+    const e=decode(row), m=e.summary;
+    if (!['replay-fixture','external-agent'].includes(e.provenance) || !e.datasetSha256 ||
+      !m?.passed || !m.currency || ![m.cost,m.p95Ms,m.l1?.rate].every(Number.isFinite)) continue;
+    const key=json([e.datasetSha256,e.provenance,m.currency,e.repeatK,m.samples]);
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push({id:e.id,name:e.name,source:e.provenance,accuracy:m.l1.rate,coverage:1,sampleCount:m.samples,
+      p95LatencyMs:m.p95Ms,costPerValid:m.cost*m.samples/m.passed,currency:m.currency});
+  }
+  return [...groups.values()].filter(items=>items.length>1).map(items=>paretoFrontier(items));
+}
+
+function prepareDataset(db,versionId,mode,repeat) {
+  const version=decode(db.prepare('SELECT * FROM dataset_versions WHERE id=? AND frozen=1').get(versionId));
+  if (!version) reject(404,'VERSION_NOT_FOUND');
+  requireValue(version.itemCount*repeat<=200,'TRIAL_LIMIT');
+  const items=db.prepare('SELECT * FROM dataset_items WHERE version_id=? ORDER BY item_key').all(versionId).map(decode);
+  const cases=items.map((item,i)=>{
+    const data=item.input;
+    const prompt=typeof data==='string'?data:data?.text ?? data?.prompt ?? data?.messages?.findLast(m=>m?.role==='user')?.content;
+    requireValue(typeof prompt==='string' && prompt.trim(),'INPUT_TEXT_REQUIRED');
+    requireValue(Object.keys(item.assertions).length,'ASSERTION_REQUIRED');
+    const entry={id:'case-'+i,prompt,revision:data?.revision,attachments:data?.attachments,
+      revisions:data?.revisions,mustRetainAcrossRevisions:data?.mustRetainAcrossRevisions,l1Assertions:item.assertions};
+    if (mode==='live') {
+      const decision=db.prepare("SELECT * FROM review_decisions WHERE id=? AND status='confirmed'").get(item.expected?.decisionId ?? null);
+      const verified=decision && db.prepare(`SELECT 1 FROM review_queue q JOIN review_decisions second
+        ON second.queue_id=q.id AND second.role='independent' AND second.status='confirmed'
+        WHERE q.id=? AND q.status='confirmed' AND second.updated_ms<=?`).get(decision.queue_id,Date.now()-5000);
+      if (item.status!=='reviewed' || !verified) reject(409,'HUMAN_REVIEW_REQUIRED');
+      entry.source='human-reviewed';
+      entry.review={source:'human-review',reviewerId:decision.reviewer_id,reviewedAt:new Date(decision.updated_ms).toISOString()};
+    }
+    return entry;
+  });
+  try { validateDataset(cases,{mode:mode==='live'?'live':'fixture'}); }
+  catch (error) { reject(400,error.code || 'INVALID_DATASET'); }
+  return {version,items,cases};
+}
+
+export function createExperiments({db,provider,baseUrl,rollout,jobs,redactor,evaluators}) {
+  const mode=provider.mode ?? 'replay';
+  const runtime={mode,agentId:provider.agentId ?? provider.catalogue?.agentId ?? 'default-agent',
+    variants:provider.availableVariants ?? [],versions:rollout.versions()};
+  let active=null,closing=false;
+  db.prepare("UPDATE experiments SET status='failed',summary_json=?,updated_ms=? WHERE status='running' AND json_extract(config_json,'$.origin')='server'")
+    .run(json({failureCode:'RUNTIME_RESTARTED'}),Date.now());
+
+  function start(body,user) {
+    if (closing || active) reject(409,'EXPERIMENT_BUSY');
+    const variant=body.variant ?? runtime.variants[0] ?? null;
+    requireValue(variant===null || runtime.variants.includes(variant),'INVALID_VARIANT');
+    const variantInfo=runtime.versions.find(v=>v.variant===variant);
+    const repeat=integer(body.repeat,1,1,20), k=integer(body.k,repeat,1,repeat);
+    const versionId=textField(body.versionId);
+    const evalMode=mode==='replay'?'fixture':mode==='native'?'live':'pack';
+    const {version,items,cases}=prepareDataset(db,versionId,evalMode,repeat);
+    const id=randomUUID(), now=Date.now(), controller=new AbortController();
+    const name=redactor.text(textField(body.name ?? variant ?? 'L1',120));
+    const agentHash=variantInfo?.hash ?? null;
+    const agentVersion=variant ?? variantInfo?.version ?? 'default';
+    // Dedicated, short-lived session for isolated trial creation and cleanup.
+    // The operator may close or log out of the browser while this job runs.
+    const sessionToken=randomBytes(32).toString('base64url');
+    const sessionHash=hash(sessionToken);
+    transaction(db,()=>{
+      db.prepare(`INSERT INTO experiments(id,name,version_id,dataset_sha256,agent_id,agent_version,agent_hash,
+        provider,provenance,repeat_k,status,config_json,created_by,created_ms,updated_ms)
+        VALUES(?,?,?,?,?,?,?,?,'pending',?,'running',?,?,?,?)`)
+        .run(id,name,versionId,version.contentSha256,runtime.agentId,agentVersion,agentHash,mode,repeat,
+          json({origin:'server',k,admission:'diagnostic_only'}),user.id,now,now);
+      db.prepare('INSERT INTO tokens VALUES(?,?,?)').run(sessionHash,user.id,now+35*60_000);
+    });
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(30*60_000)]);
+    const done=runEvaluation({baseUrl:baseUrl(),dataset:cases,mode:evalMode,variant,repeat,k,sessionToken,signal})
+      .then(result=>{
+        signal.throwIfAborted();
+        const results=result.results.map((row,i)=>({...row,id:items[i].itemKey,input:items[i].input}));
+        transaction(db,()=>storeExperiment(db,{...result,provider:mode,results,repeat,k,name,versionId,agentVersion,agentHash,
+          agentId:runtime.agentId},{id,userId:user.id,existing:true,trusted:true,redactor}));
+      }).catch(error=>{
+        const failureCode=signal.aborted?'EVAL_CANCELLED':/^[A-Z_]{1,80}$/.test(error.code)?error.code:'EXPERIMENT_FAILED';
+        db.prepare("UPDATE experiments SET status='failed',summary_json=?,updated_ms=? WHERE id=?")
+          .run(json({failureCode}),Date.now(),id);
+      }).finally(()=>{
+        db.prepare('DELETE FROM tokens WHERE digest=?').run(sessionHash);
+        active=null;
+      });
+    active={done,controller};
+    return publicRun(experiment(db,id));
+  }
+
+  async function handle({url,route,read,user,platform}) {
+    const params=url.searchParams;
+    if (route==='GET /api/v1/experiments') {
+      const {limit,offset}=paging(params);
+      const total=db.prepare('SELECT count(*) n FROM experiments').get().n;
+      const items=db.prepare('SELECT * FROM experiments ORDER BY created_ms DESC,rowid DESC LIMIT ? OFFSET ?')
+        .all(limit,offset).map(r=>publicRun(decode(r)));
+      return {items,total,limit,offset,runtime,busy:!!active};
+    }
+    if (route==='POST /api/v1/experiments') {
+      const input=await read();
+      if (input.action==='run') {
+        if (user.role!=='admin') reject(403,'ADMIN_REQUIRED');
+        const result=start(input,user);
+        platform.audit(user.id,'experiment_started',{id:result.id});
+        return result;
+      }
+      requireValue(!input.action || input.action==='import','INVALID_ACTION');
+      const result=transaction(db,()=>storeReport(db,input,{userId:user.id,redactor}));
+      platform.audit(user.id,'experiment_imported',{id:result.id ?? result.groupId});
+      return result;
+    }
+    if (route==='GET /api/v1/experiments/compare') return comparison(db,params,false);
+    if (route==='GET /api/v1/experiments/compare/case') return comparison(db,params,true);
+    if (route==='GET /api/v1/experiments/pareto') {
+      return {live:jobs?.list().pareto ?? {available:false},diagnostic:diagnosticFrontiers(db)};
+    }
+    if (route==='GET /api/v1/experiments/gates') {
+      const gates=jobs?.list() ?? {runs:[],capabilities:{},pareto:{available:false}};
+      const meta=await runMetaEvaluation({reportFile:null});
+      const calibration=evaluators.state();
+      if (calibration.available && !gates.capabilities.L2?.available) {
+        const remaining=(gates.capabilities.L2?.reasonCodes ?? []).filter(code=>code!=='HUMAN_CALIBRATION_REQUIRED');
+        gates.capabilities.L2={...gates.capabilities.L2,available:false,reasonCodes:remaining.length?remaining:['LIVE_RUNTIME_REQUIRED']};
+      }
+      return {...gates,calibration,meta:{source:meta.source,pass:meta.pass,caught:meta.mutations.caught,
+        escaped:meta.mutations.escaped,total:meta.mutations.total,baselines:meta.baselines.total}};
+    }
+    if (route==='POST /api/v1/experiments/gates') {
+      if (!jobs) reject(409,'EVALUATION_DRIVER_NOT_CONFIGURED');
+      const {stage}=await read();
+      requireValue(['L1','security','L2','L3'].includes(stage),'INVALID_STAGE');
+      const run=await jobs.start(stage);
+      platform.audit(user.id,'evaluation_started',{id:run.id,stage});
+      return run;
+    }
+    if (route.startsWith('GET /api/v1/experiments/')) {
+      const run=publicRun(experiment(db,url.pathname.split('/')[4]));
+      const {limit,offset}=paging(params);
+      const trials=loadTrials(db,run.id);
+      if (!trials.length) return {...run,items:[],total:0};
+      const items=summarizeCases(trials,kOf(run));
+      return {...run,summary:runMetrics(trials,kOf(run)),items:items.slice(offset,offset+limit),total:items.length,limit,offset};
+    }
+    reject(404,'ROUTE_NOT_FOUND');
+  }
+  return {handle,async close(){ closing=true;active?.controller.abort();await active?.done; }};
+}

@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { saveReport } from '../core/cli-store.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -458,6 +459,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const { values } = parseArgs({
       options: {
         annotations: { type: 'string' },
+        'save-db': { type:'string' },
         repeats: { type: 'string', default:'1' },
         rubric: { type: 'string' },
         out: { type: 'string', default: 'artifacts/calibration.json' },
@@ -477,6 +479,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       predictionsFile: values.predictions || null,
       allowFixtures: values['allow-fixtures'],
     });
+    const saved=values['save-db'] ? saveReport(values['save-db'],artifact) : null;
     console.log(
       JSON.stringify(
         {
@@ -488,6 +491,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
           fp: artifact.fp,
           tpr: artifact.tpr,
           tnr: artifact.tnr,
+          cohenKappa: artifact.cohenKappa,
+          ...(saved?{savedCalibrationId:saved.id,evaluatorId:saved.evaluatorId}:{}),
           twoOrderConsistency: artifact.twoOrderConsistency,
           repeats:artifact.repeatStability?.repeats ?? 1,
           prevalenceEstimate: artifact.prevalenceEstimate,

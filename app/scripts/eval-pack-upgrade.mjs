@@ -14,6 +14,7 @@ import { createBinaryJudge } from '../eval/judge.mjs';
 import { validateRubric, validateCalibrationArtifact } from '../eval/calibration.mjs';
 import { digest, finite, fail } from '../eval/validation.mjs';
 import { parseJsonOrJsonlText } from './eval-calibrate.mjs';
+import { saveReport } from '../core/cli-store.mjs';
 
 function nativePricing() {
   const keys = ['MODEL_INPUT_COST_PER_MILLION', 'MODEL_CACHED_INPUT_COST_PER_MILLION', 'MODEL_OUTPUT_COST_PER_MILLION'];
@@ -100,6 +101,7 @@ function comparison(baseline, candidate, l2) {
 }
 
 export async function upgradePacks({ baselineDir, candidateDir, datasetFile, providerName = 'replay', repeat = 1,
+  saveDb = null,
   timeoutMs = 180000, output = 'artifacts/pack-upgrade.json', calibrationFile = null, rubricFile = null } = {}) {
   if (!['replay', 'native', 'external'].includes(providerName)) fail('EVAL_PROVIDER_INVALID');
   finite(repeat, 'repeat', { min: 1, max: 100, integer: true });
@@ -113,6 +115,11 @@ export async function upgradePacks({ baselineDir, candidateDir, datasetFile, pro
   const compared = comparison(baseline, candidate, l2);
   const report = { schemaVersion: 1, kind: 'eval-pack-upgrade', provider: providerName,
     datasetSha256: digest(dataset), repeat, k: repeat, baseline, candidate, l2, ...compared };
+  if (saveDb) {
+    const withInput=arm=>({...arm,results:arm.results.map((row,i)=>({...row,
+      input:dataset[i].input ?? dataset[i].prompt,assertions:dataset[i].assertionSpec ?? dataset[i].l1Assertions}))});
+    report.savedRuns=saveReport(saveDb,{...report,baseline:withInput(baseline),candidate:withInput(candidate)});
+  }
   const markdown = `# Agent Pack upgrade\n\n- Provider: ${providerName}\n- Cases: ${dataset.length}; repeats: ${repeat}; pass^${repeat} gate\n- L1: ${baseline.passed}/${baseline.sampleCount} → ${candidate.passed}/${candidate.sampleCount}\n- Pareto frontier: ${compared.pareto.available ? compared.pareto.candidates.filter((row) => row.isFrontier).map((row) => row.id).join(', ') : 'unavailable'}\n- Gate: ${compared.gate.passed ? 'passed' : `failed (${compared.gate.reasonCodes.join(', ')})`}\n`;
   await mkdir(path.dirname(output), { recursive: true });
   await writeFile(output, JSON.stringify(report, null, 2) + '\n');
@@ -123,6 +130,7 @@ export async function upgradePacks({ baselineDir, candidateDir, datasetFile, pro
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const { values } = parseArgs({ options: {
+      'save-db': { type:'string' },
       'baseline-dir': { type: 'string' }, 'candidate-dir': { type: 'string' }, dataset: { type: 'string' },
       provider: { type: 'string', default: 'replay' }, repeat: { type: 'string', default: '1' },
       output: { type: 'string', default: 'artifacts/pack-upgrade.json' },
@@ -130,6 +138,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }, strict: true });
     if (!values['baseline-dir'] || !values['candidate-dir'] || !values.dataset) fail('EVAL_PACK_UPGRADE_ARGS_REQUIRED');
     const report = await upgradePacks({ baselineDir: values['baseline-dir'], candidateDir: values['candidate-dir'],
+      saveDb: values['save-db'],
       datasetFile: values.dataset, providerName: values.provider, repeat: Number(values.repeat),
       output: values.output, calibrationFile: values.calibration, rubricFile: values.rubric });
     console.log(JSON.stringify({ gate: report.gate, pareto: report.pareto, output: values.output }, null, 2));

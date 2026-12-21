@@ -33,6 +33,15 @@ Runner reports bind `variant`, normalized `datasetSha256`, `inputBindingSha256` 
 
 Assertions follow the exact contract in `app/eval/l1-assertions.mjs` (re-exported by `app/scripts/offline-eval.mjs`), covering status, explicit skill name, output count, literal `mustInclude`/`mustExclude`, an optional net execution limit, and optional deterministic `checks[]` rules from `app/eval/doc-checks.mjs`. Unknown, malformed, and empty rules are rejected.
 
+### Agent assertions
+
+| Field | Observation |
+| --- | --- |
+| `jsonSchema` | Check a JSON output or parsed response using a bounded, self-contained Ajv schema. External references, asynchronous rules and pattern properties are disabled. |
+| `regexMatch`, `regexNotMatch` | Use one pattern or up to eight, each up to 192 characters. Matching has an execution limit. Backreferences, lookarounds and quantified groups are disabled. |
+| `toolContract` | Set `requiredTools`, `forbiddenTools`, `maxToolCalls` and a `toolArgsSchema` map keyed by tool name. Required calls must succeed. |
+| `budgetLimits` | Set `maxTtftMs`, `maxTotalTokens` or `maxCost`. Missing timing or pricing fails the corresponding assertion. |
+
 ### Deterministic document checks (`checks[]`)
 
 `app/eval/doc-checks.mjs` provides zero-dependency deterministic checks for document-producing agents such as `doc-architect`.

@@ -28,7 +28,7 @@ Both local stages record zero model API calls and measure deterministic contract
 | L1 | `handwritten-protocol-fixture` | Fresh replay app and workspace per case | No fallback to a paid model when the fixture is absent |
 | Security | `application-boundary-contract` | Shared 50-case HTTP suite with unchanged inputs and tasks | Reports stage unavailable with a reason and never publishes a canned pass |
 
-L1 runs checked-in core cases and document regression checks using each exact `assertionSpec`. It excludes calibration-only cases. The separate `campaignCasesAtImport` count identifies blind-review campaign regressions, which run on [matching campaign imports](acquisition-campaign.md). The driver re-reads input and artifact bytes against their hashes and evaluates required skill names, included/excluded text, status and timing assertions. A changed saved assertion can fail a run even when the core cases still pass.
+L1 runs checked-in core cases and document regression checks using each exact `assertionSpec`. It excludes calibration-only cases. The driver re-reads input and artifact bytes against their hashes and evaluates required skill names, included/excluded text, status and timing assertions. A changed saved assertion can fail a run even when the core cases still pass.
 
 Runs expose `sampleCount`, `passed`, `failed`, source, dataset hash and per-case results. Counts start as `null` before execution and advance only as cases finish.
 

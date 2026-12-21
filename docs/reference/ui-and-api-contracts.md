@@ -9,11 +9,16 @@ Use an administrator session to create a key with `POST /api/v1/keys`. Send a na
 | `traces:write` | `POST /v1/traces` | [OTLP/HTTP JSON](https://opentelemetry.io/docs/specs/otlp/) with hex IDs, resource and scope spans, and [GenAI attributes](https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/). Success returns `{}`. |
 | `traces:write` | `POST /api/v1/traces` | A JSON span or a trace with a `spans` array. Use stable `traceId`, `spanId`, optional `parentSpanId`, `startMs`, `endMs`, `input`, `output` and `attributes`. |
 | `read` | `GET /api/v1/traces` and `GET /api/v1/traces/:traceId` | External and experiment traces. A user session only sees its own records. Administrators can inspect all traces. Private runtime access is audited. |
-| `experiments:write` | Experiment upload scope | Reserved for experiment imports. It grants no trace or management privileges. |
+| `experiments:write` | `POST /api/v1/experiments` | Upload results. Only administrator sessions can start trials or run gates. |
+| `read` | `GET /api/v1/datasets` and `GET /api/v1/experiments` | Query datasets, comparisons and gate summaries. Runtime workspaces and review decisions remain private. |
 
 Use `q`, `source`, `status`, `model`, `version`, `environment`, `sessionId`, `experimentId`, `minMs`, `maxMs`, `minScore`, `maxScore` and `bloat=true` to narrow results. The list includes facets and a total. Use `limit` (1–200) and `offset` for paging.
 
 Send uncompressed JSON up to 4 MiB and 2,048 spans per request. A child can arrive first. Retry with the same identity and IDs to replace a span without double counting. Payloads above 16 KiB receive a size warning. At 32 KiB the server clips the redacted content and marks the span. See [retention and configuration](env-and-config.md).
+
+## From a trace to a release
+
+The [evaluation API](evaluation-api.md) connects dataset snapshots, repeat trials, blind review, judge calibration and rollout. A reviewer session can open and submit its own blind queue. An administrator can manage all six views. Ordinary accounts can work with their own sessions and traces.
 
 ## Session API
 

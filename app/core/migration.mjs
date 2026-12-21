@@ -38,11 +38,13 @@ function installPinning(db) {
     for (const action of ['INSERT', 'UPDATE', 'DELETE']) {
       const ids = (action === 'UPDATE' ? ['old','new'] : [action === 'INSERT' ? 'new' : 'old'])
         .map(row => row + '.' + column).join(',');
-      db.exec(`CREATE TRIGGER pin_${table}_${column}_${action} AFTER ${action} ON ${table}
+      db.exec(`DROP TRIGGER IF EXISTS pin_${table}_${column}_${action};
+        CREATE TRIGGER pin_${table}_${column}_${action} AFTER ${action} ON ${table}
         BEGIN UPDATE traces SET pinned=(${pinned}) WHERE trace_id IN (${ids}); END;`);
     }
   }
-  db.exec(`CREATE TRIGGER pin_preexisting AFTER INSERT ON traces BEGIN
+  db.exec(`DROP TRIGGER IF EXISTS pin_preexisting;
+    CREATE TRIGGER pin_preexisting AFTER INSERT ON traces BEGIN
     UPDATE traces SET pinned=1 WHERE trace_id=new.trace_id AND (${pinned}); END;`);
 }
 
@@ -50,7 +52,13 @@ export function migrate(db, redactor) {
   if (hasTable(db,'schema_migrations')) {
     const latest = db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version;
     if (latest > 2) throw new Error('Unsupported newer database version');
-    if (latest === 2) return;
+    if (latest === 2) {
+      // The first writer may have been an offline CLI without the runtime tables.
+      if (hasTable(db,'triage') && !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='pin_triage_trace_id_INSERT'").get()) {
+        transaction(db,()=>installPinning(db));
+      }
+      return;
+    }
   }
   transaction(db, () => {
     db.exec(readFileSync(new URL('./v2.sql', import.meta.url), 'utf8'));

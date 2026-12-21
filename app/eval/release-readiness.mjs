@@ -55,8 +55,6 @@ export function nextStep({ policy, managed, startedAt, now, stages, shadow, safe
   if (current === 'off') {
     if (!policy.canaryVersion || !policy.stableVersion) blockers.push('VERSIONS_REQUIRED');
     if (policy.blockedHashes.includes(policy.canaryHash)) blockers.push('CANDIDATE_BLOCKED');
-  } else if (!managed) {
-    blockers.push('MANUAL_POLICY');
   } else if (next) {
     for (const stage of stages) {
       if (!stage.passed) blockers.push(stage.stage + '_REQUIRED');

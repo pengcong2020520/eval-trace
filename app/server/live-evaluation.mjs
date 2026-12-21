@@ -64,12 +64,14 @@ export function validateLiveReport(report, cases, variant, repeat = null) {
 
 /** Trusted bootstrap only: credentials and file locations are never accepted from job HTTP bodies. */
 export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis.fetch } = {}) {
+  let published=null;
   const redactor = createRedactor({ secrets: [config.app?.adminPassword, config.judge?.apiKey].filter((v) => typeof v === 'string' && v) });
   function snapshot(stage) {
     if (!['L2', 'L3'].includes(stage)) fail('EVALUATION_STAGE_INVALID');
-    const calibration = readArtifact(config.calibrationPath, 'HUMAN_CALIBRATION_REQUIRED');
+    const active=published?.();
+    const calibration = active?.calibration ?? readArtifact(config.calibrationPath, 'HUMAN_CALIBRATION_REQUIRED');
     const baseline = readArtifact(config.baselinePath, 'LIVE_BASELINE_REQUIRED');
-    const rubric = validateRubric(readArtifact(config.rubricPath, 'LIVE_RUBRIC_REQUIRED'));
+    const rubric = validateRubric(active?.rubric ?? readArtifact(config.rubricPath, 'LIVE_RUBRIC_REQUIRED'));
     const raw = readArtifact(config.datasetPath, 'HUMAN_REVIEWED_DATASET_REQUIRED');
     const dataset = Array.isArray(raw) ? raw : raw.cases, cases = validateDataset(dataset, { mode: 'live' });
     if (cases.length > 100) fail('LIVE_EVALUATION_DATASET_TOO_LARGE');
@@ -79,6 +81,7 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
     const baselineVariant = nonempty(config.baselineVariant, 'baseline variant', 100), candidateVariant = nonempty(config.candidateVariant, 'candidate variant', 100);
     if (baselineVariant === candidateVariant) fail('LIVE_VARIANTS_MUST_DIFFER');
     validateCalibrationArtifact(calibration, { ...judge, rubric, requireLive: true });
+    if (active && cases.some(sc=>[digest(sc.prompt),digest(judgeInput(sc))].some(h=>active.exampleHashes.includes(h)))) fail('LIVE_CALIBRATION_DATASET_OVERLAP');
     if (dataset.some((row) => row.targetDataset === 'calibration') || cases.some((sc) => calibration.reviewManifest.some((r) => [digest(sc.prompt), digest(judgeInput(sc))].includes(r.inputSha256)))) fail('LIVE_CALIBRATION_DATASET_OVERLAP');
     if (baseline?.variant !== baselineVariant || baseline.datasetSha256 !== digest(cases)) fail('LIVE_BASELINE_BINDING_INVALID');
     validateLiveReport(baseline.report, cases, baselineVariant);
@@ -97,6 +100,7 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
   }
   return {
     preflight,
+    usePublishedCalibration(resolve) { published=resolve; },
     async execute(stage, { signal, expectedConfigDigest, onProgress = () => {} } = {}) {
       const data = snapshot(stage);
       if (expectedConfigDigest !== data.configDigest) fail('LIVE_EVALUATION_CONFIG_CHANGED');

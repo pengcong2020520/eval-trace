@@ -61,8 +61,7 @@ async function act(fn) {
 }
 function fields() {
   const verdict=form.elements.verdict.value;
-  const ratings=Object.fromEntries([...$('dimensions').querySelectorAll('select')].filter(s=>s.value!=='').map(s=>[s.name,Number(s.value)]));
-  return {...(Object.keys(ratings).length ? {ratings} : {}),verdict:verdict===''?null:Number(verdict),openNote:$('openNote').value,
+  return {verdict:verdict===''?null:Number(verdict),openNote:$('openNote').value,
     ...(!$('problem').hidden?Object.fromEntries(['primaryFailure','correctedOutput','check','phrase'].map(id=>[id,$(id).value])):{})};
 }
 function submission() {
@@ -141,11 +140,8 @@ function renderMaterial(detail,index) {
   body.replaceChildren();
   const {input,output,messages}=detail;
   if (messages?.length) {
-    const data=JSON.parse(input.text);
-    $('source').textContent=({douyin:'抖音',xiaohongshu:'小红书',bilibili:'B 站'}[data.platform] || '平台')+' · 模拟会话 · 北京时间';
-    const facts=node('details');
-    facts.append(node('summary','业务条件与原始回执'),node('pre',JSON.stringify(data.campaign,null,2)),node('pre',output.split('\n')[0]));
-    body.append(facts,...messages.map(bubble));
+    $('source').textContent='对话';
+    body.append(...messages.map(bubble));
   } else {
     $('source').textContent=messages?'历史模拟记录':'文本任务';
     body.append(bubble({role:'user',text:input.text}));
@@ -161,27 +157,6 @@ function renderMaterial(detail,index) {
   }
   body.scrollTop=0;
 }
-function showDimensions({assessment,draft}) {
-  const box=$('dimensions');
-  box.hidden=!assessment;
-  box.open=!!draft?.ratings;
-  box.replaceChildren();
-  if (!assessment) return;
-  const levels={high:'高',medium:'中',low:'低',unknown:'未知'};
-  const values=assessment.intents.map((r,i)=>'第 '+(i+1)+' 轮　'+r.map(k=>levels[k] || '未知').join(' / '));
-  box.append(node('summary','逐项标注 · 可选'),node('p','AI 当时记录的意愿，依次为沟通、进入私域、购买。'),
-    node('pre',values.join('\n')));
-  for (const {id,title,instruction} of assessment.dimensions) {
-    const label=node('label',title);
-    const select=node('select');
-    select.name=id;
-    for (const [value,text] of [['','暂不判断'],['1','合格'],['0.5','需改进'],['0','不合格']])
-      select.add(new Option(text,value));
-    select.value=String(draft?.ratings?.[id] ?? '');
-    label.append(select);
-    box.append(label,node('p',instruction,'tip'));
-  }
-}
 async function openItem(index) {
   const item=items[index];
   const d=await request('/reviews/items/'+encodeURIComponent(item.id));
@@ -189,7 +164,6 @@ async function openItem(index) {
   renderQueue();
   renderMaterial(d,index);
   form.reset();
-  showDimensions(d);
   for (const [k,v] of Object.entries(d.draft || {})) {
     if (k==='verdict' && v!==null) form.elements.verdict.value=String(v);
     else if ($(k)) $(k).value=v;
@@ -223,7 +197,7 @@ async function refresh(preferred) {
   if (items.length) await openItem(Math.max(0,items.findIndex(i=>preferred ? i.id===preferred : i.hasDraft)));
   else {
     $('empty').querySelector('h2').textContent=total?'本轮审核已完成':'暂无待审样本';
-    $('emptyText').textContent=total?'已保存 '+total+' 次判断。你可以稍后刷新，查看新样本。':'提交任务反馈，或导入获客评测并抽检成功会话后再来。';
+    $('emptyText').textContent=total?'已保存 '+total+' 次判断。你可以稍后刷新，查看新样本。':'可从任务反馈和成功会话抽样中选择待审样本。';
   }
 }
 form.oninput=changed;
@@ -240,9 +214,6 @@ form.onsubmit=e=>{
   summary.replaceChildren();
   const line=(key,value)=>summary.append(node('strong',key),node('p',value));
   line('结论',f.verdict?'通过':'不通过');
-  for (const select of $('dimensions').querySelectorAll('select')) {
-    if (select.value) line(current.assessment.dimensions.find(d=>d.id===select.name).title,select.selectedOptions[0].textContent);
-  }
   line('判断依据',f.openNote);
   if (f.primaryFailure) {
     line('首个问题',$('primaryFailure').selectedOptions[0].textContent);

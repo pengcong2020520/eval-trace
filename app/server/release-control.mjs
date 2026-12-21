@@ -38,7 +38,7 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
     'ended INTEGER,signal TEXT NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS active_release_warning ' +
     'ON release_warnings(agent) WHERE ended IS NULL');
   const agent = rollout.agentId;
-  const last = () => db.prepare('SELECT revision,at,managed FROM release_log WHERE agent=? ORDER BY revision DESC LIMIT 1').get(agent)
+  const last = () => db.prepare("SELECT revision,at,managed,json_extract(receipt,'$.drill') AS drill FROM release_log WHERE agent=? ORDER BY revision DESC LIMIT 1").get(agent)
     || { revision: 0, at: null, managed: 0 };
   const clean = text => {
     if (typeof text !== 'string' || !text.trim() || text.length > 300) conflict('REASON_REQUIRED', 400);
@@ -47,6 +47,7 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
   function record(user, action, reason, before, after, managed, evidence = {}) {
     const at = now(), actor = user?.username || 'watchdog';
     const receipt = { from: stageOf(before), to: stageOf(after), experimentId: after.experimentId,
+      drill: Boolean(evidence.drill), source: evidence.drill ? 'fixture-drill' : rollout.live ? 'live' : 'local',
       stableVersion: after.stableVersion, stableHash: after.stableHash, canaryVersion: after.canaryVersion,
       canaryHash: after.canaryHash, rollbackEpoch: after.rollbackEpoch, thresholds: before.thresholds,
       currency: before.currency, ...evidence };
@@ -68,7 +69,9 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
     const shadow = rollout.shadowSummary();
     const ab = policy.mode === 'ab_50_50' ? rollout.abMetrics(safety) : null;
     const step = nextStep({ policy, managed: Boolean(latest.managed), startedAt: latest.at, now: now(), stages, shadow, safety, ab });
-    return { revision: latest.revision, policy, stages, safety, shadow, ab, step };
+    return { revision: latest.revision, policy, stages, safety, shadow, ab, step,
+      drill: Boolean(latest.drill && policy.mode !== 'off'), drillAvailable: Boolean(rollout.fixture),
+      versions: rollout.versions(), live: rollout.live };
   }
 
   function overview() {
@@ -88,17 +91,23 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
   function configure(user, input) {
     return transaction(() => {
       const before = rollout.policy();
-      if (rollout.live && (input.mode ?? before.mode) !== 'off') conflict('USE_GATED_RELEASE');
-      if (last().managed && before.mode !== 'off') conflict('MANAGED_RELEASE_ACTIVE');
-      if (input.mode === 'full') conflict('USE_GATED_RELEASE');
-      return record(user, 'configure', 'console', before, rollout.configure(input), false);
+      if (before.mode !== 'off') conflict('CONFIG_REQUIRES_OFF');
+      if ((input.mode ?? 'off') !== 'off') conflict('USE_GATED_RELEASE');
+      if (input.revision != null && input.revision !== last().revision) conflict('RELEASE_CHANGED');
+      if (Object.keys(input).some(key => !['revision','stableVersion','canaryVersion','thresholds','mode','currency',
+        'minUsersPerArm','minTasksPerArm','baselineRate','mde','unitAdoptedValue'].includes(key))) conflict('INVALID_ROLLOUT_CONFIG',400);
+      if (input.thresholds !== undefined && (!input.thresholds || typeof input.thresholds !== 'object' ||
+          Array.isArray(input.thresholds) || Object.keys(input.thresholds).some(k => !Object.hasOwn(before.thresholds,k)))) conflict('INVALID_ROLLOUT_THRESHOLD',400);
+      const versions = [input.stableVersion ?? before.stableVersion,input.canaryVersion ?? before.canaryVersion];
+      if (versions.some(v => typeof v !== 'string' || !v.trim() || v.length > 128) || versions[0] === versions[1]) conflict('INVALID_ROLLOUT_VERSIONS',400);
+      return record(user, 'configure', 'console', before, rollout.configure({...input,mode:'off'}), true);
     });
   }
 
   function rollback(user, reason = 'console', safety = null) {
     const before = rollout.policy();
     if (before.mode === 'off') conflict('NO_ACTIVE_ROLLOUT');
-    const evidence = { safety: safety || rollout.safety() };
+    const evidence = { safety: safety || rollout.safety(), drill: Boolean(last().drill) };
     return record(user, user ? 'rollback' : 'auto_rollback', reason, before, rollout.rollback(), false, evidence);
   }
 
@@ -129,8 +138,11 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
       const reason = clean(input.reason);
       if (input.action === 'rollback') return rollback(user, reason);
       if (input.action !== 'advance') conflict('INVALID_RELEASE_ACTION', 400);
-      const { policy, stages, shadow, safety, step, ab } = progress();
-      if (!step.ready || input.target !== step.next) conflict('RELEASE_GATE_BLOCKED');
+      const { policy, stages, shadow, safety, step, ab, drill: inDrill } = progress();
+      const drill = input.mode === 'fixture-drill';
+      if (drill && !rollout.fixture) conflict('REPLAY_ONLY');
+      if (step.current !== 'off' && drill !== inDrill) conflict('RELEASE_MODE_CHANGED');
+      if (!step.next || input.target !== step.next || (!step.ready && !(drill && step.current !== 'off'))) conflict('RELEASE_GATE_BLOCKED');
       const abStart = step.next === 'ab_50_50', start = now();
       // Keep the 5% cohort sticky at 20%. A/B gets a new identity and
       // window, so prior sticky sessions cannot leak into either arm.
@@ -143,7 +155,7 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
         } : {}),
       };
       return record(user, 'advance', reason, policy, rollout.configure(options), true,
-        { stages, shadow, safety, experiment: ab?.evidence ?? null, split: ab?.split ?? null });
+        { stages, shadow, safety, drill, bypassedForDrill: drill ? step.blockers : [], experiment: ab?.evidence ?? null, split: ab?.split ?? null });
     });
   }
 
@@ -158,8 +170,10 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
           .run(user.username, now(), input.revision);
       } else if (input.action === 'resolve' && row.state === 'claimed' && row.owner === user.username) {
         const resolution = clean(input.reason);
-        const verification = rollout.safety({ since: row.at + 1, recovery: JSON.parse(row.receipt) });
-        if (verification.status !== 'measured' || verification.report.breached) conflict('RECOVERY_EVIDENCE_REQUIRED');
+        const recovery = JSON.parse(row.receipt);
+        const verification = recovery.drill && rollout.fixture && input.mode === 'fixture-drill' && rollout.policy().mode === 'off'
+          ? { status:'fixture-drill', live:false } : rollout.safety({ since: row.at + 1, recovery });
+        if (verification.status !== 'fixture-drill' && (verification.status !== 'measured' || verification.report.breached)) conflict('RECOVERY_EVIDENCE_REQUIRED');
         db.prepare("UPDATE release_incidents SET state='resolved',resolved_ms=?,resolution=?,verification=? WHERE revision=?")
           .run(now(), resolution, JSON.stringify(verification), input.revision);
       } else conflict('INCIDENT_CHANGED');
@@ -168,5 +182,8 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
     });
   }
 
+  if (rollout.live && last().drill && rollout.policy().mode !== 'off') {
+    throw new Error('End the fixture drill in replay mode before switching this data directory to live traffic.');
+  }
   return { overview, configure, monitor, change, incident, emergency: user => transaction(() => rollback(user)) };
 }

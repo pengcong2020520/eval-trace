@@ -7,7 +7,7 @@
 
 ## Start blind review locally
 
-Choose **Report a problem** on a task, or import and sample [acquisition journeys](../reference/acquisition-campaign.md). Open [Blind review](http://127.0.0.1:4317/review) directly or select **Open blind review** in **Feedback & regression**. The page builds the check from the text you select.
+Choose **Report a problem** on a task. Open [Blind review](http://127.0.0.1:4317/review) directly or select **Open blind review** in **Feedback & regression**. The page builds the check from the text you select.
 
 On a loopback demo you can enter as the local administrator. Use a [separate reviewer account](../reference/env-and-config.md) for independent decisions.
 
@@ -38,15 +38,13 @@ The first decision determines what the server saves.
 | Legacy case in **Feedback & regression** | One chosen destination with your own L1 assertion or binary rubric | Independent review for calibration candidates |
 
 - Administrators download candidates and regressions under **标注成果**.
-- New acquisition imports check matching scenarios on sent AI text only, and each receipt lists regression results.
-- The document replay job counts campaign cases separately.
 - Blind-review cases stay out of automatic optimizer splits.
 
 ## Check which evidence qualifies
 
 A loopback demo allows local administrator sign-in so you can work through the review flow. Treat demo activity as separate from live calibration evidence.
 
-- Demo, protocol, redacted and simulated campaign data cannot qualify for live calibration.
+- Demo, protocol, redacted and simulated data cannot qualify for live calibration.
 - Independent review exports require two matching decisions on eligible native or external evidence with separate non-demo identities.
 - A fixture or generated attack is useful for a software test and cannot supply missing human gold.
 
