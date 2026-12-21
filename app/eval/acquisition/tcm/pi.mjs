@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { digest } from '../campaign/ledger.mjs';
 import { FREE_MODEL } from '../models.mjs';
 import { enrich, generation, instructions, memory, scoped, traced, usesServiceNotes } from './dialogue.mjs';
@@ -44,7 +43,7 @@ async function turn(role,systemPrompt,context,schema,request,trace,tools=[]){
           }
           return raw;
         });
-        const content=tools.length?[{type:'toolCall',id:randomUUID(),name:tools[0].name,arguments:raw}]:
+        const content=tools.length?[{type:'toolCall',id:trace.next('lookup'),name:tools[0].name,arguments:raw}]:
           [{type:'text',text:JSON.stringify(raw)}];
         const stopReason=tools.length?'toolUse':'stop';
         const stream=createAssistantMessageEventStream();
@@ -78,7 +77,7 @@ export async function piAnswer(input,library,request,correction='',trace=recorde
         if(used || mount.kbId!=='tcm'||mount.mode!=='wiki'|| !mount.actions.includes('read') ||
            !validQuery(args.query) || Object.keys(args).length!==1) fail();
         used=true;
-        const hits=trace.run('lookup',()=>library.consult(...wikiArgs(input,args.query),{...policy(input),audit}));
+        const hits=trace.run('lookup',()=>library.consult(...wikiArgs(input,args.query),{...policy(input),audit,phase:trace.phase}));
         return {content:[{type:'text',text:JSON.stringify({query:args.query,hits})}],details:{}};
       }};
     const {raw,receipt}=await turn(roles.researcher,plan,{

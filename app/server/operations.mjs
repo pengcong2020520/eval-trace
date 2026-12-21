@@ -2,6 +2,7 @@ import { asksForMaterials, groupPitch } from '../eval/acquisition/campaign/quali
 import { campaignCalibration } from './acquisition-calibration.mjs';
 import { acquisitionPilot } from './acquisition-batches.mjs';
 import { diagnosticEvidence } from './acquisition-diagnostics.mjs';
+import { inspectStep, journeyQuality, qualityPreview } from './trace-inspection.mjs';
 import { traceAttribution, reviewProgress } from './trace-attribution.mjs';
 
 export function campaignSignals(evidence) {
@@ -56,13 +57,27 @@ export function operationsData(db, user, runId) {
 
 // Acquisition evidence belongs to its importer. Runtime incident response
 // needs timings and failure codes across owners, never task text or files.
-export function operationTrace(db, platform, user, traceId) {
+export function operationTrace(db, platform, user, traceId, excerpt) {
   const journey = db.prepare('SELECT j.* FROM acquisition_journeys j JOIN acquisition_runs r USING(run_id) WHERE j.trace_id=? AND r.owner_id=?').get(traceId, user.id);
   if (journey) {
     const acquisition = JSON.parse(journey.evidence_json), diagnostics = diagnosticEvidence(db, journey.id);
     const reasons = [...new Set([...acquisition.reasons, ...diagnostics.signals])];
     const attribution = traceAttribution({ traceId, reasons }, { acquisition, diagnostics });
+    const gates=journeyQuality(db,journey.id,acquisition,diagnostics);
+    for(const [i,step] of acquisition.steps.entries()){
+      step.inspection=inspectStep(traceId,acquisition,i);
+      if(excerpt && step.pipeline) for(const c of step.pipeline.context)
+        c.excerpt=excerpt(step.retrieval.archive,step.pipeline.revision,c);
+    }
+    for(const f of attribution.findings){
+      const step=acquisition.steps.find(s=>f.refs.includes(s.eventId) || f.refs.includes(s.inspection.receipt));
+      if(!step) continue;
+      const stage=f.stage==='selection'?'select':f.code.startsWith('semantic:')?'delivery':f.stage;
+      const node=step.inspection.nodes.find(n=>n.stage===stage && (!f.observed?.attempt || n.attempt===f.observed.attempt));
+      if(node) f.location={event:step.eventId,node:node.spanId};
+    }
     return { traceId, leadId: journey.lead_id, source: acquisition.source, messages: acquisition.messages,
+      runId:journey.run_id,platform:acquisition.platform,gates,
       events: acquisition.timeline, steps: acquisition.steps, attribution, version:acquisition.agentVersion,
       scenario:acquisition.scenarioId, arm:acquisition.exposure?.arm, bucket:acquisition.exposure?.bucket,
       failedGoals:acquisition.failedGoals, diagnostics:diagnostics.attempts.map(({model,criteria,error}) => ({model,criteria,error})) };
@@ -84,18 +99,20 @@ export function operationTrace(db, platform, user, traceId) {
 
 // Recent search is bounded independently of lifetime ledger size. One row
 // per decision keeps a slow step visible even in a long, otherwise fast chat.
-export function traceIndex(db, user) {
+export function traceIndex(db, user, quality=false) {
   const journeys = db.prepare(
     'WITH recent AS (SELECT run_id,created_ms FROM acquisition_runs WHERE owner_id=? ORDER BY created_ms DESC,rowid DESC LIMIT 50) ' +
-    'SELECT j.run_id,j.trace_id,j.lead_id,j.evidence_json,r.created_ms FROM recent r JOIN acquisition_journeys j USING(run_id)'
+    'SELECT j.id,j.run_id,j.trace_id,j.lead_id,j.evidence_json,r.created_ms FROM recent r JOIN acquisition_journeys j USING(run_id)'
   ).all(user.id);
   const rows = journeys.flatMap(j=>{
     const evidence = JSON.parse(j.evidence_json);
+    const gates=quality && journeyQuality(db,j.id,evidence,diagnosticEvidence(db,j.id));
     return evidence.steps.map((step,i)=>{
       const x = step.execution || {};
       return {id:j.trace_id,run:j.run_id,lead:j.lead_id,at:j.created_ms,platform:evidence.platform,
         scenario:evidence.scenarioId,version:evidence.agentVersion,event:step.eventId,step:i+1,
         action:step.action,failed:step.failed,flagged:evidence.l1Passed===false,runtime:x.runtime || 'native',
+        ...(gates?{quality:qualityPreview(j.trace_id,evidence,i,gates)}:{}),
         ...(step.pipeline?{route:step.pipeline.route,signals:step.pipeline.findings.map(f=>f.code)}:{}),
         elapsedMs:x.elapsedMs ?? null,calls:x.providerCalls?.length ?? null,tools:x.tools?.length ?? null};
     });

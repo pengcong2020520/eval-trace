@@ -9,7 +9,8 @@ import { business } from '../app/eval/acquisition/tcm/service.mjs';
 import { openLibrary } from '../app/eval/acquisition/tcm/library.mjs';
 import { enrich,generation } from '../app/eval/acquisition/tcm/dialogue.mjs';
 import { piAnswer,verifySearch } from '../app/eval/acquisition/tcm/pi.mjs';
-import { checkSpans,traceView } from '../app/eval/acquisition/tcm/trace.mjs';
+import { checkSpans,checkTree,recorder,traceKey,traceView } from '../app/eval/acquisition/tcm/trace.mjs';
+import { inspectStep,qualityPreview } from '../app/server/trace-inspection.mjs';
 import { directDecision,draftIssue,expandDecision } from '../app/eval/acquisition/campaign/direct.mjs';
 import { FREE_MODEL } from '../app/eval/acquisition/models.mjs';
 import { traceAttribution } from '../app/server/trace-attribution.mjs';
@@ -46,11 +47,13 @@ function sample(text,lib){
 async function run(t,handler){
   const {lib,dir}=build(t);
   const input=sample('春天叫发陈是什么意思？',lib);
+  const trace=recorder(performance.now(),traceKey('fixture','test-lead'),'job');
+  trace.run('profile',()=>enrich(input,lib,undefined,trace.phase));
   const target={out:dir,timings:[],complete:(id,input,correction,log)=>piAnswer(input,lib,async(_system,context,schema)=>{
     const raw=await handler(context,!!schema.properties.query);
     return {raw,receipt:{apiId:randomUUID(),model:FREE_MODEL,status:'passed',cashCostUsd:0}};
   },correction,log)};
-  const model=await directDecision(target,{id:'fixture'},{id:'test',input,oracle:{allowedActions:['provide_value'],canContact:true}});
+  const model=await directDecision(target,{id:'fixture',trace},{id:'test',input,oracle:{allowedActions:['provide_value'],canContact:true}});
   return {lib,model};
 }
 test('Pi traces include the selected source and validated stages, with no draft or private passage in diagnostics',async t=>{
@@ -60,12 +63,27 @@ test('Pi traces include the selected source and validated stages, with no draft 
   });
   assert.equal(model.execution.status,'completed');
   const spans=checkSpans(model);
+  const traceId=traceKey('fixture','test-lead');
+  const check=(tree,key='job')=>checkTree(tree,traceId,key,spans,model.input.retrieval.profile);
+  const tree=check(model.piTree),lookup=tree.nodes.find(n=>n.stage==='lookup');
+  assert.deepEqual(lookup.children.map(n=>n.stage),['scope','fulltext','rank','screen','select']);
+  assert.ok(lookup.children.every(c=>c.parentSpanId===lookup.spanId && c.durationUs>=0));
+  assert.throws(()=>check(tree,'another-job'));
+  for(const field of [{spanId:tree.root},{offsetUs:-1},{durationUs:1e10},{secret:'untrusted'},{stage:'rank'}]){
+    const changed=structuredClone(tree);
+    Object.assign(changed.nodes[2].children[1],field);
+    assert.throws(()=>check(changed));
+  }
   assert.deepEqual(spans.map(s=>s.stage),['profile','plan','lookup','context','write','validate','policy']);
   let audit;
   assert.ok(verifySearch(model.input,lib,a=>{audit=a;}));
   const trace=traceView(model.input,{audit,spans,citations:model.artifact.decision.citations,delivery:'sent'});
   assert.equal(trace.audit.terms[0].term,'发陈');
   assert.equal(trace.context[0].cited,true);
+  const c=trace.context[0],read=revision=>lib.excerpt(model.input.retrieval.archive,revision,c);
+  assert.match(read(trace.revision),/天地俱生/);
+  assert.equal(read('another-snapshot'),undefined);
+  assert.equal(lib.excerpt('another-archive',trace.revision,c),undefined);
   assert.doesNotMatch(JSON.stringify(trace),/private.txt|隐私|天地俱生/);
   model.input.retrieval.search.audit.filtered++;
   assert.equal(verifySearch(model.input,lib),false);
@@ -83,6 +101,8 @@ test('both policy rejections stay attached to one turn, while attribution skips 
   assert.equal(model.artifact,undefined);
   const pipeline=traceView(model.input,{spans:checkSpans(model),error:model.error.code,delivery:'withheld'});
   assert.deepEqual(pipeline.findings.map(f=>[f.attempt,f.rule]),[[1,'UNSUPPORTED_QUOTE'],[2,'UNSUPPORTED_QUOTE']]);
+  const ids=model.piTree.nodes.map(n=>n.spanId);
+  assert.equal(new Set(ids).size,ids.length);
   assert.doesNotMatch(JSON.stringify(model),/这一段其实没有任何原文出处/);
   const acquisition={timeline:[{id:'old'},{id:'input'},{id:'decision',parent:'input'}],steps:[{eventId:'decision',pipeline}]};
   const {findings}=traceAttribution({traceId:'test',reasons:[]},{acquisition});
@@ -92,6 +112,30 @@ test('both policy rejections stay attached to one turn, while attribution skips 
   assert.equal(legacy.source,'replayed');
   assert.equal(legacy.findings.at(-1).code,'unrecorded_rejection');
   assert.deepEqual(legacy.spans,[]);
+});
+
+test('historical turns restore only audited nodes, bind text to its receipt, and never borrow a later statement',()=>{
+  const evidence={steps:[
+    {eventId:'a',execution:{startedEvent:'one'},pipeline:{audit:{},context:[],spans:[{stage:'lookup',durationMs:5,status:'ok'}]},
+      retrieval:{profile:{observations:[{value:'午饭'},{value:'早饭'}]}}},
+    {eventId:'b',execution:{startedEvent:'two'},failed:true}],
+    messages:[{kind:'post',text:'午饭吃不下'},{kind:'draft',text:'未发送的草稿'}],
+    timeline:[{id:'p',kind:'source.collected'},{id:'one'},{id:'a'},
+      {id:'sent',kind:'channel.message_sent',parent:'a',text:'已送达'},
+      {id:'new',kind:'customer.message',text:'早饭也不想吃'},{id:'two'},{id:'b'}]};
+  const first=inspectStep('trace',evidence,0),second=inspectStep('trace',evidence,1);
+  assert.deepEqual(first.coverage,{supported:1,total:2});
+  assert.equal(first.answer,'已送达');assert.equal(second.answer,null);
+  assert.equal(second.question,'早饭也不想吃');assert.equal(second.delivery,'withheld');
+  const parent=first.nodes.find(n=>n.stage==='lookup');
+  assert.equal(parent.durationMs,5);
+  const children=first.nodes.filter(n=>n.parentSpanId===parent.spanId);
+  assert.equal(children.length,4);assert.ok(children.every(n=>n.source==='audit' && !('durationUs' in n)));
+  const gates={l1:{passed:false},l2:{status:'missing'},l3:{trials:1,successes:0}};
+  const row=qualityPreview('trace',evidence,0,gates);
+  assert.ok(row.ids.includes(children[0].spanId));
+  assert.notEqual(first.root,second.root);assert.notEqual(first.root,inspectStep('other',evidence,0).root);
+  assert.doesNotMatch(JSON.stringify(row),/草稿|早饭/);
 });
 
 test('a provider exception has a stage and cannot be reclassified as no matches or a delivered answer',async t=>{

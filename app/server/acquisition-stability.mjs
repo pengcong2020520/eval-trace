@@ -28,14 +28,17 @@ export function registerTrials(db,report,evidence) {
   }
 }
 
-export function agentStability(db,journeyId) {
-  const rows = db.prepare('SELECT t.execution_sha,MIN(t.passed) AS passed FROM acquisition_trials t '+
+export function agentStability(db,journeyId,includeTrials=false) {
+  // Keep the conservative outcome on duplicates and link to that exact run.
+  const rows = db.prepare('SELECT traceId,passed,at FROM (SELECT j.trace_id AS traceId,r.created_ms AS at,t.passed,'+
+    'ROW_NUMBER() OVER (PARTITION BY t.execution_sha ORDER BY t.passed,r.rowid) AS n FROM acquisition_trials t '+
     'JOIN acquisition_trials ref ON t.group_sha=ref.group_sha '+
     'JOIN acquisition_journeys j ON j.id=t.journey_id JOIN acquisition_runs r ON r.run_id=j.run_id '+
     'JOIN acquisition_journeys origin ON origin.id=ref.journey_id JOIN acquisition_runs owner ON owner.run_id=origin.run_id '+
-    'WHERE ref.journey_id=? AND r.owner_id=owner.owner_id GROUP BY t.execution_sha').all(journeyId);
+    'WHERE ref.journey_id=? AND r.owner_id=owner.owner_id) WHERE n=1 ORDER BY at,traceId').all(journeyId);
   const successes = rows.reduce((total,row)=>total+row.passed,0);
   return {basis:'imported-simulation-rules',trials:rows.length,successes,
+    ...(includeTrials?{runs:rows.slice(-10)}:{}),
     passHat2:rows.length>=2?passHatK(successes,rows.length,2):null,
     passHat3:rows.length>=3?passHatK(successes,rows.length,3):null,eligibleForLive:false};
 }

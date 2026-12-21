@@ -51,7 +51,7 @@ test('Pi trace links open the selected turn and keep Wiki citations separate fro
   const pipeline={route:'wiki',source:'recorded',delivery:'sent',facts:1,recalled:0,
     spans:[{stage:'policy',offsetMs:110,durationMs:3,status:'blocked',rule:observed.rule}],
     findings:[observed],context:[{title:'示例',page:'p-'+'1'.repeat(20),cited:true}]};
-  await page.route('**/admin/ops/traces',route=>route.fulfill({json:{rows}}));
+  await page.route('**/admin/ops/traces?view=quality',route=>route.fulfill({json:{rows}}));
   await page.route('**/admin/ops/trace?*',route=>route.fulfill({json:{traceId,messages:[],
     attribution:{findings:[{code:observed.code,refs:[event],observed,basis:'observed'}]},
     events:[{id:event,kind:'agent.decided'}],steps:[{eventId:event,pipeline}]}}));
@@ -67,6 +67,40 @@ test('Pi trace links open the selected turn and keep Wiki citations separate fro
   await page.getByLabel('全部状态').selectOption('retrieval');
   await expect(page.getByText('没有匹配的记录',{exact:false})).toBeVisible();
   await page.getByLabel('全部状态').selectOption('draft_blocked');
+  await expect(page.getByText('查看链路 →')).toBeVisible();
+});
+
+test('Trace puts the actual question and receipt first, separates gates and follows a Wiki span link',async({page})=>{
+  const traceId='b'.repeat(32),event='event-7',node='c'.repeat(16);
+  const quality={question:'午饭没胃口',answer:'可以分开记录。',delivery:'sent',l1:true,l2:'review',trials:1,successes:1,ids:[node],selected:1,cited:1};
+  const rows=[{id:traceId,event,step:1,version:'1.4.2',quality,platform:'douyin',route:'wiki',tools:1}];
+  const inspection={...quality,inputKind:'post',coverage:{supported:1,total:1},receipt:'sent',sourceIds:['original'],root:'r',
+    nodes:[{stage:'lookup',spanId:node,parentSpanId:'r',source:'recorded',durationMs:5}]};
+  const pipeline={route:'wiki',query:'胃口 饮食',audit:{selected:1,terms:[],candidates:[],scored:9},delivery:'sent',
+    context:[{id:'one',title:'饮食习惯',excerpt:'胃口好不好',cited:true}],findings:[],spans:[]};
+  const gates={l1:{passed:true,checks:[{id:'no-pressure',passed:true}],reasons:[]},
+    l2:{status:'review',total:1,full:0,disputed:[]},l3:{trials:1,successes:1,missing:2}};
+  const diagnostics=[{model:'fixture',criteria:[{id:'helpfulness',score:0.5,reason:'还需要说明怎么记',refs:['sent']}]}];
+  await page.route('**/admin/ops/traces?view=quality',r=>r.fulfill({json:{rows}}));
+  await page.route('**/admin/ops/trace?*',r=>r.fulfill({json:{traceId,messages:[],gates,diagnostics,version:'1.4.2',
+    steps:[{eventId:event,inspection,pipeline,execution:{elapsedMs:5}}]}}));
+  const url='/ops?trace='+traceId+'&event='+event;
+  await page.goto(url+'#traces');
+  await page.locator('#demo').click();
+  await expect(page.locator('.q-dialogue')).toContainText('午饭没胃口');
+  await expect(page.locator('.q-dialogue')).toContainText('可以分开记录。');
+  await expect(page.locator('.q-node-detail')).toBeHidden();
+  for(const [gate,text] of [['L1','结束后不施压'],['L2','还需要说明怎么记'],['L3','还需 2 次']]){
+    await page.locator('.q-gates button').filter({hasText:gate}).click();
+    await expect(page.locator('.q-evidence')).toContainText(text);
+  }
+  await page.goto(url+'&node='+node+'#traces');
+  await expect(page.locator('.q-node-detail')).toContainText('胃口好不好');
+  await expect(page.locator('.q-node-detail')).toBeVisible();
+  await expect(page.locator('.q-node[aria-pressed=true]')).toHaveAttribute('data-span',node);
+  expect(await page.locator('#detail').evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBeTruthy();
+  await page.keyboard.press('Escape');
+  await page.getByRole('searchbox').fill(node);
   await expect(page.getByText('查看链路 →')).toBeVisible();
 });
 

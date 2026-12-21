@@ -158,7 +158,8 @@ export function openLibrary(filename) {
       }
       return {...scopes.get(topic)};
     }
-    function consult(topic,query,latest,facts=[],{current=false,scoped=false,audit}={}) {
+    function consult(topic,query,latest,facts=[],{current=false,scoped=false,audit,phase}={}) {
+      phase?.('scope');
       if (!validQuery(query)) throw Error('TCM_WIKI_QUERY');
       const support=anchors(topic,latest,facts);
       const note=id=>catalog.find(r=>r.id===id);
@@ -185,7 +186,8 @@ export function openLibrary(filename) {
         if(expansion) audit.expansion=expansion;
       }
       const matches=notesOnly?[]:wiki.lookup(topic==='boundary'?'手脚 冷热 问诊 '+query:
-        expansion?query+' '+expansion:query,topic==='boundary'?'手脚 冷热':latest,topic==='boundary'?[]:facts,100,audit,screen);
+        expansion?query+' '+expansion:query,topic==='boundary'?'手脚 冷热':latest,topic==='boundary'?[]:facts,100,audit,screen,phase);
+      phase?.('select');
       const eligible=matches.filter(allowed);
       const focus=topic==='education'?focusTerms(latest,query):[];
       const ranked=current && topic==='education'?prioritize(eligible,focus):eligible;
@@ -220,7 +222,13 @@ export function openLibrary(filename) {
       return chosen;
     }
     const retrieve=(topic,latest,facts=[])=>consult(topic,validQuery(latest)?latest:'问诊',latest,facts);
-    return {wiki,consult,summary:{...summary,wiki:wiki.stats,approved:approved.length,chapters:chapters.length,supplemental:notes.length},search,retrieve,
+    // Resolve only the exact, disclosable excerpt from the mounted snapshot.
+    function excerpt(archive,revision,{id,page,source,line,title}){
+      if(archive!==summary.archive || (page && revision!==wiki.stats.version)) return;
+      const entries=page?wiki.pages.get(page)?.excerpts:id.startsWith('chapter-')?chapters:catalog;
+      return entries?.find(e=>e.id===id && e.title===title && e.line===line && (!line || e.source===source))?.text;
+    }
+    return {wiki,consult,excerpt,summary:{...summary,wiki:wiki.stats,approved:approved.length,chapters:chapters.length,supplemental:notes.length},search,retrieve,
       list:()=>db.prepare('SELECT id,path,category,sha,length(raw) bytes FROM files ORDER BY path').all(),
       page:(file,start)=>db.prepare('SELECT p.body,l.start,l.end,l.heading,p.sha FROM locations l JOIN passages p ON p.id=l.pid WHERE l.fid=? ORDER BY l.start,l.rowid LIMIT 8 OFFSET ?').all(file,start),
       close:()=>db.close()};

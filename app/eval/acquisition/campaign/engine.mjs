@@ -53,10 +53,10 @@ export async function executeCampaign({ ledger, world, client, campaign, targets
             exposure.hash !== targets[slot].metadata.packageHash)) throw new Error('ACQUISITION_TARGET_MISMATCH');
         if (!lead.thread_id) { lead.thread_id = (await targets[slot].client.createSession('lead-acquisition')).id; ledger.setThread(lead.id, lead.thread_id); }
         const observed = await client.observe(lead.id), scenario = makeAgentScenario({ lead, sources: ledger.sources(lead.id), observed, campaign, now: world.now() });
-        targets[slot].prepareInput?.(scenario.input);
+        const trace=targets[slot].prepareInput?.(scenario.input,ledger.runId,job.id);
         startedEvent = ledger.event('agent.started', lead.id, world.now(), { jobId: job.id, slot, threadId: lead.thread_id, inputSha256: startedDigest(scenario.input), trigger: job.reason, ...(exposure ? { exposure } : {}) });
         if (mirror && previous.length === 0) mirror(scenario, startedEvent);
-        result = await decide(targets[slot], { id: lead.thread_id }, scenario);
+        result = await decide(targets[slot], { id: lead.thread_id,trace }, scenario);
         const decision = result.artifact?.decision;
         const decidedEvent = ledger.event('agent.decided', lead.id, world.now(), { jobId: job.id, nativeTaskId: result.execution?.taskId || null,
           artifactSha256: result.artifact?.sha256 || null, decision: decision || null, error: result.error || null }, startedEvent);

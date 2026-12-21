@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startDirectTarget, checkDraft, draftCorrection } from '../eval/acquisition/campaign/direct.mjs';
-import { recorder, traceView } from '../eval/acquisition/tcm/trace.mjs';
+import { recorder, traceKey, traceView } from '../eval/acquisition/tcm/trace.mjs';
 import { FREE_MODEL, selectModel } from '../eval/acquisition/models.mjs';
 import { RAG_VERSION, enrich, memory } from '../eval/acquisition/tcm/dialogue.mjs';
 import { business, staysPublic } from '../eval/acquisition/tcm/service.mjs';
@@ -107,8 +107,8 @@ export function createStudio(library,complete=generate,profiles=profileStore()) 
         input.contact_context.consent_ref=row.id;
       }
     } else input.sources.push(row);
-    const trace=recorder();
-    trace.run('profile',()=>enrich(input,library));
+    const trace=recorder(performance.now(),traceKey('studio',id),row.id);
+    trace.run('profile',()=>enrich(input,library,RAG_VERSION,trace.phase));
     const {profile}=input.retrieval;
     busy.add(owner);
     try {
@@ -126,14 +126,14 @@ export function createStudio(library,complete=generate,profiles=profileStore()) 
       sessions.set(id,{owner,account,retain,saved:next,input,pending,stopped,expires:Date.now()+ttl});
       return {id,profile,stored:next?.id,stopped,pending,canOptIn,message,local:!!profile.local,
         trace:{...traceView(input,{audit:input.retrieval.search?.audit,spans:trace.spans,citations:decision.citations,
-          delivery:message?'responded':'stopped'}),id:row.id},
+          delivery:message?'responded':'stopped'}),id:row.id,tree:trace.tree},
         search:input.retrieval.search?.query,sources:input.retrieval.evidence.filter(e=>decision.citations.includes(e.id))};
     } catch (error) {
       if (['TCM_SESSION_EXPIRED','TCM_PROFILE_STALE'].includes(error.code)) throw error;
       const code=trace.spans.at(-1)?.status==='blocked'?'ACQUISITION_DRAFT_REJECTED':'TCM_GENERATION_FAILED';
       throw Object.assign(Error('TCM_GENERATION_FAILED'),{status:502,code:'TCM_GENERATION_FAILED',
-        trace:{...traceView(input,{audit:input.retrieval.search?.audit,spans:trace.spans,error:code,delivery:'withheld'}),id:row.id}});
+        trace:{...traceView(input,{audit:input.retrieval.search?.audit,spans:trace.spans,error:code,delivery:'withheld'}),id:row.id,tree:trace.tree}});
     } finally {busy.delete(owner);}
   }
-  return {handle,forget,verifySearch:(input,collect)=>verifySearch(input,library,collect),close(){clearInterval(timer);sessions.clear();profiles.close();library.close();}};
+  return {handle,forget,excerpt:library.excerpt,verifySearch:(input,collect)=>verifySearch(input,library,collect),close(){clearInterval(timer);sessions.clear();profiles.close();library.close();}};
 }

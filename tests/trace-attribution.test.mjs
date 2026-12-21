@@ -73,7 +73,7 @@ test('agent pass^2 isolates pack, business, user, model and owner and counts a r
   }
   const id=add('r1','s1',true);
   add('r2','s1',true);
-  add('r3','s2',true,'other');
+  const foreign=add('r3','s2',true,'other');
   assert.equal(agentStability(db,id).passHat2,null);
   add('r4','s3',true);
   assert.equal(agentStability(db,id).passHat2,1);
@@ -82,6 +82,10 @@ test('agent pass^2 isolates pack, business, user, model and owner and counts a r
   assert.equal(agentStability(db,id).passHat2,1/3);
   assert.equal(agentStability(db,id).passHat3,0);
   assert.equal(agentStability(db,id).eligibleForLive,false);
+  const runs=agentStability(db,id,true).runs;
+  assert.equal(runs.length,3);
+  assert.ok(!runs.some(r=>r.traceId===foreign));
+  assert.equal(runs.filter(r=>!r.passed).length,1);
   const obs=(n,group,score)=>db.prepare('INSERT INTO acquisition_diagnostics VALUES(?,?,?,?,?)')
     .run(n,id,'hash',group,JSON.stringify({group,criteria:[{id:'one',score}]}));
   obs('request1','prompt1',0);

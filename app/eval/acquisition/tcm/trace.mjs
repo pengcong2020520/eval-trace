@@ -1,4 +1,7 @@
 import { usesServiceNotes } from './dialogue.mjs';
+import { digest } from '../campaign/ledger.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { randomBytes } from 'node:crypto';
 
 // A turn owns its recorder, even when several leads are processed concurrently.
 // No raw drafts, gateway headers, prompts, user facts or private Wiki pages.
@@ -6,12 +9,38 @@ const stages=['profile','plan','lookup','context','write','validate','policy'];
 const rules=new Set(['OUT_OF_SCOPE','UNSAFE_ADVICE','MEDICATION_REVIEW','HAND_BOUNDARY','INSUFFICIENT_EVIDENCE',
   'UNSUPPORTED_CONSTITUTION','MISSING_VISIT_GUIDANCE','UNSOURCED_FOLKLORE','UNGROUNDED_RECORD',
   'REPEATED_MEAL_QUESTION','UNREPORTED_INTAKE','UNSUPPORTED_QUOTE','UNSUPPORTED_SEQUENCE']);
-export function recorder(start=performance.now()) {
+export const traceKey=(run,lead)=>digest([run,lead]).slice(0,32);
+export const spanKey=(parent,stage,attempt=1)=>digest([parent,stage,attempt]).slice(0,16);
+const parts=['scope','fulltext','rank','screen','select'];
+export function recorder(start=performance.now(),traceId=randomBytes(16).toString('hex'),turn) {
   const spans=[];
+  const tree={traceId,root:spanKey(traceId,turn),nodes:[]};
+  const count={};
+  let pending;
   const now=()=>Math.round(performance.now()-start);
+  const next=stage=>spanKey(tree.root,stage,(count[stage]||0)+1);
+  // Synchronous boundaries inside the profile reader and the Wiki tool.
+  // Keep microseconds for sub-ms operations. Never retain their payloads.
+  function close(status,at){
+    if(!pending) return;
+    pending.durationUs=at-pending.offsetUs;
+    pending.status=status;
+    pending=null;
+  }
+  function phase(stage){
+    const at=Math.round((performance.now()-start)*1000);
+    close('ok',at);
+    const parent=tree.nodes.at(-1);
+    pending={stage,spanId:spanKey(parent.spanId,stage),parentSpanId:parent.spanId,offsetUs:at};
+    parent.children.push(pending);
+  }
   function run(stage,fn){
+    const spanId=next(stage);
+    count[stage]=(count[stage]||0)+1;
+    tree.nodes.push({stage,spanId,parentSpanId:tree.root,children:[]});
     const offsetMs=now();
     const done=(status,value)=>{
+      close(status,Math.round((performance.now()-start)*1000));
       const rule=stage==='policy' && status==='ok' && value;
       spans.push({stage,offsetMs,durationMs:now()-offsetMs,status:rule?'blocked':status,...(rule?{rule}:{})});
       if(status==='error') throw value;
@@ -21,11 +50,36 @@ export function recorder(start=performance.now()) {
     try{value=fn();}catch(e){return done('error',e);}
     return value?.then ? value.then(v=>done('ok',v),e=>done('error',e)) : done('ok',value);
   }
-  return {spans,run};
+  return {start,spans,run,tree,phase,next};
 }
 
 const invalid=()=>{throw Error('INVALID_CONSULTATION_SPANS');};
 const valid=n=>Number.isSafeInteger(n)&&n>=0;
+// Validate the ID namespace against the importer-owned run, lead and job,
+// independently of the reported search. Old recordings had flat spans only.
+export function checkTree(tree,traceId,turn,spans,profile) {
+  const root=spanKey(traceId,turn),counts={};
+  if(!tree || !Array.isArray(tree.nodes) || tree.nodes.length!==spans.length) invalid();
+  const nodes=spans.map(({stage,offsetMs,durationMs,status},i)=>{
+    const attempt=counts[stage]=(counts[stage]||0)+1;
+    const spanId=spanKey(root,stage,attempt),rows=tree.nodes[i]?.children;
+    if(!Array.isArray(rows)) invalid();
+    const order=stage==='lookup'?parts:stage==='profile'?
+      [...(rows[0]?.stage==='probe'?['probe']:[]),...(profile.local?[]:['preset'])]:[];
+    if(rows.length>order.length || (status==='ok' && rows.length!==order.length)) invalid();
+    let end=offsetMs*1000-500;
+    const children=rows.map((r,j)=>{
+      if(!r || !valid(r.offsetUs)||!valid(r.durationUs)||r.offsetUs<end) invalid();
+      end=r.offsetUs+r.durationUs;
+      if(end>(offsetMs+durationMs)*1000+500) invalid();
+      return {stage:order[j],spanId:spanKey(spanId,order[j]),parentSpanId:spanId,
+        offsetUs:r.offsetUs,durationUs:r.durationUs,status:j===rows.length-1?status:'ok'};
+    });
+    return {stage,spanId,parentSpanId:root,children};
+  });
+  if(!isDeepStrictEqual(tree,{traceId,root,nodes})) invalid();
+  return tree;
+}
 // Imported wall times are provider-side observations, not proof of latency.
 // The order must agree with the route, retry receipts and actual decision.
 export function checkSpans(model) {

@@ -256,6 +256,7 @@ test('P0 直接接收整条旅程，拒绝越权或损坏的台账，重试不�
     const ops = await request(baseUrl,'/admin/ops/overview',{token});
     assert.equal(ops.campaign.leads.length,8);
     await request(baseUrl,'/admin/ops/traces',{token:operator.token,status:403});
+    await request(baseUrl,'/admin/ops/traces?view=quality',{token:operator.token,status:403});
     const {rows} = await request(baseUrl,'/admin/ops/traces',{token});
     assert.equal(rows.length,report.turns.length);
     assert.ok(rows.some(row=>row.failed && row.id===bad.traceId && row.run===report.runId));
@@ -267,6 +268,13 @@ test('P0 直接接收整条旅程，拒绝越权或损坏的台账，重试不�
     assert.ok(lead.flagged);
     assert.deepEqual(Object.keys(lead.intents),['communication','private_domain','purchase']);
     const trace = await request(baseUrl,'/admin/ops/trace?id='+lead.traceId,{token});
+    const quality = await request(baseUrl,'/admin/ops/traces?view=quality',{token});
+    const preview=quality.rows.find(r=>r.id===trace.traceId && r.event===trace.steps[0].eventId).quality;
+    assert.ok(preview.ids.includes(trace.steps[0].inspection.root));
+    assert.equal(preview.l1,false);
+    assert.equal(trace.gates.l2.status,'missing');
+    assert.equal(trace.gates.l3.eligibleForLive,false);
+    assert.ok(trace.gates.l3.missing>=2);
     assert.ok(trace.messages.some(m=>m.role==='user'));
     assert.ok(trace.messages.some(m=>m.role==='ai'));
     assert.ok(trace.attribution.findings.some(f=>f.code==='stopped-status-consistent' && f.chain.length));
