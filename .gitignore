@@ -5,6 +5,7 @@
 .project-inputs/
 node_modules/
 .data/
+*.sqlite.pre-v2.bak*
 artifacts/
 test-results/
 playwright-report/

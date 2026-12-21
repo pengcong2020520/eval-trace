@@ -29,6 +29,13 @@ Run `npm ci && npm start` with **zero environment variables**. The server listen
 | `APP_TOKEN_LIMIT` | `1000000` | Daily UTC dispatch token limit |
 | `APP_REVIEWER_PASSWORD` | unset | Optional reviewer-only login. Supply a distinct `APP_ADMIN_PASSWORD` too, each 16–512 characters. Use a fresh non-demo data directory. |
 | `APP_ADMIN_PASSWORD` | `local-demo` on loopback | Required at 16–512 characters for non-loopback native/external binds; disables demo provisioning |
+| `EVAL_TRACE_INGEST_KEY` | Unset | Optional write-only bearer secret for both trace intake routes. Use 24–512 characters without whitespace. |
+| `EVAL_TRACE_RETENTION_DAYS` | 30 | Maximum age in days for unpinned traces, from 1 to 36500 |
+| `EVAL_TRACE_MAX_TRACES` | 50000 | Target trace count, from 1 to 10000000. Pinned traces can exceed the target. |
+
+During the first upgrade of an existing database, the server writes a private SQLite snapshot next to it at `eval-trace.sqlite.pre-v2.bak`. Keep the backup private. Stop the application before restoring the complete data directory into a separate location. Start the [archived version](../adr/0006-generic-core-and-react-ui.md) there with the snapshot as `eval-trace.sqlite` and no stale WAL or SHM files.
+
+Trace retention runs every five minutes and removes at most 500 old or excess traces per pass. Dataset references, experiment trials and pending reviews protect their source traces. Retention covers the trace index and its spans and scores. Original workflow turns, archived tables and backup files have separate lifetimes.
 
 The [acquisition campaign](acquisition-campaign.md) client reads `EVAL_P0_TOKEN` only for authenticated submission to the P0 service. It has no default. Use a short-lived administrator session token with `--p0-url` or the standalone import command. Keep the token out of files and command arguments, then unset it when submission finishes.
 

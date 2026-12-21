@@ -1,5 +1,22 @@
 # Local UI and HTTP contracts
 
+## Trace ingestion and lookup
+
+Use an administrator session to create a key with `POST /api/v1/keys`. Send a name, an array of scopes and optionally an absolute `expiresMs`. Copy the returned `secret` once. `GET /api/v1/keys` shows prefixes and usage, and `DELETE /api/v1/keys/:id` revokes a key. The server stores its digest. Supply the secret in the Authorization Bearer header. A key cannot act as a user session, manage keys, control releases or open workspaces.
+
+| Scope | Request | Result |
+| --- | --- | --- |
+| `traces:write` | `POST /v1/traces` | [OTLP/HTTP JSON](https://opentelemetry.io/docs/specs/otlp/) with hex IDs, resource and scope spans, and [GenAI attributes](https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/). Success returns `{}`. |
+| `traces:write` | `POST /api/v1/traces` | A JSON span or a trace with a `spans` array. Use stable `traceId`, `spanId`, optional `parentSpanId`, `startMs`, `endMs`, `input`, `output` and `attributes`. |
+| `read` | `GET /api/v1/traces` and `GET /api/v1/traces/:traceId` | External and experiment traces. A user session only sees its own records. Administrators can inspect all traces. Private runtime access is audited. |
+| `experiments:write` | Experiment upload scope | Reserved for experiment imports. It grants no trace or management privileges. |
+
+Use `q`, `source`, `status`, `model`, `version`, `environment`, `sessionId`, `experimentId`, `minMs`, `maxMs`, `minScore`, `maxScore` and `bloat=true` to narrow results. The list includes facets and a total. Use `limit` (1–200) and `offset` for paging.
+
+Send uncompressed JSON up to 4 MiB and 2,048 spans per request. A child can arrive first. Retry with the same identity and IDs to replace a span without double counting. Payloads above 16 KiB receive a size warning. At 32 KiB the server clips the redacted content and marks the span. See [retention and configuration](env-and-config.md).
+
+## Session API
+
 All data routes require a Bearer token, and the server derives the owner from that token. Unknown or foreign sessions return `404`, and administrator-only routes return `403` to ordinary users.
 
 | Route | Contract |
