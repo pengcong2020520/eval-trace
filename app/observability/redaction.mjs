@@ -1,12 +1,13 @@
 const MASK = '[REDACTED]';
-const KEY = /password|passwd|secret|api[-_]?key|(?:access|refresh|auth)[-_]?token|authorization|cookie|private[-_]?key/i;
+const KEY = /password|passwd|secret|api[-_]?key|(?:access|refresh|auth)[-_]?token|authorization|cookie|private[-_]?key|(?:^|\.)(?:token|reasoning|thinking|chain_of_thought|reasoning_content)$/i;
 const RULES = [
-  [/\b(?:sk-[A-Za-z0-9_-]{8,}|oc_sk_[A-Za-z0-9_-]{8,}|rtk_[A-Za-z0-9_-]{8,}|gh[op]_[A-Za-z0-9_]{8,})\b/g, MASK],
+  [/\b(?:sk-[A-Za-z0-9_-]{8,}|oc_sk_[A-Za-z0-9_-]{8,}|rtk_[A-Za-z0-9_-]{8,}|etk_[A-Za-z0-9_-]{8,}|gh[op]_[A-Za-z0-9_]{8,})(?![A-Za-z0-9_-])/g, MASK],
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${MASK}`],
   [/\b(postgres(?:ql)?|redis):\/\/([^:\s/]+):[^@\s]+@/gi, `$1://$2:${MASK}@`],
-  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, MASK],
+  [/\b[A-Za-z0-9._%+-]{1,256}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}\b/g, MASK],
   [/(?<![A-Za-z0-9_])1[3-9][0-9]{9}(?![A-Za-z0-9_])/g, MASK],
-  [/(["']?(?:password|secret|api[_-]?key|access[_-]?token)["']?\s*[:=]\s*)(["'])([^"']*)\2/gi, `$1$2${MASK}$2`],
+  [/(["']?(?:password|secret|api[_-]?key|(?:access|auth|refresh)[_-]?token|token|cookie|authorization)["']?\s*[:=]\s*)(["'])([^"']*)\2/gi, `$1$2${MASK}$2`],
+  [/(\b(?:password|secret|api[_-]?key|(?:access|auth|refresh)[_-]?token|token)\s*[:=]\s*)[^\s"',;&}]+/gi, `$1${MASK}`],
 ];
 
 export function createRedactor({ secrets = [], maxDepth = 32, maxPendingChars = 16384 } = {}) {

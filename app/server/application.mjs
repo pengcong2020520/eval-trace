@@ -66,6 +66,9 @@ import {
 import { randomUUID, randomBytes, createHash, createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile, lstat, readdir, realpath, rm } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
+import { createCore } from '../core/api.mjs';
+import { backupBeforeUpgrade } from '../core/migration.mjs';
+import { storeTurn } from '../core/trace-store.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -128,6 +131,7 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
   let db, platform, ownedEvaluationJobs;
   try {
   db = openDatabase(dataDir);
+  backupBeforeUpgrade(db, dataDir);
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, role TEXT NOT NULL, salt TEXT NOT NULL, password_hash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS tokens (digest TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_ms INTEGER NOT NULL);
@@ -192,7 +196,8 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
   platform = createControlPlane({ dataDir, db, provider, services, transport, annotationQueueId, tokenLimit });
   evaluationJobs ??= evaluationJobs===null ? null : (ownedEvaluationJobs = createEvaluationJobs({dataDir,db,liveRunner,listCases:()=>all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json))}));
   const releases = createReleaseControl({ db, rollout, platform, transaction, jobs: evaluationJobs });
-  let watchdog;
+  const core = createCore({ db, authenticate, body, platform });
+  let watchdog, maintenance;
   function checkSafety() {
     try { releases.monitor(); }
     catch (error) { console.error('Rollout monitor failed', safeCode(error)); }
@@ -468,7 +473,9 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       run('UPDATE tasks SET status=?,step_index=?,result_json=?,error_json=?,updated_ms=? WHERE owner_id=? AND id=?', status, nextStepIndex, json(result), result.error ? json(result.error) : null, Date.now(), task.owner_id, task.id);
       run('UPDATE sessions SET updated_ms=? WHERE id=?', Date.now(), task.session_id);
       platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',task.owner_id,task.id));
-      platform.turnFact(q('SELECT * FROM turns WHERE id=?',turnId));
+      const completedTurn = q('SELECT * FROM turns WHERE id=?',turnId);
+      storeTurn(db, completedTurn, core.redactor);
+      platform.turnFact(completedTurn);
       for(const artifact of result.artifacts || []) platform.queue(task.owner_id,'recordWorkspaceFact',artifact);
       if (result.error) {
         if (knownFailure) {
@@ -590,6 +597,9 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       const issuer = q("SELECT u.id FROM users u JOIN tokens t ON t.user_id=u.id WHERE t.digest=? AND t.expires_ms>? AND u.role='admin'", entry.sessionDigest, Date.now());
       if (!issuer || issuer.id !== entry.userId) { videoGrants.delete(digest); fail(401, 'UNAUTHENTICATED'); }
       return serveRealVideoMedia(db, dataDir, entry.sha256, req.headers.range, res, req.method === 'HEAD');
+    }
+    if (url.pathname === '/v1/traces' || url.pathname.startsWith('/api/v1/')) {
+      return send(res, 200, await core.handle(req, url, route));
     }
     const user = authenticate(req);
     const authDigest = hash(req.headers.authorization.slice(7));
@@ -1238,12 +1248,17 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       checkSafety();
       watchdog = setInterval(checkSafety, 60000);
       watchdog.unref();
+      maintenance = setInterval(() => {
+        try { core.maintain(); } catch (error) { console.error('Retention failed', safeCode(error)); }
+      }, 300000);
+      maintenance.unref();
       queueMicrotask(pump); return appBaseUrl;
     },
     close() {
       if (closePromise) return closePromise;
       closing = true;
       clearInterval(watchdog);
+      clearInterval(maintenance);
       closePromise = (async () => {
         let failure;
         try {
