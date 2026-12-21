@@ -2,11 +2,18 @@ import { createRedactor } from '../observability/redaction.mjs';
 import { reject } from './contracts.mjs';
 import { manageKeys, principal, traceConfig } from './keys.mjs';
 import { migrate } from './migration.mjs';
+import { trackGateJobs } from './legacy.mjs';
 import { transaction } from './sql.mjs';
+import { taxonomyRoute, upgradeSaturation } from './taxonomy.mjs';
+import { rolloutRoute } from './rollout.mjs';
+import { datasetRoute, protectVersions } from './datasets.mjs';
+import { createExperiments } from './experiments.mjs';
+import { reviewRoute } from './review.mjs';
+import { createEvaluators } from './evaluators.mjs';
 import { httpBatch, normalize, otlpBatch } from './telemetry.mjs';
 import { pruneTraces, storeSpans, traceDetail, traceList } from './trace-store.mjs';
 
-export function createCore({ db, authenticate, body, platform, env = process.env }) {
+export function createCore({ db, authenticate, body, platform, releases, rollout, jobs, provider, baseUrl, demo, liveRunner, env = process.env }) {
   const config = traceConfig(env);
   const local = createRedactor({ secrets: [env.EVAL_TRACE_INGEST_KEY, env.EVAL_JUDGE_API_KEY, env.AGENT_GATEWAY_KEY].filter(Boolean) });
   const redactor = {
@@ -14,6 +21,12 @@ export function createCore({ db, authenticate, body, platform, env = process.env
     object: value => local.object(platform.redactor.object(value)),
   };
   migrate(db, redactor);
+  trackGateJobs(db);
+  upgradeSaturation(db);
+  protectVersions(db);
+  const evaluators=createEvaluators({db,env,redactor,demo});
+  liveRunner?.usePublishedCalibration?.(evaluators.publication);
+  const experiments=createExperiments({db,provider,baseUrl,rollout,jobs,redactor,evaluators});
 
   function audit(user, traceIds) {
     if (user.role !== 'admin' || !traceIds.length) return;
@@ -26,14 +39,15 @@ export function createCore({ db, authenticate, body, platform, env = process.env
 
   async function handle(req, url, route) {
     const user = principal(db,req,route,authenticate,config);
-    if (user.role === 'reviewer') reject(403,'REVIEW_ONLY');
     const read = async () => {
-      const input = await body(req,false,4*1024*1024);
+      const input = await body(req,false,4*1024*1024,req.method === 'DELETE' || url.pathname.endsWith('/versions'));
       // A slow upload cannot complete using a key that has just been revoked.
       principal(db,req,route,authenticate,config);
       return input;
     };
     const context = { db, user, route, url, read, redactor, platform };
+    if (url.pathname.startsWith('/api/v1/review/')) return reviewRoute(context);
+    if (user.role === 'reviewer') reject(403,'REVIEW_ONLY');
     if (url.pathname.startsWith('/api/v1/keys')) return manageKeys(context);
     if (route === 'POST /v1/traces' || route === 'POST /api/v1/traces') {
       if (!['admin','key'].includes(user.role)) reject(403,'ADMIN_REQUIRED');
@@ -61,7 +75,14 @@ export function createCore({ db, authenticate, body, platform, env = process.env
       audit(user,[trace.traceId]);
       return trace;
     }
+    if (url.pathname.startsWith('/api/v1/datasets') && ['admin','key'].includes(user.role)) return datasetRoute(context);
+    if (url.pathname.startsWith('/api/v1/experiments') && ['admin','key'].includes(user.role)) return experiments.handle(context);
+    if (user.role !== 'admin') reject(403,'ADMIN_REQUIRED');
+    if (url.pathname.startsWith('/api/v1/evaluators')) return evaluators.handle(context);
+    if (url.pathname.startsWith('/api/v1/rollout/')) return rolloutRoute({ ...context, releases, rollout });
+    if (url.pathname.startsWith('/api/v1/taxonomy')) return taxonomyRoute(context);
     reject(404,'ROUTE_NOT_FOUND');
   }
-  return { handle, redactor, maintain: () => pruneTraces(db, config) };
+  return { handle, redactor, maintain: () => pruneTraces(db, config),
+    close:()=>Promise.all([experiments.close(),evaluators.close()]) };
 }

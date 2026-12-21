@@ -60,8 +60,6 @@ The native provider counts all request receipts and prices only valid completed 
 
 Native and external runs can send redacted OTLP/HTTP JSON spans through the project's [observability bridge](../../app/observability/bridge.mjs). An optional [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) can forward them to [Langfuse](https://langfuse.com/docs/observability/overview). Check [receiver configuration](env-and-config.md) and delivery counters before claiming successful ingestion.
 
-The [acquisition simulation](acquisition-campaign.md) maintains its own causal event ledger. An imported journey's local trace ID correlates the review task with agent decisions, channel receipts, and diagnoses. It does not imply a matching remote trace or provider-internal span.
-
 ## Redaction and export
 
 Implementations live in [redaction.mjs](../../app/observability/redaction.mjs) and [bridge.mjs](../../app/observability/bridge.mjs).

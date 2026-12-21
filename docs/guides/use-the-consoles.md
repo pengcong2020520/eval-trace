@@ -51,11 +51,11 @@ For a new decision, [open the blind review workspace](prepare-human-review.md) a
 To enter a custom assertion for a single destination, administrators can use the advanced form under **Feedback & regression**.
 
 - **Blind exploration** hides taxonomy and requires a fresh binary verdict.
-- **Convergent review** requires one `F1–F5` first-failure code when the verdict is Fail.
+- **Convergent review** requires one active first-failure code when the verdict is Fail.
 
 Record the first failure and one reasonable corrected answer, keeping in mind that other wordings can also be valid. A regression case needs a specific required phrase, excluded phrase or required skill. A calibration case also needs a binary rubric ID, version and instruction.
 
-Export the reviewed dataset through the authenticated download. The export includes executable L1 regression cases and L2 calibration candidates. Run L1 selects document regressions. Campaign imports check sent messages separately. Saved review cases and assertions committed to the repository remain separate counters.
+Export the reviewed dataset through the authenticated download. The export includes executable L1 regression cases and L2 calibration candidates. Run L1 selects document regressions. Saved review cases and assertions committed to the repository remain separate counters.
 
 ## Read evaluation and flywheel evidence
 

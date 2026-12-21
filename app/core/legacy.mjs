@@ -2,6 +2,21 @@ import { hash, json, parse } from './contracts.mjs';
 import { hasTable } from './sql.mjs';
 import { storeTurn } from './trace-store.mjs';
 
+// Keep subsequent gate transitions visible alongside runs imported at upgrade.
+// The job driver retains its own durable queue and redacted result receipts.
+export function trackGateJobs(db) {
+  if (!hasTable(db,'evaluation_jobs')) return;
+  for (const action of ['INSERT','UPDATE']) {
+    db.exec(`CREATE TRIGGER IF NOT EXISTS experiment_job_${action} AFTER ${action} ON evaluation_jobs BEGIN
+      INSERT INTO experiments(id,name,provenance,status,summary_json,config_json,created_by,created_ms,updated_ms)
+      VALUES('job:'||new.id,new.stage,'quality-gate',new.status,
+        json_object('stage',new.stage,'source',json_extract(new.result_json,'$.source'),'reasonCodes',json(new.reason_json)),
+        '{"origin":"gate"}','system',new.created_ms,new.updated_ms)
+      ON CONFLICT(id) DO UPDATE SET status=excluded.status,summary_json=excluded.summary_json,updated_ms=excluded.updated_ms;
+      END;`);
+  }
+}
+
 // Keep legacy rows intact. A summarized result is a single aggregate observation,
 // never k fabricated independent runs or a new human decision.
 export function importLegacyRun(db, row, redactor) {

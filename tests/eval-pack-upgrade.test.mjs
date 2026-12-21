@@ -42,7 +42,10 @@ test('pack-upgrade CLI runs both role packs through isolated runner, pass^k and 
   const datasetFile = path.join(root, 'cases.json'), output = path.join(root, 'report.json');
   await writeFile(datasetFile, JSON.stringify(prompts.map((prompt, index) => ({ id: `case-${index}`, prompt,
     l1Assertions: { expectedStatus: 'completed', mustInclude: ['good'] } }))));
-  const report = await upgradePacks({ baselineDir, candidateDir, datasetFile, providerName: 'replay', repeat: 2, output });
+  const report = await upgradePacks({ baselineDir, candidateDir, datasetFile, providerName: 'replay', repeat: 2, output,saveDb:path.join(root,'db') });
+  assert.equal(report.savedRuns.baseline.summary.passed,2);
+  assert.equal(report.savedRuns.candidate.summary.passed,4);
+  assert.equal(report.savedRuns.candidate.summary.samples,4);
   assert.equal(report.baseline.passed, 2); assert.equal(report.candidate.passed, 4);
   assert.equal(report.baseline.results[1].passHatK, 0); assert.equal(report.candidate.results[1].passHatK, 1);
   assert.equal(report.pareto.available, true, JSON.stringify(report.pareto));

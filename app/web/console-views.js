@@ -226,7 +226,6 @@ export const I18N = {
     'eval.paretoColCost': 'Cost basis',
     'eval.paretoUnavailable': 'Pareto unavailable: {reason}',
     'eval.flywheelEmpty': 'No flywheel counters have been supplied.',
-    'rollout.ops': 'Open operations',
     'rollout.heading': 'Rollout & A/B adoption',
     'rollout.policyHeading': 'Rollout policy',
     'rollout.modeLabel': 'Mode',
@@ -317,10 +316,6 @@ export const I18N = {
     'compare.reviewSame': 'No change',
     'compare.reviewUnreviewed': 'Unreviewed',
     'compare.roleAll': 'Full Pipeline Summary',
-    'compare.roleProduct': 'Product',
-    'compare.roleDesigner': 'Designer',
-    'compare.roleDeveloper': 'Developer',
-    'compare.roleWalkthrough': 'Walkthrough',
     'compare.artifactLabel': 'Artifact preview',
     'compare.artifactCaseOutput': 'Case output',
     'compare.artifactStepOutput': 'Role output',
@@ -335,33 +330,6 @@ export const I18N = {
     'compare.sideBefore': 'Before',
     'compare.sideAfter': 'After',
     'compare.noOutput': 'No output recorded for this selection.',
-    'compare.videoBlindNext': 'Blind review on next video case',
-    'compare.blindHeading': 'Blind video review · A/B',
-    'compare.blindLoading': 'Preparing anonymous A/B media…',
-    'compare.blindProgress': 'Score every MP4 to unlock labels ({scored}/{total}).',
-    'compare.blindReveal': 'Reveal run labels',
-    'compare.videoVariant': 'Variant {id}',
-    'compare.videoMissing': 'No MP4 for this variant in this run.',
-    'compare.videoCover': 'Cover for {id}',
-    'compare.videoDuration': 'Duration',
-    'compare.videoClips': 'Clips',
-    'compare.videoEdl': 'EDL summary',
-    'compare.videoQc': 'QC measurements',
-    'compare.videoQcCheck': 'Check',
-    'compare.videoQcRaw': 'Raw value',
-    'compare.videoQcVerdict': 'Verdict',
-    'compare.videoCost': 'Cost',
-    'compare.videoCostSource': 'Cost source',
-    'compare.videoScore': 'Score (1–5)',
-    'compare.videoComment': 'Comment',
-    'compare.videoCommentPlaceholder': 'What worked or what needs a better cut?',
-    'compare.videoSaveScore': 'Save MP4 score',
-    'compare.videoSaved': 'Saved by {reviewer} · {time}{blind}',
-    'compare.videoBlindBadge': ' · blind',
-    'compare.videoNotScored': 'Not scored yet',
-    'compare.videoSummary': 'Mean {mean} · lowest {lowest} · QC BLOCK {blocked} · scored {scored}/{total}',
-    'compare.videoIncomplete': 'Partial ratings; no improvement claim.',
-    'compare.videoMediaError': 'Media unavailable: {error}',
     'compare.skillsLabel': 'Skills',
     'compare.toolsLabel': 'Tools',
     'compare.truncatedBadge': 'Truncated',
@@ -617,7 +585,6 @@ export const I18N = {
     'eval.paretoColCost': '有效成本',
     'eval.paretoUnavailable': 'Pareto 前沿暂不可用：{reason}',
     'eval.flywheelEmpty': '服务端暂未上报飞轮计数。',
-    'rollout.ops': '打开运营台',
     'rollout.heading': '灰度发布与 A/B 采纳',
     'rollout.policyHeading': '灰度策略配置',
     'rollout.modeLabel': '发布模式',
@@ -708,10 +675,6 @@ export const I18N = {
     'compare.reviewSame': '无变化',
     'compare.reviewUnreviewed': '未评',
     'compare.roleAll': '全链路摘要',
-    'compare.roleProduct': '产品经理',
-    'compare.roleDesigner': '设计师',
-    'compare.roleDeveloper': '程序员',
-    'compare.roleWalkthrough': '走查',
     'compare.artifactLabel': '产物预览',
     'compare.artifactCaseOutput': '用例输出正文',
     'compare.artifactStepOutput': '角色输出正文',
@@ -726,33 +689,6 @@ export const I18N = {
     'compare.sideBefore': '修改前 Before',
     'compare.sideAfter': '修改后 After',
     'compare.noOutput': '当前视角暂无输出内容。',
-    'compare.videoBlindNext': '下一条视频用例启用盲评',
-    'compare.blindHeading': '视频盲评 · A/B',
-    'compare.blindLoading': '正在准备匿名 A/B 媒体…',
-    'compare.blindProgress': '全部 MP4 评分后才显示运行标签（{scored}/{total}）。',
-    'compare.blindReveal': '显示运行标签',
-    'compare.videoVariant': '版本 {id}',
-    'compare.videoMissing': '该运行没有此版本的 MP4。',
-    'compare.videoCover': '{id} 的封面',
-    'compare.videoDuration': '时长',
-    'compare.videoClips': '片段数',
-    'compare.videoEdl': 'EDL 摘要',
-    'compare.videoQc': 'QC 原始测量',
-    'compare.videoQcCheck': '检查项',
-    'compare.videoQcRaw': '原始值',
-    'compare.videoQcVerdict': '判定',
-    'compare.videoCost': '费用',
-    'compare.videoCostSource': '费用来源',
-    'compare.videoScore': '评分（1–5）',
-    'compare.videoComment': '评论',
-    'compare.videoCommentPlaceholder': '说明亮点或必须修改的剪点',
-    'compare.videoSaveScore': '保存 MP4 评分',
-    'compare.videoSaved': '{reviewer} 于 {time} 保存{blind}',
-    'compare.videoBlindBadge': ' · 盲评',
-    'compare.videoNotScored': '尚未评分',
-    'compare.videoSummary': '均分 {mean} · 最低 {lowest} · QC 阻断 {blocked} · 已评分 {scored}/{total}',
-    'compare.videoIncomplete': '评分未齐，不判断哪次运行更好。',
-    'compare.videoMediaError': '媒体不可用：{error}',
     'compare.skillsLabel': '技能',
     'compare.toolsLabel': '工具调用',
     'compare.truncatedBadge': '已截断',
@@ -997,8 +933,6 @@ export function buildDiffHunks(lines, contextLines = 3) {
 }
 
 export function createConsoleViews({ $, app, api, element, notice, i18n, onContextUpdated = null }) {
-  const blindStorageKey = 'eval-trace-blind-review-id';
-  let standardCardChildren = null;
   let standardEvaluationChildren = null;
   let traces = [], selectedTrace = null, evaluationBusy = false;
   let lastWorkbench = null, lastUsage = null, lastTraceSource = null;
@@ -1024,12 +958,6 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     reviewDirty: false,
     compareSeq: 0,
     caseSeq: 0,
-    blindRequested: false,
-    blindStarting: false,
-    blindReviewId: null,
-    blindDetail: null,
-    mediaGrants: new Map(),
-    mediaGrantPromises: new Map(),
   };
   const t = (key, vars) => (i18n ? i18n.t(key, vars) : I18N.en[key] || key);
   const isZh = () => i18n?.getLang() === 'zh';
@@ -1053,7 +981,6 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     tbl.append(head, body); wrap.append(tbl); $(target).replaceChildren(wrap);
   }
   function reset() {
-    restoreStandardCard();
     traces = []; selectedTrace = null;
     lastWorkbench = null; lastUsage = null; lastTraceSource = null;
     lastEvalData = null; lastFlywheelData = null; lastRolloutData = null; lastAbLive = null; lastAbSim = null; lastRollback = null;
@@ -1063,9 +990,6 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     cmp.selectedCaseId = null; cmp.caseDetail = null; cmp.caseRole = 'all'; cmp.artifactPath = '__output__';
     cmp.viewMode = 'side-by-side'; cmp.diffFolded = true; cmp.expandedFolds = new Set(); cmp.reviewDecision = null; cmp.reviewDirty = false;
     cmp.compareSeq++; cmp.caseSeq++;
-    cmp.blindRequested = false; cmp.blindStarting = false; cmp.blindReviewId = null; cmp.blindDetail = null;
-    cmp.mediaGrants.clear(); cmp.mediaGrantPromises.clear();
-    if ($('compare-blind-next')) $('compare-blind-next').checked = false;
     for (const id of ['runtime-facts', 'usage-facts', 'model-routing', 'trace-list', 'eval-runs', 'eval-stage-controls', 'flywheel-facts', 'pareto-evidence', 'rollout-facts', 'ab-sim-result', 'compare-empty', 'compare-compat-banner', 'compare-kpi-grid', 'compare-bucket-filters', 'compare-case-matrix', 'compare-role-tabs', 'compare-assertions', 'compare-diff-stage']) $(id)?.replaceChildren();
     if ($('compare-body')) $('compare-body').hidden = true;
     if ($('compare-empty')) $('compare-empty').hidden = true;
@@ -1530,10 +1454,6 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
   }
   function roleDisplayName(role) {
     if (role === 'all') return t('compare.roleAll');
-    if (role === 'product') return t('compare.roleProduct');
-    if (role === 'designer') return t('compare.roleDesigner');
-    if (role === 'developer') return t('compare.roleDeveloper');
-    if (role === 'walkthrough') return t('compare.roleWalkthrough');
     return role;
   }
   function bucketMeta(bucket) {
@@ -2146,338 +2066,11 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     return split;
   }
 
-  function isVideoCase(detail) { return Boolean(detail?.before?.video || detail?.after?.video); }
-  function updateVideoBlindUi(detail) {
-    const video = isVideoCase(detail);
-    $('compare-role-tabs')?.classList.toggle('video-hidden', video);
-    $('compare-view-toggle')?.classList.toggle('video-hidden', video);
-    $('compare-artifact-wrap')?.classList.toggle('video-hidden', video);
-  }
-
-  async function mediaGrant(sha256) {
-    const cached = cmp.mediaGrants.get(sha256);
-    if (cached && cached.expiresAt > Date.now() + 15000) return cached.url;
-    if (cmp.mediaGrantPromises.has(sha256)) return cmp.mediaGrantPromises.get(sha256);
-    const promise = api('/admin/evals/video-media/grants', { method: 'POST', body: { sha256 } })
-      .then((grant) => { if (!cmp.blindStarting && !cmp.blindReviewId) cmp.mediaGrants.set(sha256, grant); return grant.url; })
-      .finally(() => cmp.mediaGrantPromises.delete(sha256));
-    cmp.mediaGrantPromises.set(sha256, promise);
-    return promise;
-  }
-  function attachVideoMedia(node, sha256, status, property = 'src') {
-    mediaGrant(sha256).then((url) => {
-      if (!node.isConnected) return;
-      node[property] = url;
-      if (node.tagName === 'VIDEO' && property === 'src') node.load();
-    }).catch((error) => { if (status?.isConnected) status.textContent = t('compare.videoMediaError', { error: error.message }); });
-  }
-  function videoSummaryText(summary) {
-    if (!summary) return t('compare.videoMissing');
-    return t('compare.videoSummary', { mean: summary.meanScore ?? '—', lowest: summary.lowestScore ?? '—',
-      blocked: summary.qcBlockCount, scored: summary.scoredCount, total: summary.variantCount });
-  }
-  function renderVideoVariant(detail, sideKey, variantId) {
-    const caseRecord = sideKey === 'before' ? detail.before : detail.after;
-    const run = sideKey === 'before' ? detail.baselineRun : detail.candidateRun;
-    const variant = caseRecord?.video?.variants?.find((item) => item.variantId === variantId);
-    const pane = element('section', undefined, 'compare-video-pane');
-    pane.dataset.testid = `compare-video-pane-${sideKey}-${variantId}`;
-    const sideName = `${sideKey === 'before' ? t('compare.sideBefore') : t('compare.sideAfter')} · ${run.label || run.variant || run.id}`;
-    pane.append(element('h5', sideName, 'compare-video-side-label'));
-    if (!variant) { pane.append(element('p', t('compare.videoMissing'), 'small muted')); return pane; }
-    const mp4 = variant.artifacts.mp4, cover = variant.artifacts.cover;
-    const player = element('video');
-    player.controls = true; player.playsInline = true; player.preload = 'metadata';
-    player.dataset.testid = `compare-video-player-${sideKey}-${variantId}`;
-    const mediaStatus = element('span', '', 'small muted');
-    mediaStatus.setAttribute('role', 'status');
-    attachVideoMedia(player, mp4.sha256, mediaStatus);
-    attachVideoMedia(player, cover.sha256, mediaStatus, 'poster');
-    player.addEventListener('error', () => {
-      const grant = cmp.mediaGrants.get(mp4.sha256);
-      if (!grant || grant.expiresAt > Date.now()) return;
-      cmp.mediaGrants.delete(mp4.sha256);
-      const resumeAt = player.currentTime;
-      player.addEventListener('loadedmetadata', () => { if (resumeAt > 0) player.currentTime = resumeAt; }, { once: true });
-      attachVideoMedia(player, mp4.sha256, mediaStatus);
-    });
-    const coverImage = element('img');
-    coverImage.alt = t('compare.videoCover', { id: variantId });
-    coverImage.loading = 'lazy';
-    coverImage.dataset.testid = `compare-video-cover-${sideKey}-${variantId}`;
-    attachVideoMedia(coverImage, cover.sha256, mediaStatus);
-    const media = element('div', undefined, 'compare-video-media');
-    media.append(player, coverImage);
-    pane.append(media, mediaStatus);
-    const facts = element('dl', undefined, 'compare-video-facts');
-    for (const [label, value] of [
-      [t('compare.videoDuration'), `${mp4.durationSec} s`],
-      [t('compare.videoClips'), variant.edlSummary.clipCount],
-      [t('compare.videoEdl'), variant.edlSummary.summary],
-      [t('compare.videoCost'), fmtCost(variant.cost.amount, variant.cost.currency) || t('compare.unpriced')],
-      [t('compare.videoCostSource'), variant.cost.cost_source],
-    ]) facts.append(element('dt', label), element('dd', value));
-    pane.append(facts, element('h6', t('compare.videoQc'), 'compare-video-subhead'));
-    const qcTable = element('table', undefined, 'data-table compare-video-qc');
-    const head = element('thead'), headRow = element('tr');
-    for (const label of [t('compare.videoQcCheck'), t('compare.videoQcRaw'), t('compare.videoQcVerdict')]) headRow.append(element('th', label));
-    head.append(headRow);
-    const body = element('tbody');
-    for (const check of variant.qc) {
-      const row = element('tr');
-      row.append(element('td', check.id), element('td', `${check.rawValue === null ? 'null' : check.rawValue}${check.unit ? ` ${check.unit}` : ''}`),
-        element('td', check.verdict, check.verdict === 'BLOCK' ? 'danger' : 'ok'));
-      body.append(row);
-    }
-    qcTable.append(head, body); pane.append(qcTable);
-    const saved = detail.videoScores?.find((item) => item.runId === run.id && item.variantId === variantId && item.artifactSha256 === mp4.sha256);
-    const form = element('form', undefined, 'compare-video-score-form');
-    form.dataset.testid = `compare-video-score-${sideKey}-${variantId}`;
-    const scoreLabel = element('label', t('compare.videoScore'));
-    const select = element('select'); select.required = true;
-    const placeholder = element('option', '—'); placeholder.value = ''; select.append(placeholder);
-    for (let n = 1; n <= 5; n++) { const option = element('option', n); option.value = String(n); select.append(option); }
-    select.value = saved ? String(saved.score) : '';
-    select.dataset.testid = `compare-video-score-value-${sideKey}-${variantId}`;
-    scoreLabel.append(select);
-    const commentLabel = element('label', t('compare.videoComment'));
-    const comment = element('textarea'); comment.required = true; comment.maxLength = 2000; comment.rows = 2;
-    comment.placeholder = t('compare.videoCommentPlaceholder'); comment.value = saved?.comment || '';
-    comment.dataset.testid = `compare-video-comment-${sideKey}-${variantId}`;
-    commentLabel.append(comment);
-    const save = element('button', t('compare.videoSaveScore'), 'button primary compact-btn'); save.type = 'submit';
-    save.dataset.testid = `compare-video-save-${sideKey}-${variantId}`;
-    const receipt = element('p', saved ? t('compare.videoSaved', { reviewer: app.user?.username || saved.reviewerId,
-      time: new Date(saved.updatedAt).toLocaleString(), blind: saved.blind ? t('compare.videoBlindBadge') : '' }) : t('compare.videoNotScored'), 'small muted');
-    receipt.dataset.testid = `compare-video-receipt-${sideKey}-${variantId}`;
-    form.append(scoreLabel, commentLabel, save, receipt);
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      save.disabled = true;
-      try {
-        await api('/admin/evals/compare/video-score', { method: 'POST', body: {
-          runId: run.id, caseId: detail.caseId, variantId, artifactSha256: mp4.sha256,
-          score: Number(select.value), comment: comment.value,
-        } });
-        await selectComparisonCase(detail.caseId, { keepForm: true });
-      } catch (error) { receipt.textContent = error.message; receipt.classList.add('danger'); save.disabled = false; }
-    });
-    pane.append(form);
-    return pane;
-  }
-  function renderVideoStage(detail) {
-    const stage = $('compare-diff-stage');
-    const order = ['before', 'after'];
-    const summaryRow = element('div', undefined, 'compare-video-summary-grid');
-    order.forEach((sideKey) => {
-      const run = sideKey === 'before' ? detail.baselineRun : detail.candidateRun;
-      const summary = detail.videoSummary?.[sideKey];
-      const box = element('div', undefined, 'compare-video-summary');
-      box.dataset.testid = `compare-video-summary-${sideKey}`;
-      box.append(element('strong', `${sideKey === 'before' ? t('compare.sideBefore') : t('compare.sideAfter')} · ${run.label || run.variant || run.id}`),
-        element('span', videoSummaryText(summary), 'small'));
-      if (summary && summary.scoredCount < summary.variantCount) box.append(element('span', t('compare.videoIncomplete'), 'small muted'));
-      summaryRow.append(box);
-    });
-    stage.append(summaryRow);
-    const ids = [...new Set([...(detail.before?.video?.variants || []), ...(detail.after?.video?.variants || [])].map((item) => item.variantId))].sort();
-    for (const variantId of ids) {
-      const group = element('section', undefined, 'compare-video-variant');
-      group.dataset.testid = `compare-video-variant-${variantId}`;
-      group.append(element('h4', t('compare.videoVariant', { id: variantId })));
-      const grid = element('div', undefined, 'compare-video-grid');
-      order.forEach((sideKey) => grid.append(renderVideoVariant(detail, sideKey, variantId)));
-      group.append(grid); stage.append(group);
-    }
-  }
-
-  function mountBlindShell() {
-    const card = $('compare-card');
-    if (!card || standardCardChildren) return;
-    const evaluationView = $('eval-view');
-    if (evaluationView && !standardEvaluationChildren) {
-      standardEvaluationChildren = [...evaluationView.childNodes];
-      evaluationView.replaceChildren(card);
-    }
-    for (const id of ['compare-baseline-select', 'compare-candidate-select', 'compare-compat-banner',
-      'compare-kpi-grid', 'compare-bucket-filters', 'compare-case-matrix', 'compare-role-tabs',
-      'compare-assertions', 'compare-diff-stage', 'compare-empty']) $(id)?.replaceChildren();
-    for (const id of ['compare-drawer-title', 'compare-drawer-case-id', 'compare-drawer-badge']) {
-      if ($(id)) $(id).textContent = '';
-    }
-    for (const id of ['compare-review-note', 'compare-import-json', 'compare-review-status', 'compare-import-status']) {
-      const node = $(id);
-      if (node) { if ('value' in node) node.value = ''; else node.textContent = ''; }
-    }
-    standardCardChildren = [...card.childNodes];
-    card.replaceChildren();
-    const shell = element('section', undefined, 'compare-blind-shell');
-    shell.id = 'compare-blind-shell';
-    shell.dataset.testid = 'compare-blind-shell';
-    card.append(shell);
-  }
-  function restoreStandardCard() {
-    if (standardCardChildren) {
-      $('compare-card')?.replaceChildren(...standardCardChildren);
-      standardCardChildren = null;
-    }
-    if (standardEvaluationChildren) {
-      $('eval-view')?.replaceChildren(...standardEvaluationChildren);
-      standardEvaluationChildren = null;
-    }
-    i18n?.applyStatic?.($('eval-view'));
-  }
-  function renderBlindPane(detail, side, variantId) {
-    const variant = side?.variants?.find((item) => item.variantId === variantId);
-    const pane = element('section', undefined, 'compare-video-pane');
-    pane.dataset.testid = `blind-pane-${side.side}-${variantId}`;
-    pane.append(element('h5', side.side, 'compare-video-side-label'));
-    if (!variant) { pane.append(element('p', t('compare.videoMissing'), 'small muted')); return pane; }
-    const media = element('div', undefined, 'compare-video-media');
-    const player = element('video');
-    player.controls = true; player.playsInline = true; player.preload = 'metadata';
-    player.src = variant.mp4.url; player.poster = variant.cover.url;
-    player.dataset.testid = `blind-player-${side.side}-${variantId}`;
-    player.addEventListener('error', () => {
-      if (Date.now() >= variant.mp4.expiresAt) loadBlindReview();
-    });
-    const cover = element('img');
-    cover.src = variant.cover.url; cover.alt = t('compare.videoCover', { id: variantId });
-    cover.loading = 'lazy'; cover.dataset.testid = `blind-cover-${side.side}-${variantId}`;
-    media.append(player, cover); pane.append(media);
-    const facts = element('dl', undefined, 'compare-video-facts');
-    for (const [label, value] of [
-      [t('compare.videoDuration'), `${variant.mp4.durationSec} s`],
-      [t('compare.videoClips'), variant.edlSummary.clipCount],
-    ]) facts.append(element('dt', label), element('dd', value));
-    pane.append(facts, element('h6', t('compare.videoQc'), 'compare-video-subhead'));
-    const qcTable = element('table', undefined, 'data-table compare-video-qc');
-    const head = element('thead'), headRow = element('tr');
-    for (const label of [t('compare.videoQcCheck'), t('compare.videoQcRaw')]) headRow.append(element('th', label));
-    head.append(headRow);
-    const body = element('tbody');
-    for (const check of variant.qc) {
-      const row = element('tr');
-      row.append(element('td', check.id), element('td', `${check.rawValue === undefined ? '—' : check.rawValue === null ? 'null' : check.rawValue}${check.unit ? ` ${check.unit}` : ''}`));
-      body.append(row);
-    }
-    qcTable.append(head, body); pane.append(qcTable);
-    const form = element('form', undefined, 'compare-video-score-form');
-    form.dataset.testid = `blind-score-${side.side}-${variantId}`;
-    const scoreLabel = element('label', t('compare.videoScore'));
-    const select = element('select'); select.required = true;
-    const placeholder = element('option', '—'); placeholder.value = ''; select.append(placeholder);
-    for (let n = 1; n <= 5; n++) { const option = element('option', n); option.value = String(n); select.append(option); }
-    select.value = variant.score ? String(variant.score.value) : '';
-    select.dataset.testid = `blind-score-value-${side.side}-${variantId}`;
-    scoreLabel.append(select);
-    const commentLabel = element('label', t('compare.videoComment'));
-    const comment = element('textarea'); comment.required = true; comment.maxLength = 2000; comment.rows = 2;
-    comment.placeholder = t('compare.videoCommentPlaceholder'); comment.value = variant.score?.comment || '';
-    comment.dataset.testid = `blind-comment-${side.side}-${variantId}`;
-    commentLabel.append(comment);
-    const save = element('button', t('compare.videoSaveScore'), 'button primary compact-btn'); save.type = 'submit';
-    save.dataset.testid = `blind-save-${side.side}-${variantId}`;
-    const receipt = element('p', variant.score ? t('compare.videoSaved', { reviewer: variant.score.reviewer,
-      time: new Date(variant.score.updatedAt).toLocaleString(), blind: t('compare.videoBlindBadge') }) : t('compare.videoNotScored'), 'small muted');
-    receipt.dataset.testid = `blind-receipt-${side.side}-${variantId}`;
-    form.append(scoreLabel, commentLabel, save, receipt);
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault(); save.disabled = true;
-      try {
-        await api('/admin/evals/compare/blind/score', { method: 'POST', body: {
-          reviewId: detail.reviewId, side: side.side, variantId,
-          score: Number(select.value), comment: comment.value,
-        } });
-        await loadBlindReview();
-      } catch (error) { receipt.textContent = error.message; receipt.classList.add('danger'); save.disabled = false; }
-    });
-    pane.append(form);
-    return pane;
-  }
-  function renderBlindView() {
-    mountBlindShell();
-    const shell = $('compare-blind-shell');
-    if (!shell) return;
-    shell.replaceChildren();
-    const detail = cmp.blindDetail;
-    shell.append(element('h2', t('compare.blindHeading')));
-    if (!detail) { shell.append(element('p', t('compare.blindLoading'), 'small muted')); return; }
-    shell.append(element('p', t('compare.blindProgress', { scored: detail.scoredCount, total: detail.totalCount }), 'small muted'));
-    const reveal = element('button', t('compare.blindReveal'), 'button primary compact-btn');
-    reveal.type = 'button'; reveal.disabled = !detail.complete; reveal.dataset.testid = 'blind-reveal';
-    reveal.addEventListener('click', async () => {
-      reveal.disabled = true;
-      try {
-        const mapping = await api('/admin/evals/compare/blind/reveal', { method: 'POST', body: { reviewId: detail.reviewId } });
-        sessionStorage.removeItem(blindStorageKey);
-        cmp.blindReviewId = null; cmp.blindDetail = null; cmp.blindRequested = false;
-        restoreStandardCard();
-        if ($('compare-blind-next')) $('compare-blind-next').checked = false;
-        cmp.baselineRunId = mapping.baselineRunId; cmp.candidateRunId = mapping.candidateRunId;
-        await refreshComparisonRuns({ background: false, forceCompare: true });
-        await selectComparisonCase(mapping.caseId);
-        if (!lastEvalData) await refreshEvaluation();
-      } catch (error) { notice(error.message, true); reveal.disabled = false; }
-    });
-    shell.append(reveal);
-    const ids = [...new Set(detail.sides.flatMap((side) => side.variants.map((variant) => variant.variantId)))].sort();
-    for (const variantId of ids) {
-      const group = element('section', undefined, 'compare-video-variant');
-      group.dataset.testid = `blind-variant-${variantId}`;
-      group.append(element('h4', t('compare.videoVariant', { id: variantId })));
-      const grid = element('div', undefined, 'compare-video-grid');
-      for (const side of detail.sides) grid.append(renderBlindPane(detail, side, variantId));
-      group.append(grid); shell.append(group);
-    }
-  }
-  async function loadBlindReview() {
-    if (!cmp.blindReviewId) return false;
-    try {
-      const detail = await api(`/admin/evals/compare/blind/${encodeURIComponent(cmp.blindReviewId)}`);
-      if (detail.reviewId !== cmp.blindReviewId) return false;
-      cmp.blindDetail = detail;
-      renderBlindView();
-      return true;
-    } catch (error) {
-      if (error.status === 404) {
-        sessionStorage.removeItem(blindStorageKey);
-        cmp.blindReviewId = null; cmp.blindDetail = null;
-        restoreStandardCard();
-      } else notice(error.message, true);
-      return false;
-    }
-  }
-  async function startBlindCase(caseId) {
-    const pair = { baselineRunId: cmp.baselineRunId, candidateRunId: cmp.candidateRunId, caseId };
-    cmp.blindStarting = true; cmp.compareSeq++; cmp.caseSeq++;
-    mountBlindShell();
-    cmp.runs = []; cmp.runsSignature = ''; cmp.comparison = null; cmp.caseDetail = null;
-    cmp.selectedCaseId = null; cmp.baselineRunId = null; cmp.candidateRunId = null;
-    cmp.reviewDecision = null; cmp.reviewDirty = false;
-    cmp.mediaGrants.clear(); cmp.mediaGrantPromises.clear();
-    renderBlindView();
-    let response;
-    try { response = await api('/admin/evals/compare/blind/start', { method: 'POST', body: pair }); }
-    catch (error) {
-      cmp.blindStarting = false; cmp.blindRequested = false;
-      restoreStandardCard();
-      cmp.baselineRunId = pair.baselineRunId; cmp.candidateRunId = pair.candidateRunId;
-      notice(error.message, true);
-      await refreshComparisonRuns({ background: false, forceCompare: true });
-      return;
-    }
-    cmp.blindStarting = false; cmp.blindReviewId = response.reviewId;
-    sessionStorage.setItem(blindStorageKey, response.reviewId);
-    await loadBlindReview();
-  }
-
   function renderDiffStage() {
     const stage = $('compare-diff-stage');
     if (!stage || !cmp.caseDetail) return;
     stage.replaceChildren();
     const detail = cmp.caseDetail;
-    if (isVideoCase(detail)) { renderVideoStage(detail); return; }
     const resolved = resolveDrawerTexts(detail);
 
     if ($('compare-view-split') && $('compare-view-diff')) {
@@ -2630,14 +2223,12 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
       }
     }
 
-    updateVideoBlindUi(detail);
     renderAlignedAssertions(detail);
     renderDiffStage();
     syncDecisionButtons();
   }
 
   function renderComparison() {
-    if (cmp.blindStarting || cmp.blindReviewId) { renderBlindView(); return; }
     const emptyBox = $('compare-empty');
     const bodyBox = $('compare-body');
     if (!emptyBox || !bodyBox) return;
@@ -2667,10 +2258,6 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
 
   async function selectComparisonCase(caseId, { keepForm = false } = {}) {
     if (!cmp.baselineRunId || !cmp.candidateRunId || !caseId) return;
-    if (cmp.blindRequested && cmp.comparison?.cases?.find((item) => item.id === caseId)?.video) {
-      await startBlindCase(caseId);
-      return;
-    }
     const seq = ++cmp.caseSeq;
     const token = app.token;
     const isSameCase = cmp.selectedCaseId === caseId;
@@ -2699,7 +2286,7 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
         caseId,
       });
       const detail = await api(`/admin/evals/compare/case?${qs.toString()}`);
-      if (token !== app.token || seq !== cmp.caseSeq || cmp.blindStarting || cmp.blindReviewId) return;
+      if (token !== app.token || seq !== cmp.caseSeq) return;
       cmp.caseDetail = detail;
       renderCaseDrawer();
       if (!keepForm) syncReviewFormFromDetail();
@@ -2710,7 +2297,6 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
   }
 
   async function loadComparison({ preserveDrawer = false } = {}) {
-    if (cmp.blindStarting || cmp.blindReviewId) return;
     if (!cmp.baselineRunId || !cmp.candidateRunId) {
       cmp.comparison = null;
       renderComparison();
@@ -2726,7 +2312,7 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
       if (cmp.bucket && cmp.bucket !== 'all') qs.set('bucket', cmp.bucket);
       if (cmp.role && cmp.role !== 'all') qs.set('role', cmp.role);
       const data = await api(`/admin/evals/compare?${qs.toString()}`);
-      if (token !== app.token || seq !== cmp.compareSeq || cmp.blindStarting || cmp.blindReviewId) return;
+      if (token !== app.token || seq !== cmp.compareSeq) return;
       cmp.comparison = data;
       if (!preserveDrawer) {
         cmp.selectedCaseId = null;
@@ -2747,17 +2333,10 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
 
   async function refreshComparisonRuns({ background = false, forceCompare = false } = {}) {
     if (app.user?.role !== 'admin') return;
-    if (cmp.blindStarting) return;
-    if (!cmp.blindReviewId) cmp.blindReviewId = sessionStorage.getItem(blindStorageKey);
-    if (cmp.blindReviewId) {
-      mountBlindShell();
-      if (await loadBlindReview()) return;
-      if (cmp.blindReviewId) return;
-    }
     const token = app.token;
     try {
       const data = await api('/admin/evals/runs');
-      if (token !== app.token || cmp.blindStarting || cmp.blindReviewId) return;
+      if (token !== app.token) return;
       const runs = Array.isArray(data?.runs) ? data.runs : [];
       const sig = JSON.stringify(runs.map((r) => [r.id, r.label, r.createdAt]));
       const changed = sig !== cmp.runsSignature;
@@ -2884,9 +2463,6 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
   $('compare-unreviewed-only')?.addEventListener('change', (event) => {
     cmp.unreviewedOnly = Boolean(event.target.checked);
     renderCaseMatrix();
-  });
-  $('compare-blind-next')?.addEventListener('change', (event) => {
-    cmp.blindRequested = Boolean(event.target.checked);
   });
   const closeCompareDrawer = ({ restoreFocus = false } = {}) => {
     const prevCaseId = cmp.selectedCaseId;
@@ -3015,16 +2591,11 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
 
   async function refreshEvaluation() {
     if (app.user?.role !== 'admin' || evaluationBusy) return;
-    if (cmp.blindStarting || cmp.blindReviewId || sessionStorage.getItem(blindStorageKey)) {
-      await refreshComparisonRuns({ background: true });
-      return;
-    }
     const token = app.token; evaluationBusy = true;
     try {
       const routes = ['/admin/evals', '/admin/flywheel', '/admin/rollout', '/admin/ab-metrics'];
       const results = await Promise.allSettled([...routes.map((route) => api(route)), refreshComparisonRuns({ background: true })]);
       if (token !== app.token) return;
-      if (cmp.blindStarting || cmp.blindReviewId) return;
       results.forEach((result, index) => {
         if (index === 0) {
           if (result.status === 'fulfilled') renderEvaluation(result.value);
@@ -3055,21 +2626,13 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
     lastRollback = null;
     try {
       const mode = $('rollout-mode').value;
-      const weight = Math.max(0, Math.min(100, Math.trunc(Number($('rollout-weight').value || 0))));
-      const versions = Array.isArray(lastRolloutData?.versions) ? lastRolloutData.versions : [];
-      let experimentId = $('rollout-experiment').value.trim();
       let stableVersion = $('rollout-stable').value.trim();
       let canaryVersion = $('rollout-canary').value.trim();
-      if (mode !== 'off') {
-        if (!experimentId) { experimentId = 'exp-canary-01'; $('rollout-experiment').value = experimentId; }
-        if (!stableVersion) { stableVersion = versions[0]?.variant || 'doc-architect@1.0.0'; $('rollout-stable').value = stableVersion; }
-        if (!canaryVersion) { canaryVersion = versions[1]?.variant || 'doc-architect@2.0.0'; $('rollout-canary').value = canaryVersion; }
+      const payload = { stableVersion, canaryVersion };
+      const overview = await api('/api/v1/rollout/config', { method: 'PATCH', body: payload });
+      if (mode === 'shadow') {
+        await api('/api/v1/rollout/advance', { method: 'POST', body: { target:'shadow', revision:overview.revision, reason:'Console shadow check' } });
       }
-      const payload = { mode, canaryWeightPct: weight };
-      if (experimentId) payload.experimentId = experimentId;
-      if (stableVersion) payload.stableVersion = stableVersion;
-      if (canaryVersion) payload.canaryVersion = canaryVersion;
-      await api('/admin/rollout', { method: 'POST', body: payload });
       const fresh = await api('/admin/rollout');
       renderRollout(fresh, true);
       if ($('rollout-result')) {
@@ -3115,7 +2678,6 @@ export function createConsoleViews({ $, app, api, element, notice, i18n, onConte
   function rerender() {
     if (lastWorkbench) renderContext(lastWorkbench, lastUsage || {});
     renderTraces();
-    if (cmp.blindReviewId || cmp.blindStarting) { renderBlindView(); return; }
     if (lastEvalData) renderEvaluation(lastEvalData);
     if (lastFlywheelData) renderFlywheel(lastFlywheelData);
     if (lastRolloutData) renderRollout(lastRolloutData, false);

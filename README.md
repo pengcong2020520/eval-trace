@@ -28,7 +28,6 @@ Replay uses handwritten protocol examples. If a changed request returns `REPLAY_
 | Task | Where to start |
 | --- | --- |
 | Trace model calls, tools and latency | [Diagnostics](docs/guides/use-the-consoles.md) |
-| Route eight simulated users through a course sales agent | [Acquisition walkthrough in Chinese](docs/reference/acquisition-campaign.md) |
 | Verify assertions and run security checks | [Evaluation gates](docs/guides/run-evaluation-gates.md) |
 | Compare a judge with independent human decisions | [Calibration guide](docs/guides/calibrate-binary-judge.md) |
 | Compare agent versions and improve one skill | [Bring your own agent](docs/guides/byo-agent-and-pack-upgrade.md) · [Optimize a skill](docs/guides/optimize-agent-skill.md) |

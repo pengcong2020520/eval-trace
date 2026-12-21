@@ -24,7 +24,6 @@ Run `npm ci && npm start` with **zero environment variables**. The server listen
 | `APP_HOST` | `127.0.0.1` | HTTP bind address |
 | `APP_PORT` | `4317` | HTTP port |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Optional local second judge for simulated consultations. Use a loopback HTTP origin with an explicit port and a locally installed model. |
-| `APP_TCM_LIBRARY` | unset | Absolute path to a private SQLite library. Enables the [local consultation studio](acquisition-campaign.md) on loopback only. Required for `eval:acquisition:tcm` unless you pass `--knowledge`. |
 | `APP_AGENT_DIR` | `app/agents/` | Standalone declarative pack or versioned catalogue root |
 | `APP_TOKEN_LIMIT` | `1000000` | Daily UTC dispatch token limit |
 | `APP_REVIEWER_PASSWORD` | unset | Optional reviewer-only login. Supply a distinct `APP_ADMIN_PASSWORD` too, each 16–512 characters. Use a fresh non-demo data directory. |
@@ -36,8 +35,6 @@ Run `npm ci && npm start` with **zero environment variables**. The server listen
 During the first upgrade of an existing database, the server writes a private SQLite snapshot next to it at `eval-trace.sqlite.pre-v2.bak`. Keep the backup private. Stop the application before restoring the complete data directory into a separate location. Start the [archived version](../adr/0006-generic-core-and-react-ui.md) there with the snapshot as `eval-trace.sqlite` and no stale WAL or SHM files.
 
 Trace retention runs every five minutes and removes at most 500 old or excess traces per pass. Dataset references, experiment trials and pending reviews protect their source traces. Retention covers the trace index and its spans and scores. Original workflow turns, archived tables and backup files have separate lifetimes.
-
-The [acquisition campaign](acquisition-campaign.md) client reads `EVAL_P0_TOKEN` only for authenticated submission to the P0 service. It has no default. Use a short-lived administrator session token with `--p0-url` or the standalone import command. Keep the token out of files and command arguments, then unset it when submission finishes.
 
 Triage samples 10% of clean completions in each stratum by default. Invalid values stop startup. The corresponding `createApplication({triage})` options take precedence over the environment.
 
@@ -76,6 +73,8 @@ Incomplete rates leave cost unknown and fail priced comparisons. Cost is `(uncac
 ## Tier 2 — calibrated L2 Judge and optional Langfuse OTEL
 
 ### Binary judge and live evaluation
+
+The [calibration API](evaluation-api.md) uses the three explicit server settings `EVAL_JUDGE_URL`, `EVAL_JUDGE_API_KEY` and `EVAL_JUDGE_MODEL`. Keep credentials on the server. With any setting absent, you can still import an offline report for inspection. A published calibration binds its rubric to the model and revision. It takes precedence over file-based calibration in the running console. The separate live dataset and baseline are still required for release checks.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |

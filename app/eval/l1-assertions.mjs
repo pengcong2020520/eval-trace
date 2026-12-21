@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto';
+import { agentRules, evaluateAgentRules } from './agent-assertions.mjs';
 import { validateDocChecks, evaluateDocChecks } from './doc-checks.mjs';
 
-const RULES = new Set(['layer', 'expectedStatus', 'mustReadSkill', 'minOutputFiles', 'mustInclude', 'mustExclude', 'atMostOnce', 'maxElapsedMs', 'checks']);
+const RULES = new Set(['layer', 'expectedStatus', 'mustReadSkill', 'minOutputFiles', 'mustInclude', 'mustExclude', 'atMostOnce', 'maxElapsedMs', 'checks', ...agentRules]);
 
-export function evaluateL1Assertions(assertions, { job, artifacts = [], allTools = [], replyText = '', attachments = [], prompt = '' } = {}) {
+export function evaluateL1Assertions(assertions, { job, artifacts = [], allTools = [], replyText = '', attachments = [], prompt = '', output, usage } = {}) {
   const failures = [];
   if (!assertions || Array.isArray(assertions) || typeof assertions !== 'object' || !Object.keys(assertions).length) {
     return { pass: false, failures: ['assertionSpec must contain an executable assertion'], checks: [] };
   }
   if (!assertions.expectedStatus && !assertions.mustReadSkill && !assertions.minOutputFiles && !assertions.maxElapsedMs
-      && !assertions.mustInclude?.length && !assertions.atMostOnce?.length && !assertions.mustExclude?.length && !assertions.checks?.length) {
+      && !assertions.mustInclude?.length && !assertions.atMostOnce?.length && !assertions.mustExclude?.length && !assertions.checks?.length
+      && !agentRules.some(key => assertions[key] !== undefined)) {
     failures.push('assertionSpec must contain an executable assertion');
   }
   if (Object.keys(assertions).some((k) => !RULES.has(k)) || (assertions.layer && assertions.layer !== 'L1')) failures.push('unsupported assertion rule');
@@ -23,12 +25,13 @@ export function evaluateL1Assertions(assertions, { job, artifacts = [], allTools
   if (assertions.checks !== undefined) {
     for (const err of validateDocChecks(assertions.checks)) failures.push(`invalid checks: ${err}`);
   }
-  if (!Array.isArray(artifacts) || artifacts.some((a) => typeof a.content !== 'string') || !Array.isArray(allTools)
+  if (!Array.isArray(artifacts) || artifacts.some((a) => typeof a?.content !== 'string') || !Array.isArray(allTools)
       || typeof replyText !== 'string' || !Array.isArray(attachments) || typeof prompt !== 'string') {
     failures.push('invalid trial evidence');
   }
   if (failures.length) return { pass: false, failures, checks: [] };
   const expected = assertions.expectedStatus || 'completed';
+  failures.push(...evaluateAgentRules(assertions,{ job, artifacts, allTools, replyText, output, usage }));
   if (job?.status !== expected) failures.push(`status=${job?.status || 'missing'} !== expected ${expected}`);
   if (assertions.mustReadSkill && !allTools.some((t) => t?.name === 'skill_read' && t.skillName === assertions.mustReadSkill && t.status === 'completed')) failures.push(`missing exact successful skill_read(${assertions.mustReadSkill})`);
   if (assertions.minOutputFiles && artifacts.length < assertions.minOutputFiles) failures.push(`artifacts count ${artifacts.length} < ${assertions.minOutputFiles}`);

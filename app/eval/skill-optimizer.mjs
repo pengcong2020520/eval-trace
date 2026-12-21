@@ -283,7 +283,7 @@ async function exportPack(source, skillText, outDir) {
 /** Search train/val only; reveal holdout only after selecting the winner. */
 export async function optimizeSkill({ agentDir, skillId, train, val, holdout, providerName = 'replay',
   maxRounds = 3, candidatesPerRound = 2, maxDemos = 2, minHoldoutScore = 0.90,
-  proposeCandidates, trialRunner = runPackTrials, judge = null, rubric = null, calibration = null,
+  proposeCandidates, trialRunner = runPackTrials, judge = null, rubric = null, calibration = null, onHoldout = null,
   outDir = null, reportPath = null } = {}) {
   finite(maxRounds, 'maxRounds', { min: 1, max: 20, integer: true });
   finite(candidatesPerRound, 'candidatesPerRound', { min: 1, max: 20, integer: true });
@@ -343,6 +343,13 @@ export async function optimizeSkill({ agentDir, skillId, train, val, holdout, pr
       winner: { train: bestTrain.score, val: bestVal.score, holdout: winningHoldout.score } },
     history, gate: { passed: gatePassed, minHoldoutScore, baselineHoldoutScore: baselineHoldout.score,
       winningHoldoutScore: winningHoldout.score, reasonCodes: gatePassed ? [] : ['HOLDOUT_GATE_REJECTED'] } };
+  const withInput=rows=>rows.map((row,i)=>({...row,input:holdout[i].input ?? holdout[i].prompt,
+    assertions:holdout[i].assertionSpec ?? holdout[i].l1Assertions}));
+  if (onHoldout) receipt.savedRuns = onHoldout({
+    kind:'skill-optimization',agentId:receipt.agentId,provider:providerName,datasetSha256:splitDigests.holdout,
+    source:receipt.source,baseline:{name:'Baseline · holdout',agentHash:sha(original),cases:withInput(baselineHoldout.rows)},
+    candidate:{name:'Winner · holdout',agentHash:sha(bestSkill),cases:withInput(winningHoldout.rows)},
+  });
   const patch = createSkillPatch(original, bestSkill,
     `a/${source.relativeSkill.split(path.sep).join('/')}`, `b/${source.relativeSkill.split(path.sep).join('/')}`);
   const report = reportPath ? canonicalTarget(reportPath) : null;

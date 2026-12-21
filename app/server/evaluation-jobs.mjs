@@ -317,9 +317,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
           problem('EVALUATION_CASE_SOURCE_INVALID');
         }
 
-        // Imported conversations run against real campaign receipts, never a document replay tape.
-        const regression = entries.filter(item => item.targetDataset !== 'calibration');
-        const selected = regression.filter(item => !(item.blindReview && item.acquisition));
+        const selected = entries.filter(item => item.targetDataset !== 'calibration');
         if (selected.length > MAX_REVIEWED_CASES) problem('EVALUATION_CASE_SOURCE_INVALID');
 
         let payloadBytes = 0;
@@ -356,8 +354,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
           ...base,
           coreCaseCount: core.length,
           regressionCaseCount: reviewed.length,
-          excludedCalibrationCases: entries.length - regression.length,
-          campaignCasesAtImport: regression.length - reviewed.length,
+          excludedCalibrationCases: entries.length - reviewed.length,
           datasetSha256: digest(scenarios),
           details,
         };

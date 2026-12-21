@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util';
+import { saveReport } from '../core/cli-store.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadDataset } from '../eval/dataset.mjs';
@@ -15,6 +16,7 @@ function parseNumericFlag(value, name) {
 
 export async function runOptimizeCli(argv = process.argv.slice(2)) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, strict: true, options: {
+    'save-db': { type:'string' },
     'agent-dir': { type: 'string' }, 'skill-id': { type: 'string' }, train: { type: 'string' },
     val: { type: 'string' }, holdout: { type: 'string' }, provider: { type: 'string', default: 'native' },
     'max-rounds': { type: 'string', default: '3' }, candidates: { type: 'string', default: '2' },
@@ -46,9 +48,11 @@ export async function runOptimizeCli(argv = process.argv.slice(2)) {
   }
   const proposer = createHttpSkillProposer({ optimizerUrl: process.env.AGENT_GATEWAY_URL,
     optimizerApiKey: process.env.AGENT_GATEWAY_KEY, optimizerModel: process.env.CODEX_MODEL });
-  return optimizeSkill({ agentDir: values['agent-dir'], skillId: values['skill-id'], train, val, holdout,
+  const result = await optimizeSkill({ agentDir: values['agent-dir'], skillId: values['skill-id'], train, val, holdout,
+    onHoldout: values['save-db'] ? report => saveReport(values['save-db'],report) : null,
     providerName: values.provider, maxRounds, candidatesPerRound, minHoldoutScore,
     outDir: values['out-dir'], reportPath: values.report, proposeCandidates: proposer, judge, rubric, calibration });
+  return result;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

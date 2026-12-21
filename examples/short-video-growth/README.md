@@ -36,7 +36,7 @@ npm start
 2. Sign in as `admin` with `local-demo`.
 3. Open the saved comparison and inspect the four role steps, which contain artifact previews for the Before/After drawer.
 
-The expected L1 result is 1/4 → 4/4, with three fixed cases and no regressions. A failed baseline role is labeled `failed` in its role step, and the repaired candidate role is labeled `completed`. These are deterministic replay fixtures, never real-model or real-video evidence.
+The expected L1 result is 1/4 → 4/4, with three fixed cases and no regressions. A failed baseline role is labeled `failed` in its role step, and the repaired candidate role is labeled `completed`. These are deterministic replay fixtures, never live model evidence.
 
 ### Optional source validator cross-check
 

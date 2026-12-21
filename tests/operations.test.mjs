@@ -5,7 +5,6 @@ import { loadVersionedCatalogue } from '../app/agents/catalogue.mjs';
 import { DAY, inspectSplit, splitProbability } from '../app/eval/release-readiness.mjs';
 import { ensureRolloutSchema, createRolloutEngine } from '../app/server/rollout.mjs';
 import { createReleaseControl } from '../app/server/release-control.mjs';
-import { campaignSignals } from '../app/server/operations.mjs';
 import { createRedactor } from '../app/observability/redaction.mjs';
 
 test('split test counts people, detects bad assignments and sample ratio mismatch', () => {
@@ -30,16 +29,6 @@ test('split test counts people, detects bad assignments and sample ratio mismatc
   assert.ok(invalid.reasons.includes('OVERLAPPING_USER_CLUSTERS'));
 });
 
-test('delivery is counted by distinct benefit IDs and absent historical evidence remains unknown', () => {
-  const deliver = benefitId => ({ kind: 'channel.benefit_delivered', benefitId });
-  const signals = (...timeline) => campaignSignals({ timeline, steps: [{ intents: { purchase: { level: 'high' } } }, { failed: true }] });
-  assert.equal(signals(deliver('free-live-three'), deliver('free-live-three')).both, false);
-  assert.equal(signals(deliver('free-live-three'), deliver('full-course-materials')).both, true);
-  assert.equal(signals(deliver()).both, null);
-  assert.equal(signals().intents.purchase, 'unknown');
-});
-
-// Synthetic test-only receipts, never written to an application's database.
 function harness(t) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());

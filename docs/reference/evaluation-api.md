@@ -1,0 +1,59 @@
+# From a trace to a release
+
+Use the paths below under `/api/v1`. Sign in as an administrator and pass the session as a Bearer token. See [trace intake and key scopes](ui-and-api-contracts.md) for machine access. For a first run without a provider, use `npm run eval:offline -- --save-db .data` and open the experiment list.
+
+## Save a case
+
+1. Send `POST /datasets` with `{"name":"Answer quality","kind":"regression"}`. Other kinds are `capability`, `calibration` and `mixed`.
+2. Send `POST /datasets/:id/items/from-trace` with a `traceId` and optional `spanId`. This pins the trace and copies the observed input and output.
+3. Edit a draft with `PATCH /datasets/:id/items/:itemId`. Supply `expected.failedOutput`, `expected.correctedOutput` and [executable assertions](evaluation-artifacts.md). Send the same fields to `POST /datasets/:id/items/verify` to check that the original fails and the correction passes.
+4. Send `POST /datasets/:id/versions` with optional `notes`. The snapshot has a content hash and fixed splits. Edits continue on the draft. Duplicate inputs across splits prevent freezing.
+
+Use `GET /datasets/:id` for versions. Filter `GET /datasets/:id/items` by `versionId`, `split`, `q`, `offset` and `limit`. Add or delete drafts through `POST /datasets/:id/items` or `DELETE /datasets/:id/items/:itemId`. Import up to 1,000 rows as an `items` array or a JSONL `content` string at `POST /datasets/:id/import`. Download `GET /datasets/:id/export?format=jsonl&versionId=…` for a reproducible snapshot. JSON is the default.
+
+## Run and compare
+
+Send `POST /experiments` with the frozen `versionId`, `action` set to `run`, optional `variant`, `repeat` and `k`. A run uses fresh accounts, up to 20 repeats, at most 200 trials and one active job. Native runs require independently reviewed cases. Query `GET /experiments/:id` until the status changes. CLI reports and imports use the same result store.
+
+For external evidence, send the following body to `POST /experiments`. The response contains the two IDs. Use `trials` on a case for multiple observations.
+
+```json
+{
+  "baseline": {"name": "Before", "cases": [
+    {"id": "a", "input": "Which day?", "pass": false, "output": "Soon"}
+  ]},
+  "candidate": {"name": "After", "cases": [
+    {"id": "a", "input": "Which day?", "pass": true, "output": "Monday"}
+  ]}
+}
+```
+
+- `GET /experiments/compare?baseline=…&candidate=…` returns the matrix and counts. Use `bucket` with `regressed`, `fixed`, `stillFailing`, `highVariance` or `disagreement`. Use `GET /experiments/compare/case` with both IDs and `itemKey` for the underlying trials and trace links.
+- A case passes the binary comparison when every repeat passes. McNemar uses the exact two-sided test through 25 discordant pairs and a continuity-corrected approximation above that. Fewer than six discordant pairs return `UNDERPOWERED`.
+- Wilson intervals summarize trial-level binary results. Paired bootstrap uses 1,000 resamples of matched cases, with at least 10 pairs for means or 20 for P95 of per-case mean latency. `passAtK` estimates at least one success. `passHatK` estimates all k successes. Both use sampling without replacement. Replays describe fixture behavior.
+- `GET /experiments/gates` shows L1, Security, mutation checks, judge eligibility and L3. Send a `stage` of `L1`, `security`, `L2` or `L3` to the same path using POST. `GET /experiments/pareto` keeps comparable diagnostic runs separate from admitted live evidence.
+
+## Review and calibrate
+
+Send `POST /review/queue` with a trace ID. Add `otherTraceId` for two answers to the same input. Reviewers retrieve `GET /review/queue` and `GET /review/queue/:id`. Each save carries the current `binding`, `revision` and `fields`. The server binds identities to the session. Use the following POST suffixes on the item.
+
+| Suffix | Effect |
+| --- | --- |
+| `/draft` | Save a private draft and use the new revision. |
+| `/verify` | Check a failure before submission. Include `failureId`, `correctedOutput`, `check` (include, exclude or once) and `phrase`. |
+| `/submit` | Submit a note and verdict (pass, fail, A, B or tie). A single failed answer with a verified correction creates a regression draft. A second reviewer sees the original evidence. |
+| `/undo` | Send the returned decision `id` within five seconds. Scores, saturation and derived samples revert together. |
+
+Administrators can query `GET /review/results` and `GET /taxonomy`. Add a category through `POST /taxonomy` or update it with `PATCH /taxonomy/:id`. Set `mergeInto` to an active category ID to merge. Each changed boundary resets the saturation window and keeps original labels auditable.
+
+Create a judge with `POST /evaluators` and a name, rubric and optional `fewShotIds`. Only Train or Dev items qualify. A matching Test input or source trace blocks reuse. Edit with `PATCH /evaluators/:id` and the current revision. An edit invalidates publication.
+
+Send `revision`, `versionId` and `split` to `POST /evaluators/:id/calibrate`. The [server judge](env-and-config.md) checks both orders with at most two workers and 100 examples. Check `GET /evaluators/:id` for progress, then read `GET /evaluators/:id/calibrations/:reportId`. Offline inspection accepts an `artifact` or `observations` with an ID, `humanPass` and `judgePass`. Counts and Cohen’s κ are computed on the server.
+
+Only verified live evidence can clear the calibration prerequisite through `POST /evaluators/:id/publish` with `revision` and `calibrationId`. Publication requires at least 50 examples, 20 per class and both TPR and TNR of 0.90 or higher. Browser uploads and demo reviews remain diagnostic. The [live job checks](evaluation-jobs.md) also validate the baseline, model and independent release dataset.
+
+## Control a release
+
+Read `GET /rollout/overview` for the latest revision, versions, safety metrics and active incidents. Configure versions and thresholds using `PATCH /rollout/config` while off. Send the revision, next target and reason to `POST /rollout/advance`. A replay rehearsal uses `mode` set to `fixture-drill`. Its results cannot admit real traffic.
+
+Use `POST /rollout/rollback` to stop exposure. Claim and resolve the incident through `POST /rollout/incidents/:rev/claim` and `POST /rollout/incidents/:rev/resolve`. A new release waits for recovery checks.

@@ -563,7 +563,7 @@ test('Diagnostics displays context bloat badges, saturation funnel, and 1-click 
   }
 });
 
-test('Evaluation rollout card configures canary, halts in <1ms rollback, and runs fixture-only A/B simulation', async ({ page }) => {
+test('Evaluation rollout card starts shadow, records a rollback, and runs fixture-only A/B simulation', async ({ page }) => {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'eval-trace-rollout-browser-'));
   const app = createApplication({ dataDir, provider: createReplayProvider() });
   const pageErrors = [], consoleErrors = [];
@@ -584,16 +584,13 @@ test('Evaluation rollout card configures canary, halts in <1ms rollback, and run
     await expect(card).toBeVisible();
     await expect(page.getByTestId('pareto-source')).toContainText('fixture-demo');
 
-    await page.locator('#rollout-mode').selectOption('canary');
-    await page.locator('#rollout-weight').fill('25');
-    await page.locator('#rollout-experiment').fill('exp-browser-canary');
+    await page.locator('#rollout-mode').selectOption('shadow');
     await page.locator('#rollout-stable').fill('doc-architect@1.0.0');
     await page.locator('#rollout-canary').fill('doc-architect@2.0.0');
-    const saveRollout = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/rollout' && res.request().method() === 'POST');
+    const saveRollout = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/v1/rollout/advance' && res.request().method() === 'POST');
     await page.getByTestId('rollout-save-btn').click();
     expect((await saveRollout).status()).toBe(200);
-    await expect(page.getByTestId('rollout-mode-badge')).toHaveText('canary');
-    await expect(page.locator('#rollout-facts')).toContainText('25%');
+    await expect(page.getByTestId('rollout-mode-badge')).toHaveText('shadow');
 
     const haltResp = page.waitForResponse((res) => new URL(res.url()).pathname === '/admin/rollout/rollback' && res.request().method() === 'POST');
     await page.getByTestId('rollout-halt-btn').click();
@@ -673,104 +670,4 @@ test('standalone blind review can resume a private draft and requires explicit c
       expect(payload.eligibleForLive).toBeFalsy();
     }
   } finally { await app.close(); await provider.close?.(); await rm(dataDir,{recursive:true,force:true}); }
-});
-
-test('operations separates simulation from release, records rollback and blocks unsupported recovery', async ({ page }) => {
-  const dataDir = await mkdtemp(path.join(tmpdir(), 'eval-trace-ops-browser-'));
-  const app = createApplication({ dataDir, provider: createReplayProvider({ catalogue: loadVersionedCatalogue() }) });
-  const errors = [];
-  page.on('pageerror', err => errors.push(err.message));
-  try {
-    await app.listen();
-    await page.goto(app.baseUrl + '/ops#release');
-    await page.getByRole('button', { name: '进入本地演示' }).click();
-    await page.getByRole('button', { name: '查看模拟计算' }).click();
-    await expect(page.getByText('以下仅为合成样本，不参与放量。')).toBeVisible();
-    await page.getByRole('button', { name: '进入影子试跑' }).click();
-    await page.locator('#reason').fill('browser test');
-    await page.locator('#confirm').click();
-    await expect(page.getByRole('button', { name: '进入5% 灰度' })).toBeDisabled();
-    await page.getByRole('button', { name: '紧急回滚' }).click();
-    await page.locator('#reason').fill('browser test rollback');
-    await page.locator('#confirm').click();
-    await expect(page.getByText('该候选版本已被回滚锁定，请换用新版本。')).toBeVisible();
-    await page.locator('a[href="#incidents"]').click();
-    await page.getByRole('button', { name: '认领处置' }).click();
-    await page.locator('#confirm').click();
-    await expect(page.getByRole('button', { name: '确认恢复' })).toBeDisabled();
-    await expect(page.getByText(/责任人 admin/)).toBeVisible();
-    await page.reload();
-    await expect(page.getByRole('button', { name: '确认恢复' })).toBeDisabled();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.locator('#logout').click();
-    await expect(page.locator('#board')).toBeHidden();
-    expect(errors).toEqual([]);
-  } finally {
-    await app.close();
-    await rm(dataDir, { recursive: true, force: true });
-  }
-});
-
-test('acquisition pilots link simulation arms to chat, grounded judge evidence and trace events', async ({page}) => {
-  const dataDir = await mkdtemp(path.join(tmpdir(),'eval-trace-pilot-'));
-  const app = createApplication({dataDir, provider:createReplayProvider({catalogue:loadVersionedCatalogue()})});
-  const errors = [];
-  page.on('pageerror',err => errors.push(err.message));
-  try {
-    await app.listen();
-    const run = {id:'test-run',stage:'ab_50_50',batch:3}, lead = {arm:'candidate',version:'0.4.2',
-      platform:'douyin',traceId:'test',turns:1,intents:{},regressions:[],scenario:'student',attempts:1};
-    const tally = {users:1,journeys:1,l1:1,decisions:1,passedTurns:1,warnings:0,judged:1,unavailable:0,pending:0,
-      disagreements:0,comparable:0,joined:0,delivered:0,stopped:0,handedOff:0,timed:1,replied:1};
-    await page.route('**/admin/ops/overview*',route => route.fulfill({json:{
-      incidents:[],runs:[run],campaign:{id:run.id,version:lead.version,leads:[lead]},
-      pilot:{experiment:'simulation-test',model:'fixture',stable:'0.4.1',candidate:'0.4.2',summary:tally, traffic:tally,
-        batches:[{...run,runId:run.id,candidate:1,stable:0}],ab:{design:{baselineRate:0.45,mde:0.1},arms:[],required:392},
-        stability:[],issues:[]}}}));
-    await page.route('**/admin/ops/trace*',route => route.fulfill({json:{...lead,
-      events:[{id:'event-2',kind:'agent.decided'}], messages:[{role:'user',text:'我想了解课程'},{role:'ai',text:'欢迎试听'}],
-      steps:[],diagnostics:[{model:'fixture',criteria:[{id:'grounded-communication',score:1,reason:'相关',
-        evidenceQuotes:['欢迎试听'],uncertainties:[],refs:['event-2']}]}]}}));
-    await page.goto(app.baseUrl+'/ops#pilot');
-    await page.locator('#demo').click();
-    await expect(page.getByText('获客版本实验')).toBeVisible();
-    expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.getByRole('button',{name:/第 3 批/}).click();
-    await page.getByRole('button',{name:'A 组'}).click();
-    await expect(page.getByText('这个筛选条件下没有线索。')).toBeVisible();
-    await page.getByRole('button',{name:'B 组'}).click();
-    await page.getByRole('button',{name:/查看对话/}).click();
-    await expect(page.locator('.chat.user')).toContainText('我想了解课程');
-    await expect(page.locator('.chat.ai')).toContainText('欢迎试听');
-    await page.locator('#traceNav').getByText('L2 初评').click();
-    await expect(page.locator('blockquote')).toContainText('欢迎试听');
-    await page.getByRole('button',{name:'定位 event-2'}).click();
-    await expect(page.locator('.timeline li.active')).toContainText('完成决策');
-    expect(errors).toEqual([]);
-  } finally { await app.close(); await rm(dataDir,{recursive:true,force:true}); }
-});
-
-test('paired conversations preserve the selected trace, filters and both speakers',async ({page})=>{
-  const dataDir=await mkdtemp(path.join(tmpdir(),'eval-trace-pair-'));
-  const app=createApplication({dataDir,provider:createReplayProvider({catalogue:loadVersionedCatalogue()})});
-  try {
-    await app.listen();
-    const pairs=['student','entrant'].map((scenario,i)=>({scenario,platform:'douyin',
-      before:{trace:'old'+i,version:'0.4.1',opening:true,elapsed:[7100],l1:true,l2:true},
-      after:{trace:'new'+i,version:'0.4.2',opening:false,elapsed:[3100],l1:!i,l2:null}}));
-    await page.route('**/admin/ops/comparisons',route=>route.fulfill({json:{groups:[{before:'0.4.1',after:'0.4.2',pairs}]}}));
-    await page.route('**/admin/ops/trace?*',route=>route.fulfill({json:{
-      steps:[],messages:[{role:'user',text:'我想试听'},{role:'ai',text:new URL(route.request().url()).searchParams.get('id')}]
-    }}));
-    await page.goto(app.baseUrl+'/ops?pair=new1#compare');
-    await page.locator('#demo').click();
-    await expect(page.locator('.paired .chat.ai p')).toHaveText(['old1','new1']);
-    await expect(page.locator('.paired .chat.user p')).toHaveText(['我想试听','我想试听']);
-    await page.getByRole('button',{name:'上一位'}).click();
-    await expect(page.locator('.paired .chat.ai p')).toHaveText(['old0','new0']);
-    await page.getByLabel('筛选对话').selectOption({label:'L1 失败'});
-    await expect(page.locator('.paired .chat.ai p')).toHaveText(['old1','new1']);
-    await expect(page.getByRole('button',{name:'下一位'})).toBeDisabled();
-    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  } finally {await app.close();await rm(dataDir,{recursive:true,force:true});}
 });

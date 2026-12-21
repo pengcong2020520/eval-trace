@@ -1,3 +1,5 @@
+import { DatabaseSync } from 'node:sqlite';
+import { createRolloutEngine } from '../app/server/rollout.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -42,6 +44,18 @@ async function finalTask(s, token, threadId, id) {
   return waitFor(s, token, threadId, id, 'completed');
 }
 
+// Create specific bucket and failure conditions directly in this disposable
+// database. The public controller can no longer force a weight or skip a stage.
+async function seedCohort(s, token, input) {
+  const db = new DatabaseSync(path.join(s.dataDir, 'eval-trace.sqlite'));
+  try {
+    const engine = createRolloutEngine({ db, provider:s.provider, instanceId:'fixture' });
+    engine.configure(input);
+    await engine.close();
+  } finally { db.close(); }
+  return s.req('/admin/rollout', { token });
+}
+
 const canaryPolicy = (overrides = {}) => ({ experimentId: 'exp-canary', mode: 'canary', canaryWeightPct: 100, currency: 'CNY', ...overrides });
 
 test('deterministic bucketing, sticky sessions and whitelist exclusion from the A/B cohort', async (t) => {
@@ -49,7 +63,7 @@ test('deterministic bucketing, sticky sessions and whitelist exclusion from the 
   const admin = await s.login('admin'), alice = await s.login('alice'), bob = await s.login('bob');
   const aliceId = (await s.req('/auth/me', { token: alice })).data.user.id;
   const bobId = (await s.req('/auth/me', { token: bob })).data.user.id;
-  const configured = await s.req('/admin/rollout', { token: admin, method: 'POST', body: canaryPolicy({ canaryWeightPct: 50, whitelistUsers: [aliceId] }) });
+  const configured = await seedCohort(s, admin, canaryPolicy({ canaryWeightPct: 50, whitelistUsers: [aliceId] }));
   assert.equal(configured.status, 200);
   assert.equal(configured.data.mode, 'canary');
   assert.equal(configured.data.canaryWeightPct, 50);
@@ -80,7 +94,7 @@ test('deterministic bucketing, sticky sessions and whitelist exclusion from the 
 test('emergency rollback increments the epoch and halts an existing canary session before dispatch', async (t) => {
   const s = await setup(t);
   const admin = await s.login('admin'), alice = await s.login('alice');
-  assert.equal((await s.req('/admin/rollout', { token: admin, method: 'POST', body: canaryPolicy() })).status, 200);
+  assert.equal((await seedCohort(s, admin, canaryPolicy())).status, 200);
   const session = (await s.req('/sessions', { token: alice, method: 'POST', body: {} })).data;
   assert.equal(session.isWhitelist, false);
   assert.equal((await s.req('/messages', { token: alice, method: 'POST', body: { threadId: session.id, clientMessageId: 'waiting-task', text: s.provider.scenario.prompt } })).status, 202);
@@ -116,12 +130,12 @@ test('a guardrail breach triggers automatic rollback with native-provider live-m
   };
   const s = await setup(t, provider);
   const admin = await s.login('admin'), alice = await s.login('alice');
-  const configured = await s.req('/admin/rollout', { token: admin, method: 'POST', body: canaryPolicy({ thresholds: { minSamples: 5, maxAvgCost: 0.05 } }) });
+  const configured = await seedCohort(s, admin, canaryPolicy({ thresholds: { minSamples: 5, maxAvgCost: 0.05 } }));
   assert.equal(configured.status, 200);
   const threadId = (await s.req('/sessions', { token: alice, method: 'POST', body: {} })).data.id;
   for (let i = 0; i < 5; i++) await finalTask(s, alice, threadId, `cost-task-${i}`);
 
-  const beforeNextDispatch = await s.req('/admin/ops/overview', { token: admin });
+  const beforeNextDispatch = await s.req('/api/v1/rollout/overview', { token: admin });
   assert.equal(beforeNextDispatch.data.policy.mode, 'off');
   assert.equal(beforeNextDispatch.data.incidents[0].action, 'auto_rollback');
   assert.equal(beforeNextDispatch.data.incidents[0].snapshot.safety.traces.length, 5);
@@ -145,7 +159,7 @@ test('a guardrail breach triggers automatic rollback with native-provider live-m
   };
   const s2 = await setup(t, unpricedProvider);
   const admin2 = await s2.login('admin'), alice2 = await s2.login('alice');
-  assert.equal((await s2.req('/admin/rollout', { token: admin2, method: 'POST', body: canaryPolicy({ thresholds: { minSamples: 5, maxAvgCost: 0.05 } }) })).status, 200);
+  assert.equal((await seedCohort(s2, admin2, canaryPolicy({ thresholds: { minSamples: 5, maxAvgCost: 0.05 } }))).status, 200);
   const thread2 = (await s2.req('/sessions', { token: alice2, method: 'POST', body: {} })).data.id;
   for (let i = 0; i < 5; i++) await finalTask(s2, alice2, thread2, `unpriced-task-${i}`);
   const unpricedPolicy = (await s2.req('/admin/rollout', { token: admin2 })).data;
@@ -172,10 +186,7 @@ test('live-model usage produces measured A/B cohort evidence in GET /admin/ab-me
   const admin = await s.login('admin', pass);
   const startIso = new Date(Date.now() - 60000).toISOString();
   const futureEndIso = new Date(Date.now() + 600000).toISOString();
-  const configured = await s.req('/admin/rollout', {
-    token: admin,
-    method: 'POST',
-    body: {
+  const configured = await seedCohort(s, admin, {
       experimentId: 'exp-live-ab',
       mode: 'canary',
       canaryWeightPct: 0,
@@ -186,15 +197,14 @@ test('live-model usage produces measured A/B cohort evidence in GET /admin/ab-me
       mde: 0.5,
       windowStart: startIso,
       windowEnd: futureEndIso,
-    },
-  });
+    });
   assert.equal(configured.status, 200);
   const { stableVersion, canaryVersion } = configured.data;
 
   // Assign first 12 users deterministically to stable arm (canaryWeightPct: 0), then next 12 to canary arm (canaryWeightPct: 100).
   for (let i = 0; i < perArm * 2; i++) {
     if (i === perArm) {
-      assert.equal((await s.req('/admin/rollout', { token: admin, method: 'POST', body: { canaryWeightPct: 100 } })).status, 200);
+      assert.equal((await seedCohort(s, admin, { canaryWeightPct: 100 })).status, 200);
     }
     const username = `ab_user_${String(i).padStart(2, '0')}`;
     const tok = await s.login(username, pass);
@@ -213,7 +223,7 @@ test('live-model usage produces measured A/B cohort evidence in GET /admin/ab-me
 
   await new Promise((resolve) => setTimeout(resolve, 25));
   const frozenEndIso = new Date(Date.now() - 5).toISOString();
-  assert.equal((await s.req('/admin/rollout', { token: admin, method: 'POST', body: { windowEnd: frozenEndIso } })).status, 200);
+  assert.equal((await seedCohort(s, admin, { windowEnd: frozenEndIso })).status, 200);
 
   const metrics = await s.req('/admin/ab-metrics', { token: admin });
   assert.equal(metrics.status, 200);
@@ -279,11 +289,7 @@ test('runShadow obeys native provider contract with isolated identity, staged at
   const s = await setup(t, provider);
   const admin = await s.login('admin'), alice = await s.login('alice');
   const aliceId = (await s.req('/auth/me', { token: alice })).data.user.id;
-  const configured = await s.req('/admin/rollout', {
-    token: admin,
-    method: 'POST',
-    body: { experimentId: 'exp-shadow', mode: 'shadow', canaryWeightPct: 0, currency: 'CNY' },
-  });
+  const configured = await seedCohort(s, admin, { experimentId: 'exp-shadow', mode: 'shadow', canaryWeightPct: 0, currency: 'CNY' });
   assert.equal(configured.status, 200);
 
   const ref = base.scenario.attachments[0];
@@ -372,11 +378,11 @@ test('simulated A/B analysis exercises Wilson intervals, permutation significanc
 test('operations are admin-only, stale actions fail, and rollback history survives restart', async t => {
   const s = await setup(t);
   const admin = await s.login('admin'), ordinary = await s.login('alice');
-  const get = () => s.req('/admin/ops/overview', { token: admin });
-  const act = body => s.req('/admin/ops/release', { token: admin, method: 'POST', body });
-  assert.equal((await s.req('/admin/ops/overview')).status, 401);
-  for (const endpoint of ['overview','trace?id=test','release','incident']) {
-    assert.equal((await s.req('/admin/ops/' + endpoint, { token: ordinary, method: ['release','incident'].includes(endpoint) ? 'POST' : 'GET' })).status, 403);
+  const get = () => s.req('/api/v1/rollout/overview', { token: admin });
+  const act = body => s.req('/api/v1/rollout/'+body.action, { token: admin, method: 'POST', body });
+  assert.equal((await s.req('/api/v1/rollout/overview')).status, 401);
+  for (const endpoint of ['overview','trace?id=test','advance','rollback','incidents/1/claim']) {
+    assert.equal((await s.req('/api/v1/rollout/' + endpoint, { token: ordinary, method: ['advance','rollback','incidents/1/claim'].includes(endpoint) ? 'POST' : 'GET' })).status, 403);
   }
   assert.equal((await get()).data.revision, 0);
   assert.equal((await act({ action: 'advance', target: 'shadow', revision: 0 })).status, 400);
@@ -396,7 +402,7 @@ test('operations are admin-only, stale actions fail, and rollback history surviv
   const next = createApplication({ dataDir: s.dataDir, provider: replayProvider() });
   try {
     await next.listen();
-    const res = await fetch(next.baseUrl + '/admin/ops/overview', { headers: { authorization: 'Bearer ' + admin } });
+    const res = await fetch(next.baseUrl + '/api/v1/rollout/overview', { headers: { authorization: 'Bearer ' + admin } });
     const restarted = await res.json();
     assert.equal(restarted.revision, 2);
     assert.deepEqual(restarted.history, current.history);
@@ -417,7 +423,7 @@ test('queued tasks are checked again after rollback and runtime traces omit othe
   const s = await setup(t, provider);
   const admin = await s.login('admin'), alice = await s.login('alice');
   const post = (url, token, body) => s.req(url, { token, method: 'POST', body });
-  await post('/admin/rollout', admin, canaryPolicy());
+  await seedCohort(s, admin, canaryPolicy());
   const threadId = (await post('/sessions', alice, {})).data.id;
   const send = id => post('/messages', alice, { threadId, clientMessageId: id, text: base.scenario.prompt });
   try {
@@ -428,8 +434,8 @@ test('queued tasks are checked again after rollback and runtime traces omit othe
   } finally { hold.resolve(); }
   await waitFor(s, alice, threadId, 'queued', 'failed');
   assert.equal(calls, 1);
-  const overview = (await s.req('/admin/ops/overview', { token: admin })).data;
-  const trace = (await s.req('/admin/ops/trace?id=' + overview.recent[0].traceId, { token: admin })).data;
+  const overview = (await s.req('/api/v1/rollout/overview', { token: admin })).data;
+  const trace = (await s.req('/api/v1/rollout/trace?id=' + overview.recent[0].traceId, { token: admin })).data;
   assert.equal(trace.steps[0].error, 'CANARY_ROLLED_BACK');
   assert.ok(trace.steps[0].spans.length > 0);
   assert.ok(!JSON.stringify(trace).includes(base.scenario.prompt));

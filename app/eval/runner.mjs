@@ -645,8 +645,9 @@ export async function executeTrial({
       lastTurn.text ||
       lastTurn.reply ||
       (typeof lastTurn.answers === 'string' ? lastTurn.answers : Object.values(lastTurn.answers || {}).join('\n'));
+    const billing = trialBilling(turns, clientMessageId, task, { requireLive: mode === 'live', variant, requireBilling });
     const evidence = {
-      job: { ...task, elapsedMs },
+      job: { ...task, elapsedMs, usage: billing.usage, ttftMs: summarizeRuntimeEvidence([billing]).latencySummary.ttftMs.p95 },
       artifacts,
       allTools,
       replyText,
@@ -674,7 +675,6 @@ export async function executeTrial({
       }
     }
 
-    const billing = trialBilling(turns, clientMessageId, task, { requireLive: mode === 'live', variant, requireBilling });
     const taskFailure = task.error ? errorCode(task.error.code) : null;
     if (taskFailure && failOnTaskError) {
       gate.pass = false;
@@ -719,6 +719,9 @@ export async function executeTrial({
       inputSha256: digest(scenario.prompt),
       inputBindingSha256: digest(inputBinding),
       artifactHashes: artifacts.map((artifact) => artifact.sha256),
+      traceIds: turns.map(turn => turn.traceId).filter(Boolean),
+      tools: allTools.map(tool=>typeof tool==='string' ? tool : {name:tool?.name,status:tool?.status,elapsedMs:tool?.elapsedMs}),
+      artifacts: artifacts.map(({path,sha256,size})=>({path,sha256,size})),
     };
     return assignRoleSteps(outcome, turns, clientMessageId);
   } catch (error) {
@@ -782,6 +785,7 @@ export async function runEvaluation({
   dataset,
   mode = 'fixture',
   adminPassword = 'local-demo',
+  sessionToken = null,
   variant = null,
   repeat = 1,
   k = 1,
@@ -798,7 +802,7 @@ export async function runEvaluation({
     const raw = rawRows[idx] || {};
     return raw.reviseSimulator === undefined ? item : { ...item, reviseSimulator: raw.reviseSimulator };
   });
-  nonempty(adminPassword, 'administrator password', 512);
+  if (!sessionToken) nonempty(adminPassword, 'administrator password', 512);
   finite(repeat, 'repeat', { min: 1, max: 100, integer: true });
   finite(k, 'k', { min: 1, max: repeat, integer: true });
   finite(timeoutMs, 'timeoutMs', { min: 1000, max: 600000, integer: true });
@@ -811,10 +815,11 @@ export async function runEvaluation({
   if (mode === 'live' && health.mode !== 'native') fail('EVAL_LIVE_RUNTIME_REQUIRED');
   if (health.capabilities?.isolatedTrials !== true) fail('EVAL_ISOLATED_TRIALS_REQUIRED');
   if (mode === 'fixture' && health.mode !== 'replay') fail('EVAL_FIXTURE_RUNTIME_REQUIRED');
-  const { token: adminToken } = await request('/auth/login', { method: 'POST', body: { username: 'admin', password: adminPassword } });
+  const adminToken = sessionToken ?? (await request('/auth/login', { method: 'POST', body: { username: 'admin', password: adminPassword } })).token;
   const results = new Array(cases.length);
   let next = 0;
   async function isolatedTrial(scenario) {
+    if (signal?.aborted) fail('EVAL_CANCELLED');
     const account = await request('/admin/eval-trials', { token: adminToken, method: 'POST', body: {} });
     try {
       return await executeTrial({ baseUrl: base, scenario, username: account.username, password: account.password,
@@ -852,7 +857,9 @@ export async function runEvaluation({
     const failedWorker = workers.find((worker) => worker.status === 'rejected');
     if (failedWorker) throw failedWorker.reason;
   } finally {
-    try { await request('/auth/logout', { token: adminToken, method: 'POST', body: {} }); } catch {}
+    if (!sessionToken) {
+      try { await request('/auth/logout', { token: adminToken, method: 'POST', body: {} }); } catch {}
+    }
   }
 
   const allTrials = results.flatMap((row) => row.trials);

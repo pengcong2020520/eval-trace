@@ -828,15 +828,11 @@ function renderQueueContext() {
   $('queue-context').textContent = !value ? '' : blindReview()
     ? consoles.jsonText(value.input)+'\n\n'+value.output : consoles.jsonText(value);
   if (node.hidden) return;
-  const {attribution,diagnostics}=value;
+  const {attribution}=value;
   node.append(element('strong',isZh()?'自动归因 · 待人工判断':'Automatic attribution · requires review'),
     element('p',attribution.source+' · '+(attribution.traceId||'—')+' · '+attribution.coverage));
-  const evidence = new Map((value.acquisition?.timeline||[]).map(e=>[e.id,e.kind]));
-  for (const span of value.snapshot?.spans||[]) evidence.set(span.spanId,span.name);
-  for (const attempt of diagnostics?.attempts||[]) evidence.set(attempt.request,attempt.model);
+  const evidence = new Map((value.snapshot?.spans||[]).map(s=>[s.spanId,s.name]));
   const explanations = {
-    'handoff-acknowledged': ['询价与转接之间缺少有效的用户回执，请检查渠道发送和回复关联。','Check the channel acknowledgment and reply link between question and handoff.'],
-    'stopped-status-consistent': ['停止动作与状态或后续排期不一致，请核对模型决策和渠道回执。','Check the stop action against model status, channel receipt and scheduling.'],
     cross_judge_disagreement:['不同模型对同一段对话的判断不一致，已交人工核对。','Different judges disagreed on the same conversation. Check the original messages.'],
     judge_disagreement:['同配置下重复评分发生变化，先复核量表的适用边界。','Scores changed under the same settings. Review rubric applicability.'],
     diagnostic_unavailable:['裁判证据无法使用，不能据此判定业务失败。','Judge evidence is unavailable. This does not establish an agent failure.'],
@@ -851,41 +847,6 @@ function renderQueueContext() {
     if (f.chain?.length) box.append(element('p',f.chain.join(' → ')));
     for (const id of f.refs) box.append(element('div',(evidence.get(id)||'')+' · '+id));
     node.append(box);
-  }
-  if (value.acquisition?.timeline?.length) {
-    const timeline=element('details');
-    timeline.append(element('summary',isZh()?'逐轮决策与渠道回执':'Decisions and channel receipts'));
-    for (const event of value.acquisition.timeline) {
-      const row=element('p');
-      row.append(element('strong',event.id+' · '+event.kind+' '),element('span',
-        [event.text,event.action,event.leadStatus,event.channelStatus].filter(Boolean).join(' · ')));
-      const execution=value.acquisition.steps.find(s=>s.eventId===event.id)?.execution;
-      if (execution) {
-        const calls=execution.tools.map(t=>t.name+' ('+t.status+')');
-        row.append(element('br'),element('code',[execution.turnId,execution.elapsedMs==null?'':execution.elapsedMs+' ms',...calls].filter(Boolean).join(' · ')));
-      }
-      timeline.append(row);
-    }
-    node.append(timeline);
-  }
-  if (value.agentStability) {
-    const {successes,trials,passHat2}=value.agentStability;
-    node.append(element('p',(isZh()?'相同配置下的任务通过次数 ':'Repeated agent rule passes ')+successes+'/'+trials+
-      ' · pass² '+(passHat2===null?(isZh()?'样本不足':'Insufficient trials'):(passHat2*100).toFixed(1)+'%')));
-  }
-  if (diagnostics?.attempts.length) {
-    const status=diagnostics.consistent===null ? (isZh()?'不可比较':'Insufficient repeats') :
-      diagnostics.consistent ? (isZh()?'评分一致':'Consistent') : (isZh()?'评分有分歧':'Disagreement');
-    node.append(element('p',(isZh()?'裁判复测 · ':'Judge repeats · ')+status+
-      (isZh()?' · 无效 ':' · Unavailable ')+diagnostics.unavailable));
-    for (const attempt of diagnostics.attempts) {
-      const box=element('details');
-      box.append(element('summary',attempt.model+' · '+(attempt.error||attempt.request.slice(0,10))));
-      for (const c of attempt.criteria||[]) {
-        box.append(element('p',c.id+' · '+c.score+' / 1 · '+c.reason),element('blockquote',c.evidenceQuotes.join(' … ')));
-      }
-      node.append(box);
-    }
   }
 }
 function updateReviewFields() {

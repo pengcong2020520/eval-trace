@@ -19,13 +19,6 @@ Existing session, task, event, upload, workspace and feedback endpoints stay com
 
 In the Workbench, users can edit a copy before adopting. The server stores only the distance and method beside the artifact identity. Text uploads accept `md`, `txt`, `json` or `csv`, stay at or below 256 KiB each and keep immutable original-byte hashes.
 
-## Operations trace search
-
-At `/ops#compare`, administrators can compare two imported conversations side by side. `GET /admin/ops/comparisons` pairs matching scenario fingerprints and lead IDs from the latest 50 imports for that account. Each distinct version contributes its first import in that window. Adjacent versions follow import order. Routed experiments stay in the pilot view. The summary uses the first diagnostic attempt and counts L2 flags only for pairs with two valid judgments. Filters narrow the conversation list while the metrics retain the full cohort. A link with `?pair=<second trace ID>#compare` reopens that pair after login.
-
-
-Open `/ops#traces` as an administrator. `GET /admin/ops/traces` returns one summary per decision from the signed-in account’s latest 50 acquisition imports and 200 primary application steps. Filter by platform, version or outcome, then use `GET /admin/ops/trace?id=…` to inspect the selected trace. The index omits prompts, replies and credentials. Imported steps can include `execution.providerCalls` with request offsets, setup time, response header and body durations, HTTP status and completeness. Missing timing data stays unknown.
-
 ## Diagnostics and annotation
 
 `GET /traces?threadId=` returns `{traces:[{turnId,taskId,stepIndex,traceId,spanId,links,elapsedMs,queueWaitMs,source,snapshot,truncated,reasoningMode}]}` scoped to the owner's session. Reasoning modes are `raw`, `summary` or `unavailable`. No summary is ever labeled `raw`. Generation and tool children retain payload/fed byte counts alongside redaction and truncation flags.
@@ -61,7 +54,7 @@ In convergent review, priority sort exposes signal weight, multi-signal bonus, n
 
 `GET /admin/queue/:id` returns the queue item with redacted task/trace context, `reasons` and `sourceBucket`. When `sourceBucket` is `"comparison_review"`, it also includes `comparison` (`reviewId`, `baselineRunId`, `candidateRunId`, `caseId`, `roleScope`, `decision`, `primaryFailure`, `note`, `baselineRun`, `candidateRun`, `before`, `after`, `baselineOutput`, `candidateOutput`) so maintainers can annotate directly from a comparison review. Queue detail includes adoption distance and method when available.
 
-`attribution` links hypotheses to same-trace spans or to verified parent events from the [acquisition ledger](acquisition-campaign.md). Inspect the actual receipt before assigning a failure category. Failed spans are observations, and missing spans, partial snapshots and unmatched signals limit what can be inferred. No suggested category is applied automatically.
+Attribution links each hypothesis to evidence in the same trace. Missing spans leave the cause unknown.
 
 `POST /admin/annotations` accepts `{mode:"blind"|"convergent",primaryFailure,secondaryTags,targetDataset:"regression"|"calibration",addedNewCategory?,modifiedCategoryBoundary?}` together with the binary verdict, open note, corrected output and `assertionSpec`.
 
@@ -130,10 +123,6 @@ Snapshots and maintainer reviews live in `eval_run_records` and `comparison_revi
 - `GET /admin/evals/compare?baselineRunId=&candidateRunId=&bucket=&role=` aligns shared cases by `id` and returns `{baseline,candidate,compatibility:{sameDataset,sharedCount,baselineOnlyIds,candidateOnlyIds,provenanceMismatch},kpiDelta,counts:{all,regressed,stillFailing,fixed,passing},availableRoles,filters,cases}`. `kpiDelta` reports `{before,after,delta}` for `l1PassRate`, `passAllK`, `reviseRetentionRate`, `p95LatencyMs`, `totalInputTokens`, `totalOutputTokens`, `totalCost`, `costPerValid` and `currency`. Cases sort in attention order (`regressed` → `stillFailing` → `fixed` → `passing`, tie-breaking by case `id`) with saved review badges attached.
 - `GET /admin/evals/compare/case?baselineRunId=&candidateRunId=&caseId=` returns full left/right case detail (`before`, `after`, including `output`, `checks`, `failures`, `roleSteps`, `usage`, `elapsedMs`) and all saved `reviews` for that case.
 - `POST /admin/evals/compare/review` accepts `{baselineRunId,candidateRunId,caseId,roleScope?,decision:"improved"|"regressed"|"needs_work"|"same",primaryFailure?,note,enqueueTriage?}` and upserts `comparison_reviews` with redacted notes and a `platform_audit` entry. When `enqueueTriage:true`, the same transaction inserts or updates a linked `triage` row with `sourceBucket:"comparison_review"` and `reasons:["comparison_<decision>"]`.
-
-### Video runs and flywheel
-
-The [real video run protocol](real-video-runs.md) adds administrator-only raw media staging (`PUT /admin/evals/video-media/staging/<sha256>`), manifest import (existing `POST /admin/evals/runs/import` or `POST /admin/evals/video-runs/import`), and authenticated committed-media reads (`GET` or `HEAD /admin/evals/video-media/<sha256>`, with single HTTP Range support). Video manifests enter the same `eval_run_records` comparison storage, and case details include per-variant metadata in `case.video`.
 
 `GET /admin/flywheel` returns known signal/filter/hydration/outbox/annotation counts, `knownL1Errors`, `triageBuckets`, live `saturation` progress and `tddVerification` counts with a source label. Saved regression cases and committed repository assertions are distinct counters.
 

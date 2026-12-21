@@ -28,7 +28,6 @@ npm start
 | 目标 | 从这里开始 |
 | --- | --- |
 | 查看模型请求、工具调用和耗时 | [诊断控制台](docs/guides/use-the-consoles.md) |
-| 模拟 8 位用户咨询课程，观察获客智能体如何承接 | [多平台获客实战](docs/reference/acquisition-campaign.md) |
 | 验证回归断言，执行安全检查 | [评测指南](docs/guides/run-evaluation-gates.md) |
 | 比对模型裁判和独立人工标注 | [校准指南](docs/guides/calibrate-binary-judge.md) |
 | 比较智能体版本，优化单项技能 | [接入自己的智能体](docs/guides/byo-agent-and-pack-upgrade.md) · [优化技能](docs/guides/optimize-agent-skill.md) |

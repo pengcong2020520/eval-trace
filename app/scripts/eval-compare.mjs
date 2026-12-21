@@ -5,8 +5,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { loadVersionedCatalogue } from '../agents/catalogue.mjs';
 import { createApplication } from '../server/application.mjs';
-import { openDatabase } from '../data/sqlite-store.mjs';
-import { ensureComparisonSchema, importEvalRuns } from '../server/comparisons.mjs';
+import { saveReport } from '../core/cli-store.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
 import { createNativeProvider } from '../runtime/native-provider.mjs';
 import { createExternalAdapter, MAX_EXTERNAL_AGENT_TIMEOUT_MS, resolveExternalAgentTimeoutMs } from '../runtime/external-adapter.mjs';
@@ -293,6 +292,7 @@ async function evaluateVariant({
           id: scenario.id,
           ...(scenario.title ? { title: scenario.title } : {}),
           prompt: scenario.prompt,
+          assertions: scenario.l1Assertions,
           ...(scenario.tier ? { tier: scenario.tier } : {}),
           ...(scenario.tags ? { tags: scenario.tags } : {}),
           ...(scenario.caseType ? { caseType: scenario.caseType } : {}),
@@ -658,13 +658,7 @@ function renderSingleRunMarkdown(report) {
 }
 
 function persistReportToDb(saveDb, report) {
-  const db = openDatabase(path.resolve(saveDb));
-  try {
-    ensureComparisonSchema(db);
-    return importEvalRuns(db, null, { id: 'cli', role: 'admin' }, report);
-  } finally {
-    db.close();
-  }
+  return saveReport(path.resolve(saveDb),report,{compatible:true});
 }
 
 /**

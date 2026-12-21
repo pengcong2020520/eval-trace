@@ -38,7 +38,6 @@ Pick the page that matches your current task. Start with the [README](../README.
 
 - [Use the three consoles](guides/use-the-consoles.md)
 - [Run evaluation gates](guides/run-evaluation-gates.md)
-- [Run a simulated multi-user acquisition campaign (中文)](reference/acquisition-campaign.md)
 - [Calibrate a binary judge](guides/calibrate-binary-judge.md)
 - [Prepare human review](guides/prepare-human-review.md)
 - [Deliver badcases reliably](guides/deliver-badcases-reliably.md)
@@ -55,8 +54,8 @@ Pick the page that matches your current task. Start with the [README](../README.
 - [UI and HTTP](reference/ui-and-api-contracts.md)
 - [Console API](reference/platform-console-api.md)
 - [Console controls](reference/console-controls.md)
+- [Datasets, experiments, blind review, calibration and rollout APIs](reference/evaluation-api.md)
 - [Evaluation jobs](reference/evaluation-jobs.md)
 - [Evaluation artifacts](reference/evaluation-artifacts.md)
-- [Real video run protocol](reference/real-video-runs.md)
 - [Runtime observations](reference/runtime-observability.md)
 - [Changelog](../CHANGELOG.md)

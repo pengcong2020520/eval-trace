@@ -51,7 +51,8 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   const catalogue = provider?.catalogue || provider?.catalog || null;
-  const live = ['live-model', 'external-agent'].includes(provider?.evidenceMode);
+  const live = ['live-model', 'external-agent'].includes(provider?.evidenceMode) || ['native','external'].includes(provider?.mode);
+  const fixture = !live && (provider?.mode ?? 'replay') === 'replay';
   const agentId = catalogue?.agentId || provider?.agentId || 'default-agent';
   const fallbackStable = catalogue?.stable || null;
   const fallbackCandidate = catalogue?.candidate || null;
@@ -427,5 +428,5 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
     await Promise.allSettled([...pendingShadows]);
   }
 
-  return { agentId, live, versions, policy: () => policyView(), configure, rollback, resolveSession, dispatchBlock, guardrailReport, safety, abMetrics, simulate, cohortSummary, shadowSummary, runShadow, close };
+  return { agentId, live, fixture, versions, policy: () => policyView(), configure, rollback, resolveSession, dispatchBlock, guardrailReport, safety, abMetrics, simulate, cohortSummary, shadowSummary, runShadow, close };
 }

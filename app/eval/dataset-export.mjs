@@ -80,7 +80,7 @@ function regressionCase(row) {
     ...(row.tddStatus ? { tddStatus: row.tddStatus } : {}),
     ...(row.blindReview ? { traceId:row.traceId, primaryFailure:row.primaryFailure,
       expectedBehavior:row.correctedOutput, evidenceSha256:row.blindReview.evidenceSha256,
-      assertionScope:row.acquisition ? 'sent-assistant-messages' : 'response' } : {}),
+      assertionScope:'response' } : {}),
   };
 }
 

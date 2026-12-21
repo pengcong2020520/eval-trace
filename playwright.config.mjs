@@ -5,7 +5,7 @@ const browserBase = `http://127.0.0.1:${browserPort}`;
 
 export default defineConfig({
   testDir: './tests',
-  testMatch: ['browser.spec.mjs','console.browser.spec.mjs','console-compare.browser.spec.mjs','console-video.browser.spec.mjs'],
+  testMatch: ['browser.spec.mjs','console.browser.spec.mjs','console-compare.browser.spec.mjs'],
   fullyParallel: false,
   workers: 1,
   timeout: 30000,

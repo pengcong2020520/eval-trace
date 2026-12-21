@@ -16,6 +16,14 @@ export function judgeFingerprint({ rubric, model, modelRevision, revisionPolicy 
   return digest({ rubric: validateRubric(rubric), model: nonempty(model, 'model', 200), modelRevision: nonempty(modelRevision, 'modelRevision', 200), promptVersion: 'binary-pair-v1', revisionPolicy });
 }
 
+export function agreementStats({tp,tn,fp,fn}) {
+  const total=tp+tn+fp+fn;
+  const tpr=tp+fn?tp/(tp+fn):null,tnr=tn+fp?tn/(tn+fp):null;
+  const expected=(tp+fn)*(tp+fp)+(tn+fp)*(tn+fn);
+  const cohenKappa=total*total===expected?null:((tp+tn)*total-expected)/(total*total-expected);
+  return {total,tp,tn,fp,fn,tpr,tnr,cohenKappa};
+}
+
 export function calibrateJudge(records, options = {}) {
   const { rubric, model, modelRevision, mode = 'live', revisionPolicy = 'response-revision' } = options;
   if (!['fixture', 'live'].includes(mode)) fail('EVAL_MODE_INVALID');
@@ -56,7 +64,7 @@ export function calibrateJudge(records, options = {}) {
   const artifact = {
     schemaVersion: 1, kind: 'judge-calibration', source: mode === 'live' ? 'live-model' : 'fixture',
     eligibleForLive: mode === 'live', rubric: validateRubric(rubric), model, modelRevision, revisionPolicy, revisionContext: context, judgeFingerprint: fingerprint,
-    total: records.length, tp, fn, tn, fp, tpr, tnr, recordsSha256: digest(records), reviewManifest,
+    ...agreementStats({tp,fn,tn,fp}), recordsSha256: digest(records), reviewManifest,
   };
   return { ...artifact, artifactSha256: digest(artifact) };
 }
@@ -74,6 +82,7 @@ export function validateCalibrationArtifact(artifact, options = {}) {
   if (artifact.tp + artifact.fn + artifact.tn + artifact.fp !== artifact.total || artifact.tp + artifact.fn < 20 || artifact.tn + artifact.fp < 20) fail('CALIBRATION_COUNTS_INVALID');
   finite(artifact.tpr, 'tpr', { min: 0.9, max: 1 }); finite(artifact.tnr, 'tnr', { min: 0.9, max: 1 });
   if (artifact.tpr !== artifact.tp / (artifact.tp + artifact.fn) || artifact.tnr !== artifact.tn / (artifact.tn + artifact.fp)) fail('CALIBRATION_COUNTS_INVALID');
+  if ('cohenKappa' in artifact && artifact.cohenKappa!==agreementStats(artifact).cohenKappa) fail('CALIBRATION_COUNTS_INVALID');
   sha256(artifact.recordsSha256, 'recordsSha256');
   if (!Array.isArray(artifact.reviewManifest) || artifact.reviewManifest.length !== artifact.total || new Set(artifact.reviewManifest.map((r) => r.id)).size !== artifact.total) fail('CALIBRATION_MANIFEST_INVALID');
   for (const r of artifact.reviewManifest) {

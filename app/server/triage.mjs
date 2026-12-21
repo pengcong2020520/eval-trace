@@ -301,10 +301,11 @@ export function checkTheoreticalSaturation(
   const convergent = list.filter((entry) => {
     if (!entry || typeof entry !== 'object') return false;
     const mode = entry.reviewMode ?? entry.review_mode ?? entry.mode;
-    return !mode || mode === 'convergent';
+    return !mode || mode === 'convergent' || mode === 'taxonomy';
   });
 
-  const totalConvergentReviews = convergent.length;
+  const totalConvergentReviews = convergent.filter(entry =>
+    (entry.reviewMode ?? entry.review_mode ?? entry.mode) !== 'taxonomy').length;
   let consecutiveCleanReviews = 0;
   for (const entry of convergent) {
     const added = Boolean(entry.addedNewCategory ?? entry.added_new_category);

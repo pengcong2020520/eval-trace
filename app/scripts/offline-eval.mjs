@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
+import { saveReport } from '../core/cli-store.mjs';
 import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
 import { validateSliceMetadata } from '../eval/dataset.mjs';
 import { executeTrial } from '../eval/runner.mjs';
@@ -73,6 +74,7 @@ export function validateSuite(suite) {
 }
 
 export async function runOfflineEvaluation({
+  saveDb = null,
   suiteFile = DEFAULT_SUITE_FILE,
   reportFile = 'artifacts/offline-eval.json',
   injectContractRegression = false,
@@ -84,6 +86,7 @@ export async function runOfflineEvaluation({
   const rootDir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-offline-'));
   const resolvedAgentDir = agentDir ? path.resolve(agentDir) : null;
   const results = [];
+  const observations = [];
 
   try {
     for (let index = 0; index < scenarios.length; index++) {
@@ -129,6 +132,7 @@ export async function runOfflineEvaluation({
           requireBilling: false,
         });
 
+        if (saveDb) observations.push({ ...trial, id:scenario.id, prompt:scenario.prompt, assertions:scenario.l1Assertions });
         results.push({
           id: scenario.id,
           ...sliceMeta,
@@ -139,6 +143,7 @@ export async function runOfflineEvaluation({
           artifactCount: (trial.artifactHashes || []).length,
         });
       } catch (error) {
+        if (saveDb) observations.push({ id:scenario.id, prompt:scenario.prompt, status:'failed',pass:false, failureCode:error.code ?? 'TRIAL_FAILED' });
         results.push({
           id: scenario.id,
           ...sliceMeta,
@@ -167,6 +172,7 @@ export async function runOfflineEvaluation({
     results,
   };
 
+  if (saveDb) summary.savedRun = saveReport(saveDb,{name:'Offline L1',provider:'replay',cases:observations});
   if (reportFile) {
     await mkdir(path.dirname(reportFile), { recursive: true });
     await writeFile(reportFile, JSON.stringify(summary, null, 2) + '\n');
@@ -182,9 +188,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
         report: { type: 'string', default: 'artifacts/offline-eval.json' },
         'inject-contract-regression': { type: 'boolean', default: false },
         'agent-dir': { type: 'string' },
+        'save-db': { type: 'string' },
       },
     });
     const summary = await runOfflineEvaluation({
+      saveDb: values['save-db'],
       suiteFile: values['suite-file'],
       reportFile: values.report,
       injectContractRegression: values['inject-contract-regression'],

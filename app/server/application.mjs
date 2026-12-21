@@ -1,15 +1,9 @@
+import { activeFailure } from '../core/taxonomy.mjs';
 import { createReleaseControl } from './release-control.mjs';
-import { importRevision } from './acquisition-revisions.mjs';
-import { operationsData, operationTrace, traceIndex, comparisonIndex } from './operations.mjs';
 import { createBlindReview } from './blind-review.mjs';
-import { agentStability } from './acquisition-stability.mjs';
-import { importDiagnostics, diagnosticEvidence } from './acquisition-diagnostics.mjs';
 import { traceAttribution, blindQueueItem, blindMaterial, isBlindView, reviewProgress } from './trace-attribution.mjs';
 import http from 'node:http';
 import { claimApplicationLock } from './application-lock.mjs';
-import {
-  ensureAcquisitionSchema, importAcquisition, acquisitionReceipt, acquisitionContext, sampleAcquisition
-} from './acquisition.mjs';
 import { createEvaluationJobs } from './evaluation-jobs.mjs';
 import { createControlPlane } from './control-plane.mjs';
 import { validateSliceMetadata } from '../eval/dataset.mjs';
@@ -46,27 +40,14 @@ import {
   compareRuns,
   getComparisonCaseDetail,
   saveComparisonReview,
-  saveComparisonVideoScore,
-  startBlindVideoReview,
-  getBlindVideoReview,
-  saveBlindVideoScore,
-  revealBlindVideoReview,
-  hasUnrevealedBlindVideoReview,
   getComparisonTriageContext,
   linkComparisonReviewCase,
 } from './comparisons.mjs';
-import {
-  MAX_CONCURRENT_VIDEO_UPLOADS,
-  ensureRealVideoSchema,
-  reconcileRealVideoMedia,
-  stageRealVideoMedia,
-  importRealVideoRun,
-  serveRealVideoMedia,
-} from './real-video-runs.mjs';
-import { randomUUID, randomBytes, createHash, createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
+import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile, lstat, readdir, realpath, rm } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { createCore } from '../core/api.mjs';
+import { importLegacyRun } from '../core/legacy.mjs';
 import { backupBeforeUpgrade } from '../core/migration.mjs';
 import { storeTurn } from '../core/trace-store.mjs';
 import path from 'node:path';
@@ -76,7 +57,6 @@ const MAX_BODY = 256 * 1024;
 const ROOTS = new Set(['inputs', 'drafts', 'outputs']);
 const WEB_DIR = fileURLToPath(new URL('../web/', import.meta.url));
 const DEMO_USERS = ['alice', 'bob', 'admin'];
-const VIDEO_GRANT_TTL_MS = 5 * 60 * 1000;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const json = (value) => JSON.stringify(value);
 const parse = (value, fallback = null) => value ? JSON.parse(value) : fallback;
@@ -121,7 +101,7 @@ function workspacePath(value = '', allowRoot = false) {
 }
 
 /** A durable, loopback-first demonstrator. It provides no Linux uid sandbox. */
-export function createApplication({ studio=null, dataDir, provider, accounts = null, allowDemoAccounts = true, services = null, transport = null, annotationQueueId = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null, triage = {} }) {
+export function createApplication({ dataDir, provider, accounts = null, allowDemoAccounts = true, services = null, transport = null, annotationQueueId = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null, triage = {} }) {
   if (!dataDir || typeof provider?.generate !== 'function') throw new TypeError('dataDir and provider.generate are required');
   const policy = triagePolicy(triage);
   dataDir = path.resolve(dataDir);
@@ -166,10 +146,8 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       DROP TABLE triage_copy; DROP TABLE cases_copy; COMMIT; PRAGMA foreign_keys=ON;`);
   }
   ensureTriageSchema(db);
-  ensureAcquisitionSchema(db);
   ensureRolloutSchema(db);
   ensureComparisonSchema(db);
-  ensureRealVideoSchema(db);
   const providerMode = provider.mode || 'replay';
   const rollout = createRolloutEngine({ db, provider, instanceId: hash(dataDir).slice(0, 16) });
   function transaction(fn) { db.exec('BEGIN IMMEDIATE'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } }
@@ -196,7 +174,8 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
   platform = createControlPlane({ dataDir, db, provider, services, transport, annotationQueueId, tokenLimit });
   evaluationJobs ??= evaluationJobs===null ? null : (ownedEvaluationJobs = createEvaluationJobs({dataDir,db,liveRunner,listCases:()=>all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json))}));
   const releases = createReleaseControl({ db, rollout, platform, transaction, jobs: evaluationJobs });
-  const core = createCore({ db, authenticate, body, platform });
+  const core = createCore({ db, authenticate, body, platform, releases, rollout, jobs:evaluationJobs, provider,
+    baseUrl:()=>appBaseUrl, demo:allowDemoAccounts, liveRunner });
   let watchdog, maintenance;
   function checkSafety() {
     try { releases.monitor(); }
@@ -207,10 +186,6 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
   const active = new Map();
   const streams = new Map();
   const pendingRequests = new Set();
-  let videoUploadCount = 0, videoImportActive = false;
-  const videoGrants = new Map();
-  const videoGrantKey = randomBytes(32);
-  const videoGrantDigest = (grant) => createHmac('sha256', videoGrantKey).update(grant).digest('hex');
   let closing = false, closed = false, pumping = false, appBaseUrl = null;
   let closePromise;
 
@@ -223,23 +198,6 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
     return user;
   }
   function requireAdmin(user) { if (user.role !== 'admin') fail(403, 'ADMIN_REQUIRED'); }
-  function issueVideoGrant(user, sessionDigest, sha256) {
-    if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) fail(400, 'INVALID_ARTIFACT_SHA');
-    if (!q('SELECT sha256 FROM real_video_media WHERE sha256=? LIMIT 1', sha256)) fail(404, 'MEDIA_NOT_FOUND');
-    const now = Date.now();
-    for (const [digest, entry] of videoGrants) if (entry.expiresAt <= now) videoGrants.delete(digest);
-    if (videoGrants.size >= 512) fail(429, 'MEDIA_GRANT_CAPACITY');
-    const grant = randomBytes(32).toString('base64url');
-    const expiresAt = now + VIDEO_GRANT_TTL_MS;
-    videoGrants.set(videoGrantDigest(grant), { sha256, userId: user.id, sessionDigest, expiresAt });
-    return { url: `/admin/evals/video-play/${grant}`, expiresAt };
-  }
-  async function importVideo(input, user) {
-    if (videoImportActive || videoUploadCount) fail(409, 'MEDIA_IMPORT_BUSY');
-    videoImportActive = true;
-    try { return await importRealVideoRun(db, dataDir, platform, user, input); }
-    finally { videoImportActive = false; }
-  }
   function ownedSession(user, id) {
     string(id, 'threadId', 128);
     const session = q('SELECT * FROM sessions WHERE id=? AND owner_id=?', id, user.id);
@@ -563,13 +521,12 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       const file=await previews.read(url.pathname.slice('/preview/'.length));
       res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store','content-security-policy':"default-src 'none'; sandbox; frame-ancestors 'self'"});return res.end(file.content);
     }
-    if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true, ...(studio ? {knowledge:true} : {}) } });
+    if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
-    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/demo-login.js','/review','/review.js','/review.css',...(studio ? ['/knowledge','/knowledge.js','/knowledge.css'] : []),'/consult','/consult.js','/consult.css','/consult-policy.js','/ops','/ops.js','/ops-traces.js','/ops.css','/pi-trace.js','/pi-trace.css','/trace-quality.js','/trace-quality.css'].includes(url.pathname)) {
-      const filename = url.pathname === '/knowledge' ? 'knowledge.html' : url.pathname === '/consult' ? 'consult.html' : url.pathname === '/' ? 'index.html' : url.pathname === '/review' ? 'review.html' : url.pathname === '/ops' ? 'ops.html' : url.pathname.slice(1);
+    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/demo-login.js','/review','/review.js','/review.css'].includes(url.pathname)) {
+      const filename = url.pathname === '/review' ? 'review.html' : url.pathname==='/' ? 'index.html' : url.pathname.slice(1);
       try {
-        const content = await readFile(filename==='consult-policy.js' ?
-          new URL('../eval/acquisition/tcm/service.mjs',import.meta.url) : path.join(WEB_DIR,filename));
+        const content = await readFile(path.join(WEB_DIR,filename));
         res.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
         res.writeHead(200, { 'content-type': filename.endsWith('.js') ? 'text/javascript; charset=utf-8' : filename.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/html; charset=utf-8', 'cache-control': 'no-store' });
         return res.end(content);
@@ -585,36 +542,16 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       run('INSERT INTO tokens VALUES(?,?,?)', hash(token), user.id, Date.now() + 24 * 60 * 60 * 1000);
       return send(res, 200, { token, user: publicUser(user), mode: providerMode });
     }
-    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/admin/evals/video-play/')) {
-      res.setHeader('cache-control', 'no-store');
-      if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') fail(403, 'MEDIA_GRANT_ORIGIN');
-      const grant = url.pathname.slice('/admin/evals/video-play/'.length);
-      if (!/^[A-Za-z0-9_-]{43}$/.test(grant)) fail(404, 'MEDIA_GRANT_NOT_FOUND');
-      const digest = videoGrantDigest(grant);
-      const entry = videoGrants.get(digest);
-      if (!entry) fail(404, 'MEDIA_GRANT_NOT_FOUND');
-      if (entry.expiresAt <= Date.now()) { videoGrants.delete(digest); fail(410, 'MEDIA_GRANT_EXPIRED'); }
-      const issuer = q("SELECT u.id FROM users u JOIN tokens t ON t.user_id=u.id WHERE t.digest=? AND t.expires_ms>? AND u.role='admin'", entry.sessionDigest, Date.now());
-      if (!issuer || issuer.id !== entry.userId) { videoGrants.delete(digest); fail(401, 'UNAUTHENTICATED'); }
-      return serveRealVideoMedia(db, dataDir, entry.sha256, req.headers.range, res, req.method === 'HEAD');
-    }
     if (url.pathname === '/v1/traces' || url.pathname.startsWith('/api/v1/')) {
-      return send(res, 200, await core.handle(req, url, route));
+      const response = await core.handle(req, url, route);
+      if (response?.format === 'jsonl' && url.pathname.endsWith('/export')) {
+        res.writeHead(200, { 'content-type':'application/x-ndjson; charset=utf-8', 'cache-control':'no-store',
+          'content-disposition':'attachment; filename="dataset.jsonl"' });
+        return res.end(response.content);
+      }
+      return send(res, 200, response);
     }
     const user = authenticate(req);
-    const authDigest = hash(req.headers.authorization.slice(7));
-    const localStudio=studio && req.headers.host===new URL(appBaseUrl).host &&
-      (!req.headers.origin || req.headers.origin===appBaseUrl) && req.headers['sec-fetch-site']!=='cross-site';
-    if (studio && url.pathname.startsWith('/admin/tcm/')) {
-      requireAdmin(user);
-      if (!localStudio) fail(403,'TCM_LOCAL_ONLY');
-      try {
-        return send(res,200,await studio.handle(authDigest,route,req.method==='POST' ? await body(req) : {},user.id));
-      } catch(error) {
-        if(error.code==='TCM_GENERATION_FAILED' && error.trace) return send(res,502,{code:error.code,trace:error.trace});
-        throw error;
-      }
-    }
     if (url.pathname.startsWith('/reviews/')) {
       if (!['admin','reviewer'].includes(user.role)) fail(403,'REVIEWER_REQUIRED');
       if (route==='GET /reviews/queue') return send(res,200,blind.queue(user));
@@ -631,27 +568,6 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       const result=blind.sets(key);
       if (key) platform.audit(user.id,'independent_reviews_exported',{rubricSha256:key,count:result.records.length});
       return send(res,200,result);
-    }
-    if (route === 'POST /admin/evals/video-media/grants') {
-      requireAdmin(user);
-      const input = await body(req);
-      res.setHeader('cache-control', 'no-store');
-      return send(res, 201, issueVideoGrant(user, authDigest, input?.sha256));
-    }
-    if (req.method === 'PUT' && url.pathname.startsWith('/admin/evals/video-media/staging/')) {
-      requireAdmin(user);
-      if (videoImportActive) fail(409, 'MEDIA_IMPORT_BUSY');
-      if (videoUploadCount >= MAX_CONCURRENT_VIDEO_UPLOADS) fail(429, 'MEDIA_UPLOAD_BUSY');
-      videoUploadCount++;
-      const sha256 = url.pathname.slice('/admin/evals/video-media/staging/'.length);
-      try {
-        const staged = await stageRealVideoMedia(dataDir, req, sha256);
-        return send(res, 201, staged);
-      } finally { videoUploadCount--; }
-    }
-    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/admin/evals/video-media/')) {
-      requireAdmin(user);
-      return serveRealVideoMedia(db, dataDir, url.pathname.slice('/admin/evals/video-media/'.length), req.headers.range, res, req.method === 'HEAD');
     }
     if (route === 'POST /admin/eval-trials') {
       requireAdmin(user);
@@ -683,7 +599,7 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       return send(res, 200, { deleted: true });
     }
     if (route === 'GET /auth/me') return send(res, 200, { user: publicUser(user) });
-    if (route === 'POST /auth/logout') {studio?.forget(authDigest);const digest=hash(req.headers.authorization.slice(7));run('DELETE FROM tokens WHERE digest=?',digest);for(const listeners of streams.values())for(const stream of listeners)if(stream.authDigest===digest)stream.destroy(); return send(res, 200, { revoked: true }); }
+    if (route === 'POST /auth/logout') {const digest=hash(req.headers.authorization.slice(7));run('DELETE FROM tokens WHERE digest=?',digest);for(const listeners of streams.values())for(const stream of listeners)if(stream.authDigest===digest)stream.destroy(); return send(res, 200, { revoked: true }); }
     if (route === 'GET /workbench') return send(res,200,platform.workbench(user.id,publicUser(user),active.size));
     if (route === 'GET /traces') return send(res,200,{traces:platform.traces(ownedSession(user,url.searchParams.get('threadId'))),source:providerMode==='replay'?'protocol-fixture':providerMode==='external'?'observed-external-agent':'observed-native-execution'});
     if (route === 'GET /usage') {
@@ -849,21 +765,6 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       });
       return send(res, 200, { queued: input.rating === 'down' });
     }
-    if (url.pathname.startsWith('/admin/ops/')) {
-      requireAdmin(user);
-      if (route === 'GET /admin/ops/overview') {
-        return send(res, 200, { ...releases.overview(), ...operationsData(db, user, url.searchParams.get('run')), ...(studio ? {knowledge:true} : {}), mode: providerMode });
-      }
-      if (route === 'GET /admin/ops/comparisons') return send(res, 200, platform.redactor.object(comparisonIndex(db,user)));
-      if (route === 'GET /admin/ops/traces') return send(res, 200, platform.redactor.object(traceIndex(db,user,url.searchParams.get('view')==='quality')));
-      if (route === 'GET /admin/ops/trace') {
-        const detail = operationTrace(db, platform, user, url.searchParams.get('id'),localStudio && studio.excerpt);
-        if (!detail) fail(404, 'TRACE_NOT_FOUND');
-        return send(res, 200, platform.redactor.object(detail));
-      }
-      if (route === 'POST /admin/ops/release') return send(res, 200, releases.change(user, await body(req)));
-      if (route === 'POST /admin/ops/incident') return send(res, 200, releases.incident(user, await body(req)));
-    }
     if (route === 'GET /admin/rollout') {
       requireAdmin(user);
       return send(res, 200, { ...rollout.policy(), gated: rollout.live, versions: rollout.versions(), guardrails: rollout.guardrailReport(), cohort: rollout.cohortSummary(), shadow: rollout.shadowSummary() });
@@ -881,40 +782,6 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
     }
     if (route === 'GET /admin/ab-metrics') { requireAdmin(user); return send(res, 200, rollout.abMetrics()); }
     if (route === 'POST /admin/ab-metrics/simulate') { requireAdmin(user); return send(res, 200, rollout.simulate(await body(req))); }
-    if (route === 'POST /admin/acquisition/revisions') {
-      requireAdmin(user);
-      const input = await body(req,false,MAX_IMPORT_BYTES);
-      const result = transaction(() => {
-        const receipt = importRevision(db,input,user.id);
-        if (!receipt.duplicate) platform.audit(user.id,'acquisition_revision_received',{thread:receipt.thread,passed:receipt.passed});
-        return receipt;
-      });
-      return send(res,result.duplicate ? 200 : 201,result);
-    }
-    if (route === 'POST /admin/acquisition/diagnostics') {
-      requireAdmin(user);
-      const input = await body(req,false,MAX_IMPORT_BYTES);
-      const result = transaction(() => {
-        const receipt = importDiagnostics(db,input,user.id,platform.redactor);
-        if (receipt.added) platform.audit(user.id,'acquisition_diagnostics_received',receipt);
-        return receipt;
-      });
-      return send(res,result.added ? 201 : 200,result);
-    }
-    if (route === 'POST /admin/acquisition/runs') {
-      requireAdmin(user);
-      const raw = await body(req,true,MAX_IMPORT_BYTES);
-      const receipt = transaction(() => {
-        const result = importAcquisition(db,raw,user.id,policy,platform.redactor,studio?.verifySearch);
-        if (!result.duplicate) platform.audit(user.id,'acquisition_imported',{runId:result.runId,sha256:result.sha256});
-        return result;
-      });
-      return send(res,receipt.duplicate ? 200 : 201,receipt);
-    }
-    if (route.startsWith('GET /admin/acquisition/runs/')) {
-      requireAdmin(user);
-      return send(res,200,acquisitionReceipt(db,url.pathname.slice('/admin/acquisition/runs/'.length),user.id));
-    }
     if (route === 'GET /admin/queue') {
       requireAdmin(user);
       const items = all('SELECT * FROM triage ORDER BY created_ms,rowid').map(formatTriageItem);
@@ -941,7 +808,7 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       const targetDataset=input.targetDataset === undefined ? 'regression' : input.targetDataset;
       if(!['regression','calibration'].includes(targetDataset))fail(400,'INVALID_DATASET_TARGET');
       const reviewMode=input.mode || 'convergent';
-      if(!['blind','convergent'].includes(reviewMode) || (reviewMode==='blind' && input.primaryFailure) || (input.primaryFailure!==undefined && !/^F[1-5]$/.test(input.primaryFailure)))fail(400,'INVALID_REVIEW_MODE');
+      if(!['blind','convergent'].includes(reviewMode) || (reviewMode==='blind' && input.primaryFailure) || (input.primaryFailure!==undefined && !activeFailure(db,input.primaryFailure)))fail(400,'INVALID_REVIEW_MODE');
       if(input.mode==='convergent' && input.verdict===0 && !input.primaryFailure)fail(400,'PRIMARY_FAILURE_REQUIRED');
       if(input.secondaryTags!==undefined && (!Array.isArray(input.secondaryTags) || input.secondaryTags.length>10 || input.secondaryTags.some(tag=>typeof tag!=='string' || tag.length>80)))fail(400,'INVALID_SECONDARY_TAGS');
       if(input.addedNewCategory!==undefined && typeof input.addedNewCategory!=='boolean')fail(400,'INVALID_REQUEST','addedNewCategory must be boolean.');
@@ -961,15 +828,14 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       const sourceTurn=q('SELECT * FROM turns WHERE trace_id=? AND owner_id=?',item.trace_id,item.owner_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
       const sourceTurnResult = parse(sourceTurn?.result_json, {});
       const comparisonContext = item.source_bucket === 'comparison_review' ? getComparisonTriageContext(db, item) : null;
-      const acquisition = acquisitionContext(db, item);
-      const capturedInput = acquisition ? {text:acquisition.input,revision:'',attachments:[]} : sourceTurnResult.input || (task ? { text: task.prompt, revision: task.revision, attachments: parse(task.attachments_json, []) } : { text: comparisonContext?.prompt || comparisonContext?.caseTitle || item.task_id, revision: '', attachments: [] });
+      const capturedInput = sourceTurnResult.input || (task ? { text: task.prompt, revision: task.revision, attachments: parse(task.attachments_json, []) } : { text: comparisonContext?.prompt || comparisonContext?.caseTitle || item.task_id, revision: '', attachments: [] });
       const createdAt = Date.now();
       const reviewedCase = { id: `${targetDataset}-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
         sourceBucket: item.source_bucket, ...(item.sampling_json ? { sampling: parse(item.sampling_json) } : {}),
-        candidateOutput: acquisition?.output || sourceTurnResult.reply || sourceTurnResult.rejectedOutput || comparisonContext?.candidateOutput || comparisonContext?.baselineOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date(createdAt).toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review, ...slices,
+        candidateOutput: sourceTurnResult.reply || sourceTurnResult.rejectedOutput || comparisonContext?.candidateOutput || comparisonContext?.baselineOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date(createdAt).toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review, ...slices,
         ...(reviewMode === 'convergent' ? { addedNewCategory, modifiedCategoryBoundary } : {}),
-        tddStatus: 'unverified', annotatorId:user.id, input: capturedInput, createdAt, evidence: acquisition?.source || (providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':providerMode==='external'?'authenticated-annotation-on-external-agent':'authenticated-annotation-on-live-model'),
-        ...(acquisition ? {acquisition:{runId:acquisition.runId,leadId:acquisition.leadId,traceId:item.trace_id}} : {}) };
+        tddStatus: 'unverified', annotatorId:user.id, input: capturedInput, createdAt, evidence: (providerMode==='replay'?'authenticated-annotation-on-protocol-fixture':providerMode==='external'?'authenticated-annotation-on-external-agent':'authenticated-annotation-on-live-model'),
+      };
       transaction(() => {
         run('INSERT INTO cases(id,queue_id,content_hash,case_json,tdd_status) VALUES(?,?,?,?,?)', reviewedCase.id, item.id, contentHash, json(reviewedCase), 'unverified');
         run("UPDATE triage SET status='annotated',updated_ms=? WHERE id=?", createdAt, item.id);
@@ -1010,16 +876,12 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       const task=q('SELECT * FROM tasks WHERE owner_id=? AND id=?',item.owner_id,item.task_id);
       const turn=q('SELECT * FROM turns WHERE trace_id=? AND owner_id=?',item.trace_id,item.owner_id) || q('SELECT * FROM turns WHERE owner_id=? AND task_id=? AND step_index=? ORDER BY created_ms DESC,rowid DESC LIMIT 1', item.owner_id, item.task_id, item.step_index);
       const turnResult = parse(turn?.result_json, {});
-      const acquisition = acquisitionContext(db,item);
       const detail = formatTriageItem(item);
       const respond = data => {
         if (isBlindView(url)) return send(res,200,{item:platform.redactor.object(blindMaterial({...detail,...data}))});
-        const diagnostics = acquisition ? diagnosticEvidence(db,item.task_id) : undefined;
-        const attribution = traceAttribution(detail,{acquisition,diagnostics,snapshot:data.snapshot});
-        return send(res,200,{item:platform.redactor.object({...detail,...data,diagnostics,attribution})});
+        const attribution = traceAttribution(detail,{snapshot:data.snapshot});
+        return send(res,200,{item:platform.redactor.object({...detail,...data,attribution})});
       };
-      if (acquisition) return respond({input:{text:acquisition.input,revision:'',attachments:[]},
-        output:acquisition.output,source:acquisition.source,snapshot:null,acquisition,agentStability:agentStability(db,item.task_id)});
       const adoption = turnResult.artifacts?.length && q(
         'SELECT distance AS editDistance,method AS editDistanceMethod FROM artifact_adoptions WHERE owner_id=? AND task_id=? AND path=?',
         item.owner_id, item.task_id, turnResult.artifacts[0].path);
@@ -1062,8 +924,7 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
         || (typeof seed === 'string' && seed.trim().length > 0 && seed.length <= 128);
       if (!validSeed) fail(400, 'INVALID_REQUEST', 'seed must be a safe integer or nonempty string up to 128 characters.');
       const sampled = transaction(() => {
-        const result = input.acquisitionRunId === undefined ? sampleGreenBaseline(db, { count, seed })
-          : sampleAcquisition(db,string(input.acquisitionRunId,'acquisitionRunId',128),user.id,{count,seed});
+        const result = sampleGreenBaseline(db, { count, seed });
         platform.audit(user.id, 'green_baseline_sampled', { count, seed: String(seed), sampledCount: result.sampledCount, alreadyQueuedCount: result.alreadyQueuedCount });
         return result;
       });
@@ -1138,7 +999,6 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
     if(route==='POST /admin/evals'){requireAdmin(user);const input=await body(req);if(!evaluationJobs)fail(409,'EVALUATION_DRIVER_NOT_CONFIGURED');const result=await evaluationJobs.start(input.stage);platform.audit(user.id,'evaluation_started',{id:result.id,stage:input.stage});return send(res,202,{...result,run:result.run || result});}
     if (route === 'GET /admin/evals/runs') {
       requireAdmin(user);
-      if (hasUnrevealedBlindVideoReview(db, user, authDigest)) fail(423, 'BLIND_REVIEW_ACTIVE');
       const rawLimit = url.searchParams.get('limit');
       const limit = rawLimit !== null && rawLimit !== '' ? Number(rawLimit) : 100;
       if (!Number.isSafeInteger(limit) || limit < 1) fail(400, 'INVALID_REQUEST', 'limit must be a positive integer.');
@@ -1151,19 +1011,17 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
     if (route === 'POST /admin/evals/runs/import') {
       requireAdmin(user);
       const input = await body(req, false, MAX_IMPORT_BYTES);
-      if (input?.schemaVersion === 'real-video-run/v1') {
-        return send(res, 201, await importVideo(input, user));
-      }
-      return send(res, 201, importEvalRuns(db, platform, user, input));
-    }
-    if (route === 'POST /admin/evals/video-runs/import') {
-      requireAdmin(user);
-      const input = await body(req, false, MAX_IMPORT_BYTES);
-      return send(res, 201, await importVideo(input, user));
+      const saved=transaction(()=>{
+        const receipt=importEvalRuns(db,platform,user,input);
+        for (const id of [receipt.runId,receipt.baselineRunId,receipt.candidateRunId].filter(Boolean)) {
+          importLegacyRun(db,q('SELECT * FROM eval_run_records WHERE id=?',id),core.redactor);
+        }
+        return receipt;
+      });
+      return send(res,201,saved);
     }
     if (route === 'GET /admin/evals/compare') {
       requireAdmin(user);
-      if (hasUnrevealedBlindVideoReview(db, user, authDigest)) fail(423, 'BLIND_REVIEW_ACTIVE');
       return send(res, 200, compareRuns(db, {
         baselineRunId: url.searchParams.get('baselineRunId'),
         candidateRunId: url.searchParams.get('candidateRunId'),
@@ -1173,7 +1031,6 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
     }
     if (route === 'GET /admin/evals/compare/case') {
       requireAdmin(user);
-      if (hasUnrevealedBlindVideoReview(db, user, authDigest)) fail(423, 'BLIND_REVIEW_ACTIVE');
       return send(res, 200, getComparisonCaseDetail(db, {
         baselineRunId: url.searchParams.get('baselineRunId'),
         candidateRunId: url.searchParams.get('candidateRunId'),
@@ -1181,37 +1038,8 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
         reviewerId: user.id,
       }));
     }
-    if (route === 'POST /admin/evals/compare/video-score') {
-      requireAdmin(user);
-      if (hasUnrevealedBlindVideoReview(db, user, authDigest)) fail(423, 'BLIND_REVIEW_ACTIVE');
-      return send(res, 200, { score: saveComparisonVideoScore(db, user, await body(req)) });
-    }
-    if (route === 'POST /admin/evals/compare/blind/start') {
-      requireAdmin(user);
-      const reviewId = startBlindVideoReview(db, user, authDigest, await body(req));
-      res.setHeader('cache-control', 'no-store');
-      return send(res, 201, { reviewId });
-    }
-    if (req.method === 'GET' && url.pathname.startsWith('/admin/evals/compare/blind/')) {
-      requireAdmin(user);
-      const reviewId = url.pathname.slice('/admin/evals/compare/blind/'.length);
-      res.setHeader('cache-control', 'no-store');
-      return send(res, 200, getBlindVideoReview(db, user, authDigest, reviewId,
-        (sha256) => issueVideoGrant(user, authDigest, sha256)));
-    }
-    if (route === 'POST /admin/evals/compare/blind/score') {
-      requireAdmin(user);
-      res.setHeader('cache-control', 'no-store');
-      return send(res, 200, saveBlindVideoScore(db, user, authDigest, await body(req)));
-    }
-    if (route === 'POST /admin/evals/compare/blind/reveal') {
-      requireAdmin(user);
-      res.setHeader('cache-control', 'no-store');
-      return send(res, 200, revealBlindVideoReview(db, user, authDigest, (await body(req))?.reviewId));
-    }
     if (route === 'POST /admin/evals/compare/review') {
       requireAdmin(user);
-      if (hasUnrevealedBlindVideoReview(db, user, authDigest)) fail(423, 'BLIND_REVIEW_ACTIVE');
       const input = await body(req);
       const saved = saveComparisonReview(db, platform, user, input);
       const { created, ...payload } = saved;
@@ -1239,10 +1067,8 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
       fail(403,'PARENT_TOOL_UNAVAILABLE');},
     async proposeTask(context,input){if(closing || context.signal?.aborted)fail(409,'TASK_CANCELLED');const user=q('SELECT * FROM users WHERE id=?',context.ownerId);if(!user)fail(403,'PROPOSAL_PERMISSION_DENIED');const source=ownedTask(user,{threadId:context.threadId,taskId:context.taskId});return proposeFor(user,source,input,{fromModel:true,signal:context.signal});},
     async listen(port = 0, host = '127.0.0.1') {
-      if (studio && !['127.0.0.1','localhost','::1'].includes(host)) throw new Error('TCM_LOCAL_ONLY');
       if (closing || server.listening) throw new Error('Application is closed or already listening');
       await platform.ready();
-      await reconcileRealVideoMedia(db, dataDir);
       await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, () => { server.off('error', reject); resolve(); }); });
       const address = server.address(); appBaseUrl = `http://${host.includes(':') ? `[${host}]` : host}:${address.port}`;
       checkSafety();
@@ -1264,6 +1090,7 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
         try {
           for (const listeners of streams.values()) for (const res of listeners) res.destroy();
           for (const entry of active.values()) entry.controller.abort();
+          await core.close();
           const networkClosed = server.listening ? new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }) : Promise.resolve();
           try { await provider.close?.(); } catch (error) { failure = error; }
           await Promise.allSettled([...active.values()].map((entry) => entry.promise));
@@ -1274,7 +1101,7 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
         // A failed journal update must still stop all service timers and drains.
         try {
           previews.clear();
-          const cleanup = await Promise.allSettled([() => studio?.close(), () => rollout.close(), () => evaluationJobs?.close?.(), () => platform.close()].map(close => Promise.resolve().then(close)));
+          const cleanup = await Promise.allSettled([() => rollout.close(), () => evaluationJobs?.close?.(), () => platform.close()].map(close => Promise.resolve().then(close)));
           failure ||= cleanup.find(result => result.status === 'rejected')?.reason;
           try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch (error) { failure ||= error; }
         } finally {

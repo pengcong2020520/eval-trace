@@ -1,6 +1,6 @@
 # Commands
 
-Run these commands from the repository root with Node.js 24 or later to launch local replay, export verified review datasets, run native protocol checks, evaluate or optimize agents, and execute acquisition campaigns. Evaluation and export outputs default to ignored `artifacts/`.
+Run these commands from the repository root with Node.js 24 or later to launch local replay, export verified review datasets, run native protocol checks, and evaluate or optimize agents. Evaluation and export outputs default to ignored `artifacts/`.
 
 | Command | Result |
 | --- | --- |
@@ -61,6 +61,8 @@ Run `node --test tests/native.integration.test.mjs tests/observability.test.mjs 
 
 ## Evaluation scripts
 
+To see results in a running local console, pass the same data directory the server uses. Try `npm run eval:offline -- --save-db .data` for a key-free replay. The offline suite, runner, compare, pack upgrade, optimizer and calibrator accept `--save-db <directory>`. Each trial gets a [trace](evaluation-api.md). The optimizer stores the two holdout arms. Calibration saves a separate report. Omitting the flag keeps the file-only workflow.
+
 | Script | Flags | Result |
 | --- | --- | --- |
 | `app/scripts/eval-example.mjs` | None | Key-free workflow and fixture arithmetic |
@@ -75,10 +77,6 @@ Run `node --test tests/native.integration.test.mjs tests/observability.test.mjs 
 | `app/scripts/eval-pareto.mjs` | `--input`, `--mode`, `--calibration`, `--candidate-id`, `--baseline-id`, `--report` | Accuracy/cost frontier |
 | `app/scripts/eval-security.mjs` | `--mode`, `--timeout-ms`, `--report` | Boundary or live redteam |
 | `app/scripts/eval-l3.mjs` | `--dataset`, `--report` | Native pass^3 gate |
-| `npm run eval:acquisition:tcm --` | `--seed`, `--knowledge`, `--output`, `--p0-url` | [Simulated Pi consultation](acquisition-campaign.md) requires a library via `--knowledge` or `APP_TCM_LIBRARY`. Supports optional P0 import. |
-| `npm run eval:acquisition:campaign --` | `--runtime`, `--harness-root`, `--agent-package`, `--seed`, `--output`, `--model`, `--p0-url` | HTTP platform collection, durable multi-user queue, a native or direct model run and sandbox receipts |
-| `npm run eval:acquisition:review --` | Run JSON path | Eight complete customer journeys derived from actual artifacts |
-| `app/eval/acquisition/diagnose.mjs` | Run JSON path, `--rubric`, `--follow`, `--resume`, `--model`, `--p0-url` | Diagnostic-only semantic review; existing results and interrupted attempts remain traceable |
 
 Evaluation modes are `fixture` and `live`. Security modes are `boundary` and `live`. Missing required live provenance fails before a success receipt. Reports default to ignored `artifacts/`.
 
@@ -141,7 +139,7 @@ Use `--repeats 2` with `eval:calibrate` to test repeatability on fresh binary ju
 Without `--timeout-ms`, `EVAL_TRIAL_TIMEOUT_MS` sets the whole trial budget. Otherwise an external run with `EXTERNAL_AGENT_TIMEOUT_MS` derives one from workflow steps and revision rounds, and other runs use 180,000 ms.
 
 > [!IMPORTANT]
-> When an external adapter declares `usage.source: "replay-fixture"`, comparison reports and saved runs retain `replay-fixture` provenance, and reports set `syntheticEvidence: true`. This labels deterministic replay evidence and never represents real-model or real-video evidence.
+> When an external adapter declares `usage.source: "replay-fixture"`, comparison reports and saved runs retain `replay-fixture` provenance, and reports set `syntheticEvidence: true`. This labels deterministic replay evidence and never represents live model evidence.
 
 The 4D Pareto calculation follows the same rules for all providers. See the [short video growth pack](../../examples/short-video-growth/README.md) for a deterministic four-role example.
 
@@ -150,18 +148,3 @@ The 4D Pareto calculation follows the same rules for all providers. See the [sho
 - `node scripts/prepare-observability.mjs` verifies the optional external queue.
 - `node --env-file=.env scripts/langfuse-v4-smoke.mjs --resume` resumes a synthetic Langfuse acceptance run from its sanitized checkpoint. `--resume` belongs to this script. Its remote endpoint must be configured independently.
 - `node --env-file=.env app/scripts/eval-security.mjs --mode live --timeout-ms 480000` is the opt-in live security example. It exercises generated attack cases rather than reviewed business gold.
-
-## Acquisition campaigns
-
-The acquisition campaign runs real models against simulated platforms and users. See [multi-user acquisition](acquisition-campaign.md) for the runnable path, retry instructions, and evidence boundaries.
-
-| Flag | Behavior |
-| --- | --- |
-| `--agent-package` | Selects another package implementing the same sandbox contract (default versioned under `app/eval/acquisition/subject/`) |
-| `--runtime` | `native` (default) runs the full tool loop. `direct` requests a structured decision from the free OpenCode model and stores the artifact locally. The two paths have different runtime identities |
-| `--harness-root` | Required for native runs only |
-| `--seed` | Selects deterministic platform post order |
-| `--output` | Must name a new directory |
-| `--p0-url` | Submits completed journeys to the review service. Without this flag it writes only local evidence |
-| `--model subq-savant-1.4-free` | Requires the zero-price route (accepted by both the campaign and the diagnostic reviewer) |
-| `--model deepseek-v4.1-flash` | Selects the default model (accepted by both the campaign and the diagnostic reviewer) |
