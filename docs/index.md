@@ -23,6 +23,7 @@ Pick the page that matches your current task. Start with the [README](../README.
 - [Loopback Tap](adr/0002-loopback-tap-and-ephemeral-token.md)
 - [Review boundary](adr/0003-hitl-span-cut-and-late-hydration.md)
 - [User-cluster math](adr/0005-cluster-permutation-for-ab-adoption.md)
+- [Generic evaluation core and unified console](adr/0006-generic-core-and-react-ui.md)
 
 ## Evaluation playbook
 
