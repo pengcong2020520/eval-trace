@@ -246,6 +246,5 @@ async function enter(credentials) {
   } catch(e) { $('notice').textContent=e.message; }
 }
 $('login').onsubmit=e=>{e.preventDefault();enter(Object.fromEntries(new FormData(e.target)));};
-$('demo').onclick=()=>enter({username:'admin',password:'local-demo'});
-request('/health').then(data=>{$('demo').hidden=data.authMode!=='demo';}).catch(()=>{});
+request('/health').then(data=>configureDemoLogin(data.authMode,enter)).catch(()=>{});
 if (token) enter();

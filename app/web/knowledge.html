@@ -7,6 +7,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/knowledge.css">
   <link rel="stylesheet" href="/pi-trace.css">
+  <script defer src="/demo-login.js"></script>
   <script defer src="/pi-trace.js"></script>
   <script type="module" src="/knowledge.js"></script>
 </head>
@@ -17,7 +18,7 @@
 <section id="gate">
   <small>本机专用</small><h1>打开你的资料库</h1>
   <p>仅管理员可查阅原文和试聊。请用虚构情境，勿填写真实身份、联系方式或病历。</p>
-  <form id="login"><label>管理员<input name="username" value="admin" required autocomplete="username"></label>
+  <form id="login"><label>管理员<input name="username" required autocomplete="username"></label>
   <label>密码<input name="password" type="password" required autocomplete="current-password"></label>
   <button class="primary">登录</button><button type="button" id="demo" hidden>使用本机演示账号</button></form>
   <p role="alert" id="notice"></p>

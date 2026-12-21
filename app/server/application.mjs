@@ -558,7 +558,7 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
     }
     if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true, ...(studio ? {knowledge:true} : {}) } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
-    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/review','/review.js','/review.css',...(studio ? ['/knowledge','/knowledge.js','/knowledge.css'] : []),'/consult','/consult.js','/consult.css','/consult-policy.js','/ops','/ops.js','/ops-traces.js','/ops.css','/pi-trace.js','/pi-trace.css'].includes(url.pathname)) {
+    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/demo-login.js','/review','/review.js','/review.css',...(studio ? ['/knowledge','/knowledge.js','/knowledge.css'] : []),'/consult','/consult.js','/consult.css','/consult-policy.js','/ops','/ops.js','/ops-traces.js','/ops.css','/pi-trace.js','/pi-trace.css'].includes(url.pathname)) {
       const filename = url.pathname === '/knowledge' ? 'knowledge.html' : url.pathname === '/consult' ? 'consult.html' : url.pathname === '/' ? 'index.html' : url.pathname === '/review' ? 'review.html' : url.pathname === '/ops' ? 'ops.html' : url.pathname.slice(1);
       try {
         const content = await readFile(filename==='consult-policy.js' ?

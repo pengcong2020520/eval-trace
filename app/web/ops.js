@@ -89,6 +89,7 @@ function reset() {
   $('detail').close();
   $('content').replaceChildren();
   $('traceBody').replaceChildren();
+  $('login').reset();
   $('nav').hidden = $('account').hidden = $('board').hidden = true;
   $('auth').hidden = false;
 }
@@ -548,7 +549,6 @@ $('login').onsubmit = event => {
   event.preventDefault();
   run(() => login({ username: $('username').value, password: $('password').value }));
 };
-$('demo').onclick = () => run(() => login({ username: 'admin', password: 'local-demo' }));
 $('logout').onclick = () => run(async () => { try { await request('/auth/logout', {}); } finally { reset(); } });
 $('refresh').onclick = () => run(refresh);
 window.addEventListener('hashchange', render);
@@ -558,7 +558,7 @@ setInterval(() => {
 }, 60000);
 run(async () => {
   const health = await request('/health');
-  $('demo').hidden = health.authMode !== 'demo' || !['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+  configureDemoLogin(health.authMode, credentials => run(() => login(credentials)));
   if (token) await enter();
   else $('auth').hidden = false;
 });

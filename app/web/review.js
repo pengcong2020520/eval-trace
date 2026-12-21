@@ -321,11 +321,10 @@ async function login(details) {
   await enter();
 }
 $('login').onsubmit=e=>{e.preventDefault();act(()=>login(Object.fromEntries(new FormData(e.target))));};
-$('demo').onclick=()=>act(()=>login({username:'admin',password:'local-demo'}));
 $('logout').onclick=()=>act(async()=>{await save();await request('/auth/logout',{});reset();});
 act(async()=>{
   const info=await request('/health');
-  $('demo').hidden=info.authMode!=='demo' || !['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+  configureDemoLogin(info.authMode,credentials=>act(()=>login(credentials)));
   $('start').hidden=false;
   if (token) await enter();
 });
