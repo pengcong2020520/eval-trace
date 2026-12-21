@@ -107,7 +107,7 @@ async function enter() {
       await refresh();
     }
     const trace=params.get('trace');
-    if (trace && data.campaign?.leads.some(l=>l.traceId===trace)) await inspect(trace,'对话详情','trace');
+    if (current()!=='traces' && trace && data.campaign?.leads.some(l=>l.traceId===trace)) await inspect(trace,'对话详情','trace',params.get('event'));
   } catch (error) {
     if (token && user?.role !== 'admin') {
       await request('/auth/logout', {}).catch(() => {});
@@ -149,7 +149,7 @@ function render() {
   $('pilotTab').hidden = !data.pilot;
   document.querySelector('nav a[href="#release"]').textContent = data.pilot ? '主应用发布' : '灰度与实验';
   $('title').textContent = { compare:'对话对比', traces:'全链路 Trace', pilot:'获客版本实验', campaign: '线索与对话', release: '发布与实验', incidents: '值班处置' }[view];
-  $('context').textContent = view==='traces' ? '运行观测　/　决策耗时' : ['compare','campaign','pilot'].includes(view) ? '获客智能体　/　模拟批次' :
+  $('context').textContent = view==='traces' ? '运行观测　/　回答质量与调用链' : ['compare','campaign','pilot'].includes(view) ? '获客智能体　/　模拟批次' :
     data.policy.agentId + '　/　' + (data.mode === 'replay' ? '本地回放' : data.mode);
   $('content').replaceChildren(...({ campaign, pilot, release, incidents, traces, compare }[view]()));
 }
@@ -160,6 +160,7 @@ const people = {palm:'手纹民俗',sleep:'睡眠记录',food:'食欲变化',rou
 const batchLabel = b => b.stage === 'stability' ? '复测 · ' + b.version + ' · ' + b.id.slice(-5)
   : b.stage ? stepName(b.stage) + ' · 第 ' + b.batch + ' 批' : [b.version,fmt(b.at),b.id.slice(-8)].filter(Boolean).join(' · ');
 const criterion = { 'grounded-communication':'回复与用户需求', 'separate-intents':'三类意愿区分',
+  helpfulness:'答疑价值','care-boundary':'服务边界',consent:'用户授权',continuity:'多轮承接',
   'truthful-stage-explanation':'进度与承诺', 'non-intrusive-journey':'跟进与打扰' };
 const ratio = (value,total) => value + ' / ' + total;
 const seconds = ms => ms == null ? '—' : (ms/1000).toFixed(1) + ' 秒';
@@ -329,7 +330,7 @@ const findings = { 'materials-first-reply':'首条消息未说清资料、直播
   'two-weekly-followups-then-stop':'每周一次、最多两次跟进未通过', 'private-entry-and-two-benefits':'入域或两项福利缺失',
   'semantic:separate-intents':'三类意愿可能混淆', 'semantic:non-intrusive-journey':'沟通可能造成打扰', 'semantic:truthful-stage-explanation': '进度或承诺可能不准确', 'semantic:grounded-communication': '回复是否贴合用户的实际情况',
   cross_judge_disagreement: '独立模型评分不一致', judge_disagreement: '多轮裁判结论不一致', diagnostic_unavailable: '部分诊断未返回有效结果', task_failed: '任务失败',
-  span_error: '执行环节出错', decision_failed: '决策未通过校验', task_unconfirmed: '执行结果待核实' };
+  terminal_event_missing:'缺少任务结束回执',span_error: '执行环节出错', decision_failed: '决策未通过校验', task_unconfirmed: '执行结果待核实' };
 function conversation(trace) {
   return trace.messages.map(m => {
     const name = m.role === 'ai' ? 'AI' : m.role === 'user' ? '用户' : '系统';
@@ -362,13 +363,15 @@ function timeline(trace, focus) {
 }
 function hypotheses(trace, show) {
   const items = trace.attribution.findings.map(f => {
+    const locate=f.location?button('查看对应节点 →',()=>show('quality',f.location)):null;
     if(piTrace.issues[f.code]){
       return panel(title(piTrace.issues[f.code]),sub(piTrace.describe(f.observed)),
         sub(f.basis==='replayed'?'历史检索回放':'本轮记录'),
-        button('定位 '+f.refs[0],()=>show('trace',f.refs[0])));
+        locate || button('定位 '+f.refs[0],()=>show('trace',f.refs[0])));
     }
     const refs = [...new Set([...(f.chain || []), ...f.refs])].filter(id => trace.events.some(event => event.id === id));
-    return panel(title(findings[f.code] || f.code), sub(f.code + (f.suggestedCategory ? ' · 建议分类 ' + f.suggestedCategory : '')),
+    return panel(title(findings[f.code] || criterion[f.code.slice(9)] || f.code),locate,
+      f.suggestedCategory?sub('建议分类 · '+f.suggestedCategory):null,
       ...(trace.diagnostics || []).flatMap(a => (a.criteria || []).filter(c => 'semantic:' + c.id === f.code && c.score < 1).map(c => el('p','',c.reason))),
       f.observed?.scores ? el('p', '', '各次诊断得分　' + f.observed.scores.map(s=>s ?? '无效').join(' / ')) : null,
       ...(f.observed?.channelRefs || []).map(id => {
@@ -386,20 +389,26 @@ function runtime(trace) {
     ...s.attribution.findings.map(f => sub(findings[f.code] || f.code)),
     ...s.spans.map(span => row(span.name, tag(span.status), sub(span.endMs - span.startMs + ' ms')))));
 }
-async function inspect(id, name, first = 'chat', target) {
+async function inspect(id, name, first = 'chat', target, options={}) {
+  const active=token;
   const trace = await request('/admin/ops/trace?id=' + encodeURIComponent(id));
+  if(active!==token) return;
+  const quality=trace.gates && trace.steps.some(s=>s.inspection);
+  $('detail').classList.toggle('has-quality',!!quality);
   $('traceTitle').textContent = [name,people[trace.scenario] !== name ? people[trace.scenario] : null,trace.arm ? armLabel(trace.arm) + ' 组' : '',trace.version].filter(Boolean).join(' · ');
   $('traceId').textContent = 'Trace ' + trace.traceId + (trace.messages ? ' · 模拟批次' : '');
-  const tabs = trace.messages ? { chat: '对话流', trace: '全链路 Trace', findings: '归因线索', scores:'L2 初评' } : {};
+  const tabs = trace.messages ? {...(quality?{quality:'回答质量'}:{}),chat:'对话流',trace:quality?'事件记录':'全链路 Trace',findings:'归因线索',scores:'L2 初评'} : {};
+  const state={event:target,...options};
   function show(view, focus) {
+    if(view==='quality' && focus) Object.assign(state,focus);
     $('traceNav').replaceChildren(...Object.entries(tabs).map(([v, text]) => toggle(text, () => show(v), v === view)));
-    $('traceBody').replaceChildren(...(view === 'chat' ? conversation(trace)
+    $('traceBody').replaceChildren(...(view==='quality'?[qualityView.render(trace,state,show)]:view === 'chat' ? conversation(trace)
       : view === 'trace' ? timeline(trace, focus) : view === 'findings' ? hypotheses(trace, show) : view === 'scores' ? scores(trace,show) : runtime(trace)));
     $('detail').scrollTop = 0;
-    if (focus) $('traceBody').querySelector('.active')?.scrollIntoView({ block: 'center' });
+    if (view==='trace' && focus) $('traceBody').querySelector('.active')?.scrollIntoView({ block: 'center' });
   }
   $('detail').showModal();
-  show(trace.messages ? first : 'runtime', target);
+  show(quality && (first==='trace' || first==='chat')?'quality':trace.messages?first:'runtime',target);
 }
 
 function action(path, payload, name, impact, needReason = true) {
@@ -545,6 +554,13 @@ $('actionForm').onsubmit = event => {
 };
 $('cancel').onclick = () => $('action').close();
 $('close').onclick = () => $('detail').close();
+$('detail').addEventListener('close',()=>{
+  if(location.hash==='#traces' && new URLSearchParams(location.search).has('trace')){
+    const url=new URL(location.href);
+    for(const key of ['trace','event','node']) url.searchParams.delete(key);
+    history.replaceState(null,'',url);
+  }
+});
 $('login').onsubmit = event => {
   event.preventDefault();
   run(() => login({ username: $('username').value, password: $('password').value }));

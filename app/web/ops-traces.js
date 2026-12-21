@@ -37,7 +37,7 @@ function traces() {
   const root = div('trace-index',panel(sub('读取最近的决策记录…')));
   const active = token;
   run(async()=>{
-    const result = await request('/admin/ops/traces');
+    const result = await request('/admin/ops/traces?view=quality');
     if (token!==active || !root.isConnected) return;
     if (!result.rows.length) {
       root.replaceChildren(panel(title('还没有 Trace'),sub('导入一批获客模拟，或在主应用完成一次任务后刷新。')));
@@ -45,7 +45,7 @@ function traces() {
     }
     const search = el('input');
     search.type = 'search';
-    search.placeholder = '搜索 Trace、线索或批次 ID';
+    search.placeholder = '搜索对话、检索词、Trace 或节点 ID';
     search.setAttribute('aria-label',search.placeholder);
     const list = div('');
     let page = 0;
@@ -60,11 +60,20 @@ function traces() {
     const source = select('全部平台',Object.entries({...channels,runtime:'主应用'}));
     const versions = [...new Set(result.rows.map(r=>r.version).filter(Boolean))].sort();
     const version = select('全部版本',versions.map(v=>[v,v]));
+    const latest=result.rows.filter(r=>r.quality && r.route).sort((a,b)=>b.at-a.at)[0];
+    if(latest?.version) version.value=latest.version;
     const group = select('全部状态',[['failed','执行失败'],['flagged','L1 未通过'],['measured','已记录请求耗时'],
+      ['coverage','画像缺原话依据'],['l2','L2 需复核'],['missing','L2 缺初评'],['l3','L3 缺复跑'],['unstable','L3 复跑有失败'],['skipped','未调用 Wiki'],
       ['wiki','查过 Wiki'],['retrieval','召回或筛选需检查'],['wiki_uncited','有动态摘录未引用'],['draft_blocked','曾拦截草稿']]);
     const matches=r=>{
       if(!group.value) return true;
       if(group.value==='measured') return r.calls>0;
+      if(group.value==='coverage') return r.quality?.unsupported>0;
+      if(group.value==='l2') return ['review','disputed','incomplete'].includes(r.quality?.l2);
+      if(group.value==='missing') return r.quality?.l2==='missing';
+      if(group.value==='l3') return r.quality?.trials<3;
+      if(group.value==='unstable') return r.quality?.trials>=3 && r.quality.successes<r.quality.trials;
+      if(group.value==='skipped') return ['service','local'].includes(r.route);
       if(group.value==='wiki') return r.route==='wiki' && r.tools>0;
       if(group.value==='retrieval') return r.signals?.some(s=>['no_matches','all_filtered','anchors_only','rank_cutoff','focus_filtered','focus_not_recalled'].includes(s));
       return r[group.value] || r.signals?.includes(group.value);
@@ -73,49 +82,58 @@ function traces() {
     const action = {offer_benefit:'发放福利',invite_private:'邀请进入私域',schedule_followup:'预约跟进',stop_contact:'停止联系',
       provide_value:'回应需求',handoff:'转人工',send_simulated_message:'发送消息',ask_clarification:'澄清需求'};
     search.oninput = resetPage;
+    function open(r,node){
+      const sample=result.rows.find(v=>v.version===r.version && v.quality?.cited>0 && v.route==='wiki');
+      return inspect(r.id,channels[r.platform]||'Trace','trace',r.event,{node,example:sample?()=>open(sample):null});
+    }
     function resetPage() { page = 0; draw(); }
     function draw() {
       const needle = search.value.trim().toLowerCase();
       const visible = result.rows.filter(r=>(!source.value || source.value===r.platform) && (!version.value || r.version===version.value) &&
         matches(r) &&
-        (!needle || [r.id,r.lead,r.run,r.event].some(value=>value?.toLowerCase().includes(needle))));
+        (!needle || [r.id,r.lead,r.run,r.event,r.quality?.question,r.quality?.answer,r.quality?.query,...(r.quality?.ids||[])]
+          .some(value=>value?.toLowerCase().includes(needle))));
       visible.sort((a,b)=>order.value==='latest'?b.at-a.at:(b.elapsedMs??-1)-(a.elapsedMs??-1));
       const times = visible.map(r=>r.elapsedMs).filter(Number.isFinite).sort((a,b)=>a-b);
-      const percentile = p=>seconds(times[Math.ceil(times.length*p)-1]);
+      const percentile = p=>qualityView.time(times[Math.ceil(times.length*p)-1]);
       const size = 15, offset = page*size, displayed = visible.slice(offset,offset+size);
-      const headers = ['来源与场景','版本','动作','耗时','模型请求','工具','执行状态','定位'];
+      const headers = ['来源与场景','用户输入','AI 输出或处置','知识库','会话评测','耗时','定位'];
       const body = el('tbody');
       for (const r of displayed) {
         const name = [channels[r.platform] || '主应用',people[r.scenario]].filter(Boolean).join(' · ');
-        const cells = [div('trace-key',el('strong','',name),sub(fmt(r.at)+'　…'+r.id.slice(-8))),
-          r.version || '—',action[r.action] || r.action || '第 '+r.step+' 步',el('strong','',seconds(r.elapsedMs)),
-          r.calls??'—',r.tools??'—',r.failed?tag('失败','red'):r.flagged?tag('旅程异常','amber'):tag(r.status || '完成','teal'),
-          button('查看链路 →',()=>inspect(r.id,channels[r.platform] || name,'trace',r.event),'link')];
+        const q=r.quality;
+        const cells = [div('trace-key',el('strong','',name),sub([r.version,'第 '+r.step+' 轮'].filter(Boolean).join(' · ')),sub(fmt(r.at))),
+          div('q-preview',q?qualityView.question(q):'未提供输入'),
+          div('q-preview',q?qualityView.answer(q):action[r.action]||r.status||'未提供输出'),
+          qualityView.route(r),q?qualityView.badges(q):tag(r.failed?'执行失败':'无会话评测',r.failed?'red':''),
+          div('',el('strong','',qualityView.time(r.elapsedMs)),sub(r.calls==null?'':'模型 '+r.calls+' 次')),
+          button('查看链路 →',()=>open(r,q?.ids.find(k=>needle && k.toLowerCase()===needle)),'link')];
         cells[0].title = [r.id,r.run,r.lead].filter(Boolean).join('\n');
+        if(q?.unsupported) cells[1].append(tag(q.unsupported+' 条自述待核对','amber'));
         if(r.signals?.length) cells[0].append(sub(piTrace.issues[r.signals[0]]));
         body.append(el('tr','',...cells.map((node,i)=>{
           const cell = el('td','',node);
-          if (i!==0 && i!==7) cell.dataset.title = headers[i];
+          if (i!==0 && i!==headers.length-1) cell.dataset.title = headers[i];
           return cell;
         })));
       }
       const navigate = delta=>{ page+=delta; draw(); };
-      list.replaceChildren(div('stats',
-        stat('决策轮次',visible.length,new Set(visible.map(r=>r.id)).size+' 条 Trace'),
-        stat('中位耗时',percentile(.5),times.length+' 轮有计时'),
-        stat('P95 耗时',percentile(.95),'按单次决策统计'),
-        stat('执行失败',visible.filter(r=>r.failed).length,'含未交付的决策')),
+      list.replaceChildren(...qualityView.summary(visible),
         panel(div('heading',title('决策明细'),inline(sub(visible.length?(offset+1)+'–'+(offset+displayed.length)+' / '+visible.length:'0 条'),
           button('上一页',()=>navigate(-1),'',!page),button('下一页',()=>navigate(1),'',offset+size>=visible.length))),
-          visible.length ? div('table',el('table','',el('thead','',el('tr','',...headers.map(h=>el('th','',h)))),body)) : sub('没有匹配的记录，请调整筛选条件。')));
+          sub(times.length+' 轮有计时　中位耗时 '+percentile(.5)+'　P95 耗时 '+percentile(.95)+'　执行失败 '+visible.filter(r=>r.failed).length+' 轮'),
+          visible.length ? div('table q-table',el('table','',el('thead','',el('tr','',...headers.map(h=>el('th','',h)))),body)) : sub('没有匹配的记录，请调整筛选条件。')));
     }
     root.replaceChildren(panel(div('trace-filters',search,source,version,group,order),
-      sub('当前账号最近 50 个获客批次和 200 个主应用步骤。未记录的指标显示为横线。时间为北京时间。')),list);
+      sub('当前账号最近 50 个获客批次和 200 个主应用步骤。按版本筛选，时间为北京时间。')),list);
     const params=new URLSearchParams(location.search);
-    const target=result.rows.find(r=>r.id===params.get('trace') && r.event===params.get('event'));
-    if(target) search.value=target.id;
+    const target=result.rows.find(r=>r.id===params.get('trace') && (!params.get('event') || r.event===params.get('event')));
+    if(target) version.value=target.version||'';
     draw();
-    if(target && !$('detail').open) await inspect(target.id,channels[target.platform]||'Trace','trace',target.event);
+    if(target && !$('detail').open) await open(target,params.get('node'));
+    else if(!target && !$('detail').open && /^[a-f0-9]{32}$/.test(params.get('trace')||'')){
+      await inspect(params.get('trace'),'Trace','trace',params.get('event'),{node:params.get('node')});
+    }
   });
   return [root];
 }

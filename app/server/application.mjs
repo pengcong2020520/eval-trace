@@ -558,7 +558,7 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
     }
     if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true, ...(studio ? {knowledge:true} : {}) } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
-    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/demo-login.js','/review','/review.js','/review.css',...(studio ? ['/knowledge','/knowledge.js','/knowledge.css'] : []),'/consult','/consult.js','/consult.css','/consult-policy.js','/ops','/ops.js','/ops-traces.js','/ops.css','/pi-trace.js','/pi-trace.css'].includes(url.pathname)) {
+    if (req.method === 'GET' && ['/', '/index.html', '/app.js', '/console-views.js', '/styles.css','/demo-login.js','/review','/review.js','/review.css',...(studio ? ['/knowledge','/knowledge.js','/knowledge.css'] : []),'/consult','/consult.js','/consult.css','/consult-policy.js','/ops','/ops.js','/ops-traces.js','/ops.css','/pi-trace.js','/pi-trace.css','/trace-quality.js','/trace-quality.css'].includes(url.pathname)) {
       const filename = url.pathname === '/knowledge' ? 'knowledge.html' : url.pathname === '/consult' ? 'consult.html' : url.pathname === '/' ? 'index.html' : url.pathname === '/review' ? 'review.html' : url.pathname === '/ops' ? 'ops.html' : url.pathname.slice(1);
       try {
         const content = await readFile(filename==='consult-policy.js' ?
@@ -593,10 +593,11 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
     }
     const user = authenticate(req);
     const authDigest = hash(req.headers.authorization.slice(7));
+    const localStudio=studio && req.headers.host===new URL(appBaseUrl).host &&
+      (!req.headers.origin || req.headers.origin===appBaseUrl) && req.headers['sec-fetch-site']!=='cross-site';
     if (studio && url.pathname.startsWith('/admin/tcm/')) {
       requireAdmin(user);
-      if (req.headers.host!==new URL(appBaseUrl).host || (req.headers.origin && req.headers.origin!==appBaseUrl) ||
-          req.headers['sec-fetch-site']==='cross-site') fail(403,'TCM_LOCAL_ONLY');
+      if (!localStudio) fail(403,'TCM_LOCAL_ONLY');
       try {
         return send(res,200,await studio.handle(authDigest,route,req.method==='POST' ? await body(req) : {},user.id));
       } catch(error) {
@@ -844,9 +845,9 @@ export function createApplication({ studio=null, dataDir, provider, accounts = n
         return send(res, 200, { ...releases.overview(), ...operationsData(db, user, url.searchParams.get('run')), ...(studio ? {knowledge:true} : {}), mode: providerMode });
       }
       if (route === 'GET /admin/ops/comparisons') return send(res, 200, platform.redactor.object(comparisonIndex(db,user)));
-      if (route === 'GET /admin/ops/traces') return send(res, 200, platform.redactor.object(traceIndex(db,user)));
+      if (route === 'GET /admin/ops/traces') return send(res, 200, platform.redactor.object(traceIndex(db,user,url.searchParams.get('view')==='quality')));
       if (route === 'GET /admin/ops/trace') {
-        const detail = operationTrace(db, platform, user, url.searchParams.get('id'));
+        const detail = operationTrace(db, platform, user, url.searchParams.get('id'),localStudio && studio.excerpt);
         if (!detail) fail(404, 'TRACE_NOT_FOUND');
         return send(res, 200, platform.redactor.object(detail));
       }

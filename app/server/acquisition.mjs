@@ -1,5 +1,5 @@
 import { RAG_ENGINE, PI_ENGINE, wikiVersions, startedDigest, usesWiki, traced, retrievalVersions, grounded, generation } from '../eval/acquisition/tcm/dialogue.mjs';
-import { checkSpans, traceView } from '../eval/acquisition/tcm/trace.mjs';
+import { checkSpans, checkTree, traceKey, traceView } from '../eval/acquisition/tcm/trace.mjs';
 import { business, SERVICE, VERSION } from '../eval/acquisition/tcm/service.mjs';
 import { engine, guided, localChoice } from '../eval/acquisition/tcm/agent.mjs';
 import { consultationChecks } from '../eval/acquisition/tcm/checks.mjs';
@@ -161,6 +161,7 @@ function prepare(report,verifySearch) {
             citations:m.artifact?.decision?.citations,error:m.error?.code,previousIssue:m.rejected?.[0]?.issue,
             delivery:delivery?.kind==='channel.message_sent'?'sent':delivery?'stopped':m.error?'withheld':'unconfirmed'});
           if(delivery) pipeline.receipt=delivery.id;
+          if(m.piTree!==undefined) pipeline.tree=checkTree(m.piTree,traceKey(report.runId,id),t.id,pipeline.spans,m.input.retrieval.profile);
           const apiId=m.input.retrieval.search?.receipt.apiId;
           if(apiId){ requireValid(!receipts.has(apiId));receipts.add(apiId); }
         }

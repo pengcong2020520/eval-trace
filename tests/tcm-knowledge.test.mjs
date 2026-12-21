@@ -143,6 +143,9 @@ test('试聊会话只接受认证身份，必须先同意再确认进入，不�
   await api('forget',{id,ownerId:'admin'},404,other);
   await chat('测试空回答',id,502);
   const denied=await chat('不想转私聊，评论里说',id,200,{invitation:true});
+  assert.equal(denied.trace.tree.traceId,first.trace.tree.traceId);
+  assert.notEqual(denied.trace.tree.root,first.trace.tree.root);
+  assert.notEqual(alarm.trace.tree.traceId,first.trace.tree.traceId);
   assert.ok(!denied.pending);
   const accepted=await chat('我同意转到一对一，请发邀请。',id,200,{invitation:true});
   assert.ok(accepted.pending);

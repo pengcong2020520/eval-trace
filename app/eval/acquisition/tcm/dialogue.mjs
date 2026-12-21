@@ -149,15 +149,19 @@ function mealObservations(needs) {
   return [...values.values()].slice(-3);
 }
 
-export function enrich(input,library,version=RAG_VERSION) {
+export function enrich(input,library,version=RAG_VERSION,phase) {
   input.execution_environment.reply_policy=version;
   const row=input.messages.at(-1)??input.sources.at(-1);
   // Let an unfamiliar corpus term through without turning arbitrary posts into leads.
   const key=row.content.match(/[《“「]([\u3400-\u9fff]{2,12})[》”」]|(?:什么是|请解释)([\u3400-\u9fff]{2,8})|^([\u3400-\u9fff]{2,8})(?:是什么|是什么意思|是啥意思|指什么)/u)?.slice(1).find(Boolean);
-  if(!topicOf(row.content) && key && library.wiki.lookup(key,key).some(e=>e.text.includes(key))) input.wikiTopicRef=row.id;
+  if(!topicOf(row.content) && key){
+    phase?.('probe');
+    if(library.wiki.lookup(key,key).some(e=>e.text.includes(key))) input.wikiTopicRef=row.id;
+  }
   const profile=memory(input);
   const latest=(input.messages.at(-1)??input.sources.at(-1)).content;
   const facts=profile.needs.map(f=>f.value);
+  if(!profile.local) phase?.('preset');
   const evidence=profile.local ? [] : library.consult(profile.topic,'问诊',latest,facts,{current:traced(input),scoped:scoped(input)});
   if (!profile.local && !evidenceValid(evidence,library.summary.archive)) throw new Error('ACQUISITION_KNOWLEDGE_MISSING');
   input.retrieval={archive:library.summary.archive,profile,evidence};

@@ -1,5 +1,5 @@
 import { piAnswer } from '../tcm/pi.mjs';
-import { recorder } from '../tcm/trace.mjs';
+import { recorder, traceKey } from '../tcm/trace.mjs';
 import { PI_ENGINE, RAG_VERSION, instructions as ragInstructions, grounded, generatedIssue, enrich, traced } from '../tcm/dialogue.mjs';
 import { guided, consultation, engine, instructions as serviceInstructions, localChoice, selectReply } from '../tcm/agent.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -128,7 +128,11 @@ export async function startDirectTarget({apiKey, model, label, packageRoot, out,
   }
   return {metadata:{label,instanceId:randomUUID(),runtime:'opencode-responses',nativeEngine:rag ? PI_ENGINE : service ? engine : 'structured-dialogue-v1',
     upstreamModel:model,agentVersion:version},client:{createSession:async()=>({id:randomUUID()})},
-    prepareInput:rag ? input=>enrich(input,library) : undefined,
+    prepareInput:rag ? (input,runId,job)=>{
+      const trace=recorder(performance.now(),traceKey(runId,input.lead_id),job);
+      trace.run('profile',()=>enrich(input,library,RAG_VERSION,trace.phase));
+      return trace;
+    } : undefined,
     timings,complete,out,modelRequestCount:()=>proxy.stats().requests,close:()=>proxy.close()};
 }
 
@@ -183,14 +187,15 @@ export function draftCorrection(input,issue){
 }
 
 export async function directDecision(target,session,scenario) {
-  const {input,id} = scenario, startedAt = new Date().toISOString(), started = performance.now();
+  const {input,id} = scenario, started = session.trace?.start ?? performance.now();
+  const startedAt=new Date(performance.timeOrigin+started).toISOString();
   const taskId = randomUUID(), threadId = session.id, mark = target.timings.length;
-  const rejected = [],trace=recorder(started);
-  const finish = result => ({id,input,rejected,...(traced(input)?{piSpans:trace.spans}:{}),inputSha256:digest(input),startedAt,completedAt:new Date().toISOString(),
+  const rejected = [],trace=session.trace || recorder(started);
+  const finish = result => ({id,input,rejected,...(traced(input)?{piSpans:trace.spans,...(session.trace?{piTree:trace.tree}:{})}:{}),inputSha256:digest(input),startedAt,completedAt:new Date().toISOString(),
     elapsedMs:Math.round(performance.now()-started),timing:{calls:target.timings.slice(mark).map(span=>({
       ...span,offsetMs:Math.max(0,Math.round(span.offsetMs-started))}))},human_annotation:null,...result});
   try {
-    const local = trace.run('profile',()=>localChoice(input));
+    const local = session.trace ? localChoice(input) : trace.run('profile',()=>localChoice(input));
     let {raw,receipt} = local ? {raw:grounded(input)?{local:true}:{choice:0},receipt:null} : await target.complete(threadId,input,'',trace);
     let {decision,issue} = checkDraft(input,raw,trace);
     if (issue) {
