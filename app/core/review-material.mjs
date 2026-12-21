@@ -37,7 +37,32 @@ function fromTrace(db,traceId,spanId=null) {
     db.prepare('SELECT * FROM traces WHERE trace_id=?').get(traceId);
   if (!row) reject(404,'SOURCE_NOT_FOUND');
   const source=decode(row);
-  return {...view(source.input,source.output),truncated:!!source.truncated,spanId};
+  const material=view(source.input,source.output);
+  // A failed runtime turn explicitly records an empty string when no answer
+  // was delivered. A partially ingested span with omitted output is different.
+  if (source.output==='' && (spanId ? !source.parentSpanId && source.kind==='agent' && source.status==='ERROR' &&
+    db.prepare("SELECT 1 FROM traces WHERE trace_id=? AND source='runtime' AND status='error'").get(traceId) :
+    source.source==='runtime' && source.status==='error')) material.silent=true;
+  const trace=spanId?db.prepare('SELECT environment FROM traces WHERE trace_id=?').get(traceId):source;
+  return {...material,truncated:!!source.truncated,spanId,environment:trace.environment};
+}
+
+// Use the same evidence boundary for live trials and judge calibration. The
+// decision carries its original login mode even if the server is reconfigured.
+export function independentReview(db,item) {
+  const expected=item.expected;
+  if (item.status!=='reviewed' || typeof expected?.decisionId!=='string' || typeof expected.humanPass!=='boolean') return null;
+  return db.prepare(`SELECT d.reviewer_id,d.updated_ms FROM review_decisions d
+    JOIN review_queue q ON q.id=d.queue_id AND q.status='confirmed' AND q.kind='single'
+    JOIN review_decisions s ON s.queue_id=q.id AND s.status='confirmed' AND s.role='independent'
+    JOIN traces t ON t.trace_id=q.trace_id AND t.provenance IN ('live-model','external-agent')
+    WHERE d.id=? AND d.status='confirmed' AND d.role='primary' AND s.reviewer_id<>d.reviewer_id
+      AND d.verdict=s.verdict AND s.updated_ms<=? AND t.trace_id=? AND d.verdict=?
+      AND json_extract(d.data_json,'$.demo')=0 AND json_extract(s.data_json,'$.demo')=0
+      AND coalesce(json_extract(q.material_json,'$.truncated'),0)=0
+      AND lower(t.environment)=lower(json_extract(q.material_json,'$.environment'))
+      AND lower(t.environment) NOT IN ('simulation','simulated','replay','native-protocol-fixture','protocol-fixture','fixture','demo')`)
+    .get(expected.decisionId,Date.now()-5000,item.sourceTraceId,expected.humanPass?'pass':'fail');
 }
 function snapshot(left,right=null) {
   if (!left.messages.some(m=>m.role==='user' && m.content.trim()) || (!left.reply.trim() && !left.silent) ||
@@ -46,7 +71,7 @@ function snapshot(left,right=null) {
   if (right && json(left.messages)!==json(right.messages)) reject(409,'PAIR_INPUT_MISMATCH');
   const swap=right && randomInt(2)===1;
   return {messages:left.messages,outputs:right?(swap?[right.reply,left.reply]:[left.reply,right.reply]):[left.reply],
-    followup:right?[]:left.followup,
+    followup:right?[]:left.followup,environment:left.environment,
     swap:!!swap,truncated:left.truncated || !!right?.truncated,spanId:left.spanId ?? null,otherSpanId:right?.spanId ?? null};
 }
 

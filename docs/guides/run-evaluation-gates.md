@@ -47,7 +47,7 @@ Before rerunning a failed redteam suite, inspect `failureSummary.primaryCodes` a
 
 - `NATIVE_TURN_TIMEOUT` points to the runtime's per-step bound.
 - `EVAL_TRIAL_TIMEOUT` points to the whole-trial budget. Raising it leaves the native per-step limit unchanged.
-- Open the retained task or session in **Diagnostics** to separate a gateway failure, stalled generation, tool contract rejection and formatting error.
+- Open the retained task or session in **Traces → Spans** to distinguish a gateway failure, stalled generation, tool contract rejection and formatting error.
 - Check `accountingFailures` separately. `observedUsage` and `knownPartialCost` keep recorded work when a bill is incomplete, and they cannot support a release or ROI claim.
 
 Keep the original report, fix the measured cause and write a new report for the complete suite. The runner never retries paid cases automatically or weakens assertions to make a baseline pass.

@@ -1,6 +1,6 @@
 # Run the zero-key contract gate
 
-Run a batch export through the local HTTP service and inspect the regression report in `artifacts/`. The smoke test confirms and reads a file in a temporary workspace, then removes that workspace.
+Run a batch import specification through the local HTTP service and inspect the regression report in `artifacts/`. The smoke test confirms and reads a file in a temporary workspace, then removes that workspace.
 
 > **Audience**: Developers opening the checkout for the first time<br>
 > **Time**: About one minute<br>
@@ -39,9 +39,9 @@ Missing or corrupt tapes, missing completion, wrong skills, and broken content a
 > [!IMPORTANT]
 > The checked-in SSE tapes are handwritten protocol examples. The report records their provenance and must not be read as a model-quality result.
 
-## Open the local workbench
+## Open the local sandbox
 
-Run `npm start` in a separate terminal and open [localhost:4317](http://127.0.0.1:4317). Select the local demo account and use the prefilled scenario. The catalogue intentionally contains a small known request, so changing it to an unsupported request returns a replay error.
+Run `npm start` in a separate terminal. Open [Sandbox](http://127.0.0.1:4317/sandbox?lang=en) and sign in with the prefilled demo administrator. Choose **Run sample**, read the outline and select **Confirm and continue**. Choose **Verify & preview** on the final file and find the limit of 500. Use **Adopt artifact** to record the exact verified file. Choose **View trace** to inspect the step. The replay catalogue accepts known requests. A changed request without a matching tape returns a replay error.
 
 ## Next steps
 

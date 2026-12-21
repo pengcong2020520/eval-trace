@@ -1,75 +1,50 @@
-# 5. L3 multi-turn revisions, pass^k, Pareto, and skill optimization
+# 5. L3 验证多轮记忆和重复运行的稳定性
 
-Test whether an Agent Pack holds up across multi-turn revisions and repeated fresh trials, then optimize its skill instructions without leaking holdout data. This chapter covers `app/eval/revise-simulator.mjs`, `app/eval/runner.mjs`, `app/scripts/eval-compare.mjs`, `app/eval/metrics.mjs`, and `app/eval/skill-optimizer.mjs`.
+第一轮说对“上限 500”还不够。用户又说“写得短一点”，如果智能体删掉了上限，这次交付依然失败。L3 要同时检查修订过程中有没有丢信息，以及同样的任务能否反复做好。
 
-## Exercise the revision boundary
+## 设计一条会暴露遗忘的用例
 
-Add ordered critiques and required retained facts to a case definition.
+把下面这段用例放进自己的测试集。它需要支持修订和确认的工作流。内置回放只能执行已录制的请求。
 
 ```json
 {
-  "id": "retain-limit",
-  "prompt": "Draft a rollout specification.",
-  "revisions": ["Add a rollback trigger.", "Shorten the design section."],
-  "mustRetainAcrossRevisions": ["SHA-256", "rollback trigger"],
-  "l1Assertions": {"expectedStatus":"completed","mustInclude":["SHA-256"]}
+  "id": "retain-import-limit",
+  "prompt": "写一份批量导入说明，单批上限 500 个，按 SHA-256 去重。",
+  "revisions": ["补一个 501 个文件的分批示例。", "缩短背景说明，保留示例。"],
+  "mustRetainAcrossRevisions": ["500", "SHA-256", "501"],
+  "l1Assertions": {"expectedStatus":"completed","mustInclude":["500","SHA-256","501"]}
 }
 ```
 
-In scripted mode, the harness sends each critique through the real `/tasks/revise` route and then confirms. In LLM mode, it inspects each draft and either emits a concise follow-up critique or confirms. Both modes cap revisions at ten turns and each note at 2,000 characters. Programmatic callers can inject `reviseSimulator`, while the CLI dataset accepts `revisions`, `reviseSimulator`, and retention fields.
+脚本逐条调用 `/tasks/revise`，最后确认。模型模拟用户时，根据草稿决定补充要求还是确认。每个任务最多修订十次，每次意见最多 2,000 个字符。
 
-F4 retention verifies that every required literal survives in the final artifacts and reply. The `seenInDraftThenDropped` field records facts that appeared in an intermediate draft and disappeared later. Any retention miss fails the trial with `F4_CROSS_TURN_STATE_LOSS`, even when every other L1 check passes.
+检查 `seenInDraftThenDropped`，定位哪一条事实曾经出现，随后又被删掉。必要事实没保住，会产生 `F4_CROSS_TURN_STATE_LOSS`。回到对应轮次，核对是修订输入没有传入，还是最终整理时遗漏了事实。
 
-## Measure repeated reliability with pass^k
+## 同一用例独立跑几次
 
-Compare candidate and baseline versions across identical cases with repeated fresh trials.
+从相同快照分别运行基线版和候选版。各次试验使用独立的账号、工作区和会话。要测模型本身的波动，需要新生成的回答。重复读取同一份手写回放，只能验证系统能否复现流程。
 
-```bash
-npm run eval:compare -- --agent-dir ./my-catalogue --baseline my-agent@1.0.0 --candidate my-agent@1.1.0 --dataset cases.json --repeat 3 --provider native --out-json artifacts/compare.json --out-md artifacts/compare.md
-```
+假设同一题跑三次，其中两次通过。设总次数为 `n`，通过次数为 `c`，每次抽取 `k` 条，`C` 表示组合数。
 
-For `c` passes across `n` trials, compute the reliability metrics.
+| 要回答的问题 | 计算方法 | 取 k 为 3 的结果 |
+| --- | --- | --- |
+| 至少一次能成功吗？ | `pass@k = 1 - C(n-c,k) / C(n,k)` | 100% |
+| 每次都能成功吗？ | `pass^k = C(c,k) / C(n,k)` | 0% |
 
-```text
-passHatK = C(c,k) / C(n,k) = product(i=0..k-1) (c-i)/(n-i), or 0 when c < k
-```
+用户通常只看到一次答复。上表说明，只汇报“至少成功一次”会掩盖交付风险。正式发布还要核验多轮场景的次数和保留率。缺少试验时应显示还差几次。
 
-The comparison sets `k=repeat`. Per case, `passAllK` equals `1` only when every trial passes, and `passAtK` equals `1` when at least one trial passes. One lucky demo can inflate `pass@k`. `pass^k` exposes unreliable delivery.
+## 读版本对比
 
-Each trial runs in a fresh account, workspace, session, and execution to isolate state. Backend sampling independence remains an operator assumption. Repeating a replay tape plays back recorded output and does not test model stability.
+在 **实验对比 → 实验记录** 选择基线和候选。先筛出退化用例，展开差异，对照断言、回答和来源链路，再看总体数字。
 
-## Compare four dimensions together
+- 对二元结果，McNemar 检验只用一边成功另一边失败的配对。当前实现对 25 对以内的分歧做精确检验，更多时使用连续性校正。分歧少于 6 对会标为 `UNDERPOWERED`。
+- 对费用和耗时，用同一批用例的配对自助重采样查看差异的 95% 区间。P95 衡量靠近长尾的体验，不能用平均耗时代替。
+- 查看 Pareto 候选时，同时看正确率、稳定性、P95 延迟和每次有效交付的成本。若另一个版本在全部维度都不差，且至少一项更好，当前版本才被它支配。缺失成本或基线时，保留缺口。
 
-The 4D Pareto frontier balances quality, consistency, speed, and cost.
+## 把失败反馈给下一版
 
-| Dimension | Preferred direction |
-| --- | --- |
-| Accuracy | Higher |
-| Coverage (`pass^k`) | Higher |
-| p95 latency | Lower |
-| Cost per valid result | Lower |
+如果多条失败都指向同一技能，先把训练、验证和最终留出样本按内容分开。优化器只向提案模型提供训练集的失败和示例，用验证集选候选，选定后才打开最终留出集。默认门槛为 0.90，且不能比原版低。
 
-One candidate is dominated only when another candidate matches or beats it on every dimension and strictly improves on at least one. Missing latency, cost, currency, or required live calibration leaves the frontier unavailable and blocks declaring a winner.
+[版本对比命令](../reference/cli-commands.md)和[技能优化指南](../guides/optimize-agent-skill.md)列出了真实运行所需的目录、配置和参数。优化器保留原包，生成候选补丁和回执，最终版本由负责人选择。
 
-Without `--calibration`, accuracy equals the L1 pass rate. With valid live calibration and judge configuration, both arms undergo two-order judging and Rogan–Gladen correction supplies accuracy. Fixture-calibrated projections keep their fixture labels and do not serve as live-model judgments.
-
-## Optimize a skill without holdout leakage
-
-Prepare nonempty, disjoint `train.json`, `val.json`, and `holdout.json` splits. The optimizer rejects duplicate IDs as well as duplicate normalized prompt or attachment content across splits.
-
-1. Score the original `SKILL.md` on train and validation.
-2. Give the proposer only train failures and passing train demonstrations.
-3. Select candidates by validation score, breaking ties toward shorter skill text.
-4. Reveal holdout only after choosing a winner.
-5. Require the holdout score to reach at least `--min-holdout` (default `0.90`) and equal or beat the baseline.
-
-Run the optimizer from Node.js.
-
-```bash
-npm run eval:optimize -- --agent-dir ./my-pack --skill-id spec-writer --train train.json --val val.json --holdout holdout.json --provider native --max-rounds 3 --candidates 2 --out-dir ./compiled-packs --report artifacts/optimizer.json
-```
-
-> [!NOTE]
-> The optimizer runs as pure Node.js orchestration and never modifies the original source pack.
-
-L1 remains a hard gate on every run. Passing `--rubric` together with `--calibration` adds an admitted binary L2 judge. Even on rejection, receipts and `SKILL.md.patch` remain available for inspection. When a changed skill passes admission, the optimizer can export a new patch-version pack. Move to [chapter 6](06-lightweight-rollout-and-ab.md) only after offline and live evaluations support the candidate.
+下一步读[第六章，如何判断灰度能否继续](06-lightweight-rollout-and-ab.md)。

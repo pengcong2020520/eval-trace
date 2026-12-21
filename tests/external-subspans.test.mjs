@@ -12,7 +12,7 @@ import { createObservability } from '../app/observability/bridge.mjs';
 import { createApplication } from '../app/server/application.mjs';
 import { runEvaluation } from '../app/eval/runner.mjs';
 import { loadVersionedCatalogue } from '../app/agents/catalogue.mjs';
-import { spanTimeline } from '../app/web/console-views.js';
+import { spanTimeline } from './span-timeline.mjs';
 
 const sha = (value) => createHash('sha256').update(value).digest('hex');
 const usage = { inputTokens: 10, outputTokens: 5, estimatedCost: 0.001, currency: 'USD' };

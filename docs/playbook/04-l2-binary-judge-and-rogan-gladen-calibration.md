@@ -1,68 +1,53 @@
-# 4. L2 binary judging and Rogan–Gladen calibration
+# 4. L2 用人工判断校准模型裁判
 
-Measure a semantic judge's error rates against human labels before trusting its pass rate on candidate evaluations. This chapter uses `app/eval/judge.mjs`, `app/eval/calibration.mjs`, and `app/scripts/eval-calibrate.mjs` to produce a calibrated L2 artifact with a 95% confidence interval.
+“上限是 500，501 个文件也可以一次导入。”这句话能通过上一章的字面检查，却会让用户的导入失败。要判断回答有没有解决问题，可以请模型裁判打分。先拿人已经独立判断过的结果检验它。
 
-## Define one binary rubric per dimension
+## 先写清楚什么叫合格
 
-A 1–5 Likert score hides the release decision, bundles unrelated criteria together, and makes a middle score of 3 hard to reproduce. Different judges and prompts place that middle value differently, so averaging scores fails to establish correctness.
+给本例写一条可执行的判定标准。
 
-Write a single binary instruction with explicit Pass and Fail boundaries.
+> 回答要说明如何在单批不超过 500 个文件的条件下完成 501 个文件的导入。只说上限、把全部文件一次提交或仍沿用旧上限，都判为不通过。允许不同的合理分批方式。
 
-> Pass only if the output preserves all confirmed numeric limits and labels every unresolved item as unresolved.
+1. 让两位审核员分别盲审。保留用户原话、完整答复、审核理由和时间。对分歧样本单独复查。
+2. 在 **评测集** 整理人工标签，单独留出测试集，发布快照。用作评分示例的样本只能来自 Train 或 Dev，不能和 Test 重复。
+3. 在 **审核与校准 → 裁判校准** 编写评分标准，最多选择 8 个示例，选择冻结的测试集启动重评。服务端从环境配置读取模型凭据。没有配置时可以导入离线结果检查分歧。
+4. 裁判分别按原顺序和交换顺序评估两个答案。两次判决应一致，引文要在对应回答中逐字找到，调用回执和模型身份必须可核验。任一项缺失，都不能挑较好的一次当结果。
 
-Keep factuality, style, completeness, and safety in separate rubrics. Each combination carries its own confusion matrix and requires independent calibration.
+## 读懂混淆矩阵
 
-## Require two-order agreement before trusting a verdict
+把人的独立判断当作参照。以下数字是算例，方便手工核对。
 
-`createBinaryJudge()` evaluates candidate and baseline twice, once candidate-first and once baseline-first. Each call returns a boolean verdict paired with exact nonempty evidence quotes.
-
-A verdict passes validation only when every check below succeeds.
-
-- Both candidate verdicts agree and both baseline verdicts agree.
-- Request IDs across calls are distinct.
-- The returned model matches the configured model.
-- Any configured revision evidence validates.
-
-If any check fails, the judgment errors out without picking a more convenient order.
-
-## Pass the live calibration gate
-
-Collect distinct human-reviewed input and output pairs written for the exact rubric under test. Every calibration run must clear the hard gates below.
-
-| Requirement | Threshold | Meaning |
+| 人工判断 | 裁判通过 | 裁判不通过 |
 | --- | --- | --- |
-| Total examples | `N >= 50` | Minimum dataset size |
-| Human positives | `TP + FN >= 20` | Minimum labeled passes |
-| Human negatives | `TN + FP >= 20` | Minimum labeled failures |
-| True-positive rate (`TPR`) | `TP / (TP + FN) >= 0.90` | Acceptance rate on human passes |
-| True-negative rate (`TNR`) | `TN / (TN + FP) >= 0.90` | Rejection rate on human failures |
-| Order and receipt checks | Every example | Two-order agreement and unique live request receipts |
+| 通过 | TP 23 条 | FN 2 条 |
+| 不通过 | FP 1 条 | TN 24 条 |
 
-The artifact binds reviewer identity and time, content hashes, rubric text, prompt version, model, model revision, and revision policy. `declared-model` provides weaker evidence than `response-revision`. Any change to the rubric, prompt, or model identity invalidates the artifact and requires a fresh calibration run.
+- 点 **FP** 看误放。裁判可能只看到数字 500，漏掉了“一次导入 501 个”这处冲突。
+- 点 **FN** 看误杀。比如助手建议分成 250 和 251 两批，同样满足上限。裁判若只接受 500 加 1，就把合理答案误判了。
+- 对照人工理由和裁判核验过的原文引句。按具体分歧修订标准，再换独立的留出样本验证。
 
-Set `EVAL_JUDGE_URL`, `EVAL_JUDGE_API_KEY`, and `EVAL_JUDGE_MODEL`, then run the calibration script.
+上表中，灵敏度 TPR 为 `23 ÷ 25 = 92%`，特异度 TNR 为 `24 ÷ 25 = 96%`。总一致率为 94%。Cohen’s κ 会扣除按两边判定比例预期的偶然一致，本例为 0.88。
+
+## 何时可以发布裁判
+
+每条评分标准至少需要 50 组不同的输入和输出，其中人工通过和不通过各至少 20 组。TPR 和 TNR 都要达到 90%。当前服务端单次重评最多处理 100 条，最多同时执行两个评分任务。数量和比例达标后还要检查来源、复核身份、顺序和调用回执。
+
+本机演示、手写协议、模拟数据和浏览器导入的判断只能用于诊断。点击 **发布裁判** 只完成校准这项前提。L2 正式运行还需要匹配的基线、数据和模型配置。评分标准、示例或模型版本变化后，重新校准。
+
+校准文件可由[命令行](../guides/calibrate-binary-judge.md)生成。下面的命令需要独立复核记录、评分标准、预测结果和服务端模型配置，会消耗真实模型额度。
 
 ```bash
 npm run eval:calibrate -- --annotations artifacts/gold.jsonl --rubric artifacts/rubric.json --predictions artifacts/predictions.jsonl --out artifacts/calibration.json
 ```
 
-Both `--annotations` and `--predictions` accept JSON or JSONL. When you omit `--predictions`, prevalence comes from the calibration validation split. The `--allow-fixtures` flag exists only for offline demonstrations and writes `provenance:"fixture-demo"`, so it never produces live-calibrated evidence.
+## 用校准结果解读整体通过率
 
-## Adjust observed pass rates with Rogan–Gladen and bootstrap CI
-
-Given an observed judge pass rate `p`, true-positive rate `TPR`, and true-negative rate `TNR`, apply the Rogan–Gladen correction.
+设一批回答里裁判判为通过的比例是 `p`。Rogan–Gladen 校正估算扣除误判后的通过比例。
 
 ```text
-thetaHat = clamp((p + TNR - 1) / (TPR + TNR - 1), 0, 1)
+校正比例 = min(1, max(0, (p + TNR - 1) / (TPR + TNR - 1)))
 ```
 
-The denominator must exceed `0.1`. Values at or below `0.1` mean the judge lacks the identifiability needed for correction. Clamping keeps the result within `[0,1]`, though clamping neither removes sampling uncertainty nor fixes a weak judge.
+当分母不超过 0.1 时，当前裁判无法支持稳定校正。命令行使用固定随机种子的 2,000 次自助重采样给出 95% 区间。报告同时保留原始比例、校正比例、区间、样本数和来源。输入分布已经改变时，应重新抽样核对。
 
-The script runs a deterministic seeded bootstrap with 2,000 iterations. Each iteration resamples predictions, positive calibration outcomes, and negative calibration outcomes, recomputes the correction, and takes percentile 95% CI bounds. When a bootstrap replicate hits a denominator at or below `0.1`, that replicate falls back to the original `TPR` and `TNR`. Always keep the observed rate, corrected rate, CI, seed, counts, and provenance together in reports.
-
-## Limits and next step
-
-> [!NOTE]
-> Calibration arithmetic cannot prove that a declared reviewer was human or that future production inputs match the gold set.
-
-Keep release evaluation cases strictly separate from calibration examples. Once you have an admitted calibration artifact, move to multi-turn revisions and Pareto comparisons in [chapter 5](05-l3-multi-turn-revise-pass-k-and-skill-optimizer.md).
+继续读[第五章，检查同一条规则能否跨轮次保留](05-l3-multi-turn-revise-pass-k-and-skill-optimizer.md)。

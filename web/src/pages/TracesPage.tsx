@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowUpRight, Check, CircleAlert, Clock, ListFilter, Plug, RefreshCw, Search, X } from 'lucide-react';
 import { useAbortableFetch, useMedia } from '../lib/hooks';
@@ -10,8 +10,9 @@ import { go, useQueryState } from '../lib/router';
 import type { Query } from '../lib/router';
 import type { TraceList,TraceRow } from '../lib/types';
 import { Badge, Busy, Empty, IconButton, Pager, Problem } from '../components/Shared';
-import TraceDetail from '../components/TraceDetail';
 import styles from './TracesPage.module.css';
+
+const TraceDetail=lazy(()=>import('../components/TraceDetail'));
 
 const criteria=['q','source','status','version','model','environment','minMs','maxMs','minScore','maxScore','bloat','sessionId','experimentId'];
 const clear=Object.fromEntries(criteria.map(k=>[k,null]));
@@ -37,7 +38,7 @@ function TraceTable({data,selected,select}:{data:TraceList;selected:string;selec
   },[idx,virtual]);
   function render(row:TraceRow,index:number) {
     const input=preview(row.inputPreview)||row.name;
-    const output=preview(row.outputPreview,'assistant');
+    const output=preview(row.outputPreview,'assistant').replace(/^#{1,6}\s+|\*\*/gm,'');
     const active=selected===row.traceId;
     return <button key={row.traceId} data-trace={row.traceId} data-index={index} className={styles.result}
       aria-pressed={active} onClick={()=>select(row.traceId)}
@@ -50,14 +51,15 @@ function TraceTable({data,selected,select}:{data:TraceList;selected:string;selec
           requestAnimationFrame(()=>viewport.current?.querySelector<HTMLButtonElement>('[data-index="'+to+'"]')?.focus());
         }
       }}>
-      <Status status={row.status}/>
+      {row.failedLayer&&row.status==='ok'?<strong className="danger small" title={t('执行完成，评测未通过','Completed with evaluation failure')}>
+        {row.failedLayer}</strong>:<Status status={row.status}/>}
       <span className={styles.prompt}>
         <b className="truncate" title={input}>{input}</b>
         <span className="truncate quiet small">{row.errorCode||output||t('未记录 AI 回复','No recorded response')}</span>
       </span>
       <span className={styles.version}>
-        <span className="truncate">{row.agentVersion||row.model||row.source}</span>
-        <span className="tiny quiet truncate">{row.agentId||row.model||row.environment||row.source}</span>
+        <span className="truncate">{row.agentVersion||row.agentId||row.model||row.source}</span>
+        <span className="tiny quiet truncate">{row.agentVersion&&row.agentId||row.name||row.environment}</span>
       </span>
       <span className={styles.elapsed}>
         <span>{duration(row.elapsedMs)}</span>
@@ -191,9 +193,9 @@ export default function TracesPage({openSettings}:{openSettings:()=>void}) {
           const rect=container.current!.getBoundingClientRect();adjust(100*(rect.right-e.clientX)/rect.width);
         }}/>}
       {selected&&<div className={styles.right} data-width={single?'full':ratio}>
-        <TraceDetail key={selected} traceId={selected} span={get('span')} tab={get('tab')} compare={get('compare')}
+        <Suspense fallback={<Busy/>}><TraceDetail key={selected} traceId={selected} span={get('span')} tab={get('tab')} compare={get('compare')}
           change={q=>update({trace:selected,tab:null,span:null,compare:null,...q})} close={close} expanded={single}
-          expand={small?undefined:()=>update({trace:selected,wide:single?null:1})}/>
+          expand={small?undefined:()=>update({trace:selected,wide:single?null:1})}/></Suspense>
       </div>}
     </div>
   </div>;

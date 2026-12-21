@@ -23,11 +23,10 @@ Run `npm ci && npm start` with **zero environment variables**. The server listen
 | `APP_DATA_DIR` | `.data` | Local SQLite and owner workspaces; one serving process per directory |
 | `APP_HOST` | `127.0.0.1` | HTTP bind address |
 | `APP_PORT` | `4317` | HTTP port |
-| `OLLAMA_HOST` | `http://127.0.0.1:11434` | Optional local second judge for simulated consultations. Use a loopback HTTP origin with an explicit port and a locally installed model. |
 | `APP_AGENT_DIR` | `app/agents/` | Standalone declarative pack or versioned catalogue root |
 | `APP_TOKEN_LIMIT` | `1000000` | Daily UTC dispatch token limit |
 | `APP_REVIEWER_PASSWORD` | unset | Optional reviewer-only login. Supply a distinct `APP_ADMIN_PASSWORD` too, each 16–512 characters. Use a fresh non-demo data directory. |
-| `APP_ADMIN_PASSWORD` | `local-demo` on loopback | Required at 16–512 characters for non-loopback native/external binds; disables demo provisioning |
+| `APP_ADMIN_PASSWORD` | `local-demo` on loopback | Required at 16–512 characters for all non-loopback listeners, including replay. Use a fresh directory for provisioned accounts. |
 | `EVAL_TRACE_INGEST_KEY` | Unset | Optional write-only bearer secret for both trace intake routes. Use 24–512 characters without whitespace. |
 | `EVAL_TRACE_RETENTION_DAYS` | 30 | Maximum age in days for unpinned traces, from 1 to 36500 |
 | `EVAL_TRACE_MAX_TRACES` | 50000 | Target trace count, from 1 to 10000000. Pinned traces can exceed the target. |

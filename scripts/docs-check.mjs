@@ -27,7 +27,7 @@ const files = ['README.md', 'README.zh-CN.md', 'CONTRIBUTING.md', 'SECURITY.md',
 const errors = [];
 for (const file of files) {
   const text = await readFile(file, 'utf8');
-  const limit = file.startsWith('README') ? 350 : /^docs\/(concepts|guides)\//.test(file) ? 300 : Infinity;
+  const limit = file.startsWith('README') ? 120 : /^docs\/(concepts|guides|getting-started)\//.test(file) ? 300 : Infinity;
   if (text.split('\n').length > limit) errors.push(`${file}: exceeds ${limit} lines`);
   if (/\/(Users|home)\/[a-zA-Z0-9_-]+|(?:rtk_|sk-bf-|oc_sk_)[a-zA-Z0-9_-]{12,}|(?:ghp_|gho_)[a-zA-Z0-9]{12,}/.test(text)) errors.push(`${file}: personal path or credential in public documentation`);
   if (/赋能|抓手|生态闭环|极致丝滑|降维打击|工业级天花板/.test(text)) errors.push(`${file}: empty promotional language`);

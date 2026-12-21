@@ -82,15 +82,19 @@ test('second identity cannot read first labels, conflict is quarantined, indepen
     const fixture=await replay.generate(input);
     return {...fixture,usage:{...fixture.usage,source:'external-agent'}};
   }};
-  const accounts=['admin','reviewer'].map(role=>({username:role,role,password:'ephemeral-test-account-'+role}));
+  const accounts=['admin','peer','reviewer'].map(username=>({username,role:username==='reviewer'?'reviewer':'admin',password:'ephemeral-test-account-'+username}));
   const app=createApplication({dataDir,allowDemoAccounts:false,accounts,provider});
   t.after(async()=>{await app.close();await replay.close?.();await rm(dataDir,{recursive:true,force:true});});
   await app.listen(0);
   const auth=await Promise.all(accounts.map(({username,password})=>request(app.baseUrl,'/auth/login',{method:'POST',body:{username,password}})));
-  const [admin,reviewer]=auth.map(a=>api(app.baseUrl,a.token));
-  await reviewer('/admin/queue',undefined,403);
-  await reviewer('/admin/review-sets',undefined,403);
-  await reviewer('/sessions',undefined,403);
+  // Only administrators may finish v0.2 drafts. Restricted accounts use the
+  // unified V1 queue, including independent review and paired decisions.
+  const [admin,reviewer,restricted]=auth.map(a=>api(app.baseUrl,a.token));
+  await restricted('/admin/queue',undefined,403);
+  await restricted('/admin/review-sets',undefined,403);
+  await restricted('/sessions',undefined,403);
+  await restricted('/reviews/queue',undefined,403);
+  await restricted('/reviews/confirm',{},403);
   for (const id of ['one','two']) await enqueue(app.baseUrl,auth[0].token,provider,id);
   const items=(await admin('/reviews/queue')).items;
   assert.equal(items.length,2);

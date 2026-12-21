@@ -30,7 +30,7 @@ node app/scripts/eval-example.mjs
 The 60 handwritten labels demonstrate the calculation only. They are neither human-reviewed business examples nor observations from a model. The artifact in `artifacts/eval-example.json` cannot admit a live judge.
 
 ## Build the human-reviewed gold set
-
+For in-app reviews, [freeze the Test split and run the server judge](prepare-human-review.md#calibrate-from-the-console). The CLI path below takes independently reviewed records and a separate rubric. For older cases, administrators can fetch the [versioned review archive](../reference/platform-console-api.md#reviewed-datasets). An exported candidate still needs independent review.
 If you used [blind review](prepare-human-review.md), download **独立复核集** and the matching rubric in **标注成果**. Supply the reviewed file to `--annotations` and the rubric to `--rubric`. The candidate export still needs independent review.
 
 For each rubric, collect at least 50 distinct input/output pairs, including at least 20 human passes and 20 human failures. Store the reviewer identity and review time. Choose the first failure in the chain so downstream symptoms do not count as separate independent examples.

@@ -1,81 +1,52 @@
-# Prepare the first human review set
+# Review an answer without seeing the model score
 
-> **Audience**: Reviewers preparing a release evaluation<br>
-> **Time**: Depends on the number of real samples<br>
-> **Prerequisites**: A running server, a queued sample and an administrator or reviewer login<br>
-> **Result**: A saved decision, an automatic check for each confirmed failure, and a calibration candidate
+> **Audience** Reviewers and evaluation owners<br>
+> **Time** About five minutes for the first case<br>
+> **Prerequisites** A queued sample and an administrator or reviewer login<br>
+> **Result** A saved decision, an executable check for a confirmed failure and a label for a recorded answer
 
-## Start blind review locally
+## Prepare the queue
 
-Choose **Report a problem** on a task. Open [Blind review](http://127.0.0.1:4317/review) directly or select **Open blind review** in **Feedback & regression**. The page builds the check from the text you select.
+In **Sandbox**, select **Improve** on a task. In **Traces**, administrators can also choose **Queue review** for a whole conversation or a selected span. For a comparison, open **Compare** and choose **Queue blind pair**. Both replies must address identical prior messages.
 
-On a loopback demo you can enter as the local administrator. Use a [separate reviewer account](../reference/env-and-config.md) for independent decisions.
+A reviewer who has yet to see diagnostics opens [Review & Align → Queue](http://127.0.0.1:4317/review?lang=en). Reviewers see their queue and their own drafts. The page withholds model identifiers, scores, routing reasons and earlier decisions.
 
-## Review and submit a conversation
+## Decide what happened
 
-1. Read the original input, sent replies and channel receipts. Drafts are marked separately. Skip incomplete evidence. No model scores, queue reasons or previous labels appear in this view.
-2. Select **通过** (pass) or **不通过** (fail) and write your reason. **保存草稿** saves a private draft. Switching samples also saves your edits.
-3. For a first failure, choose the earliest F1–F5 category and supply an acceptable reply. Quote the offending text, a repeated fragment allowed at most once, or a required phrase from your correction. **引用** copies an AI message or a selection within it. These checks match exact text, and paraphrases need further review.
-4. Select **核对标注** to inspect your decision, then select **确认提交**. For a failure, the server saves both records only if the check rejects the original and accepts the correction. Run the agent again to test the fix.
+1. Read the prior messages, the answer under review and any subsequent user comment. A user acknowledgement after the reply stays outside the input used for the regression.
+2. Select text in the answer to quote it. Choose **Pass** or **Fail** and write a reason. Skip a sample when the record is too incomplete for a decision.
+3. For a first failure, choose the earliest applicable category. Supply an acceptable correction and a short literal phrase to require, exclude or allow at most once.
+4. Check that the rule rejects the original and accepts the correction. If it accepts both, make the phrase more specific. A [worked example](../getting-started/03-first-flywheel-loop.md) shows why this matters.
+5. Choose **Submit and continue**. The next sample opens automatically. Choose **Undo** within five seconds to return to the previous item.
 
-## Add a second reviewer login
+For a pair, choose A, B or tie and give a reason. A preference records which reply you favored. It supplies no binary human label. See [keyboard shortcuts](../reference/console-controls.md#review-and-calibration).
 
-Independent review exports require two matching decisions from separate non-demo identities.
+## Locate the result
 
-1. For a new local review environment, provision distinct `APP_ADMIN_PASSWORD` and `APP_REVIEWER_PASSWORD` values before starting the server. Use a fresh `APP_DATA_DIR` and collect the samples there. See [account setup](../reference/env-and-config.md).
-2. Never share credentials between reviewers.
-3. Sign in as `reviewer` if `admin` went first, or as `admin` if `reviewer` went first. Then open the same material in [Blind review](http://127.0.0.1:4317/review) and judge it independently.
-4. Inspect the decision with **核对标注** and submit with **确认提交**. Disagreement keeps the record out of the calibration set.
+An administrator opens **Results** and expands the decision. Follow the links to the source trace or saved items.
 
-## Separate calibration and regression
-
-The first decision determines what the server saves.
-
-| Entry and verdict | Created record | Requirement |
-| --- | --- | --- |
-| Pass (**通过**) in **Blind review** | Calibration candidate | Two matching decisions before independent export |
-| Failure (**不通过**) in **Blind review** | Calibration candidate and regression with the same ID | Original fails and correction passes |
-| Legacy case in **Feedback & regression** | One chosen destination with your own L1 assertion or binary rubric | Independent review for calibration candidates |
-
-- Administrators download candidates and regressions under **标注成果**.
-- Blind-review cases stay out of automatic optimizer splits.
-
-## Check which evidence qualifies
-
-A loopback demo allows local administrator sign-in so you can work through the review flow. Treat demo activity as separate from live calibration evidence.
-
-- Demo, protocol, redacted and simulated data cannot qualify for live calibration.
-- Independent review exports require two matching decisions on eligible native or external evidence with separate non-demo identities.
-- A fixture or generated attack is useful for a software test and cannot supply missing human gold.
-
-## Export records and calibrate the judge
-
-Under **标注成果**, download the matching rubric and reviewed records for one version. Confirm that the exported set meets every admission threshold before requesting judge calls.
-
-| Requirement | Threshold |
+| Decision | What the service records |
 | --- | --- |
-| Independent agreement | Two matching decisions from separate non-demo identities |
-| Reviewed pair count | At least 50 distinct pairs for each rubric |
-| Class counts | At least 20 passes and 20 failures |
-| Judge receipts | Real two-order judge run with preserved input and output bindings |
+| Pass with an answer | A calibration candidate in **Human labels** |
+| Fail with a verified correction | A case in **Reviewed regressions** and a calibration candidate with the same decision ID |
+| Confirmed failure with no delivered answer | A regression case. There is no reply for a judge to quote. |
+| A, B or tie | A preference for the pair |
 
-Run the [binary calibration command](calibrate-binary-judge.md) with the two matching downloads. The CLI checks the rubric binding and class counts before requesting judgments.
+Demo, protocol and simulation labels are useful for testing this workflow. They cannot qualify as live calibration evidence.
 
-Use the supplied template files to start the handoff without invented labels.
+## Collect an independent decision
 
-- The [empty calibration template](../templates/human-calibration.template.json) starts the handoff and contains no labels.
-- The [records array](../templates/calibration-records.template.json) and [rubric file](../templates/binary-rubric.template.json) are separate CLI starting files. The empty records array deliberately fails calibration admission.
+Provision separate administrator and reviewer logins in a fresh data directory before collecting live examples. Use `APP_ADMIN_PASSWORD` and `APP_REVIEWER_PASSWORD` as described in [account setup](../reference/env-and-config.md). Never share credentials.
 
-Record the actual reviewer identity and review time, preserve each input and output binding, and run the real two-order judge to obtain its receipts. Follow [binary judge calibration](calibrate-binary-judge.md) for the exact record schema and command.
+After the first reviewer's undo window closes, a different reviewer opens the same sample and judges independently. The result shows whether the two agreed. Disagreements remain visible for investigation. For a live comparison, check that the source is eligible, complete, and still matches the reviewed evidence. Older decisions without a recorded account mode require fresh independent review.
 
-## Run local admission preflight
+## Calibrate from the console
 
-Configure the approved rubric, calibration, reviewed dataset and bound baseline paths using the [live evaluation job reference](../reference/evaluation-jobs.md). The console rechecks admission before making model calls, and a missing or changed artifact keeps the stage closed.
+1. In **Datasets**, organize the reviewed answers into splits. Move the held-out examples to Test and publish a snapshot. Avoid repeating an input across splits. Edits to the evidence itself require fresh review.
+2. Open **Review & Align → Judge alignment**, create a judge or select an existing one and check its rubric. Only eligible Train or Dev items can serve as examples.
+3. Select the frozen Test split and run the configured server judge. Examine FP and FN examples. Check the original reply, the human reason and the cited text.
+4. Publication requires independent agreement, at least 50 distinct pairs, at least 20 passes and 20 failures, and sensitivity and specificity of 0.90 or higher. Each judgment requires verified evidence in both answer orders. The remaining [live evaluation prerequisites](../reference/evaluation-jobs.md) still apply.
 
-After configuring those files and judge identity, run the local preflight check.
+For external evidence, use the [CLI calibration guide](calibrate-binary-judge.md) with the [record template](../templates/calibration-records.template.json) and [rubric template](../templates/binary-rubric.template.json). Empty templates intentionally fail admission. The [handoff template](../templates/human-calibration.template.json) keeps collection separate from scoring.
 
-```bash
-npm run eval:preflight
-```
-
-The command checks local admission without spending model quota and exits 1 while a prerequisite is absent or invalid. Its JSON report names the current blocking reason for L2 and L3. An admitted artifact set still needs actual live trials and independent review of its provenance before release.
+Use `npm run eval:preflight` to check locally configured files and judge identity without spending model quota. The CLI reports missing prerequisites for L2 and L3. The console also checks server-side publication and current evidence.

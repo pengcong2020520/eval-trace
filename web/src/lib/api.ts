@@ -26,6 +26,8 @@ export function message(error: unknown, t: Translate): string {
 
 const reasons: Record<string, [string,string]> = {
   INVALID_JSON: ['JSON 格式错误，请检查引号和括号。','Invalid JSON. Check quotes and brackets.'],
+  RECOVERY_REQUIRED:['上次回滚的恢复核验未结束，暂时不能切换稳定版。','Finish the previous recovery check before changing the stable version.'],
+  REPLAY_TAPE_MISSING:['未找到匹配的回放记录，请运行示例。','No recording matches this request. Run the sample.'],
   INVALID_ASSERTIONS: ['断言需要使用支持的规则和正确的参数。','Use supported assertion rules and valid arguments.'],
   INPUT_TEXT_REQUIRED: ['每条输入需要有文字或消息内容。','Give each input a prompt or a user message.'],
   INVALID_SPLIT: ['请选择训练、开发、测试、回归或能力划分。','Select a valid data split.'],

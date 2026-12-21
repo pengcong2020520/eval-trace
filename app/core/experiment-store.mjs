@@ -74,7 +74,7 @@ function trialSpans(trial, run, redactor) {
     name:typeof tool==='string'?tool:tool?.name,status:tool?.status,elapsedMs:tool?.elapsedMs,
     input:tool?.args ?? tool?.input,output:tool?.result ?? tool?.output,attributes:{'timing.unavailable':true},
   }));
-  return [root,...roles,...tools].map(s=>normalize(s,redactor,run.createdMs));
+  return [root,...roles,...tools].map(s=>normalize(s,redactor));
 }
 
 // Called inside the caller's single transaction for both arms of an import.

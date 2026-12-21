@@ -1,3 +1,4 @@
+import { independentReview } from './review-material.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { validateDataset } from '../eval/dataset.mjs';
 import { runEvaluation } from '../eval/runner.mjs';
@@ -92,11 +93,8 @@ function prepareDataset(db,versionId,mode,repeat) {
     const entry={id:'case-'+i,prompt,revision:data?.revision,attachments:data?.attachments,
       revisions:data?.revisions,mustRetainAcrossRevisions:data?.mustRetainAcrossRevisions,l1Assertions:item.assertions};
     if (mode==='live') {
-      const decision=db.prepare("SELECT * FROM review_decisions WHERE id=? AND status='confirmed'").get(item.expected?.decisionId ?? null);
-      const verified=decision && db.prepare(`SELECT 1 FROM review_queue q JOIN review_decisions second
-        ON second.queue_id=q.id AND second.role='independent' AND second.status='confirmed'
-        WHERE q.id=? AND q.status='confirmed' AND second.updated_ms<=?`).get(decision.queue_id,Date.now()-5000);
-      if (item.status!=='reviewed' || !verified) reject(409,'HUMAN_REVIEW_REQUIRED');
+      const decision=independentReview(db,item);
+      if (!decision) reject(409,'HUMAN_REVIEW_REQUIRED');
       entry.source='human-reviewed';
       entry.review={source:'human-review',reviewerId:decision.reviewer_id,reviewedAt:new Date(decision.updated_ms).toISOString()};
     }

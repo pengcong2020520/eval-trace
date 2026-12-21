@@ -1,58 +1,47 @@
 # Eval Trace
 
-Find the step where an agent went wrong. Review the conversation and turn a confirmed failure into a regression test.
+Read an agent’s reply next to the user’s question. Follow a bad answer back to the retrieval, model or tool call that produced it, then turn the mistake into a regression test.
 
 [English](README.md) · [简体中文](README.zh-CN.md)　·　[CI runs](https://github.com/pengcong2020520/eval-trace/actions/workflows/ci.yml) · [Docs checks](https://github.com/pengcong2020520/eval-trace/actions/workflows/docs-check.yml)
 
-<img src="./assets/readme/trace.svg" width="100%" alt="Eval Trace replays a batch export. After confirmation, a regression check accepts a limit of 500 and catches a change to 100.">
+![The Traces page shows a question about importing 501 files, an answer in two batches and separate results for rules, judging and stability.](assets/readme/trace.png)
 
-The [batch export example](docs/getting-started/03-first-flywheel-loop.md) checks that the specification keeps a limit of **500**. Change it to **100** and the test fails. The entire example runs locally without a model key.
+In this simulated example, the old agent suggests six batches. The new one knows the limit changed to **500** and suggests two. Two rules pass, the judge is diagnostic and a single observation leaves stability open.
 
-## Run your first replay
+## Run a local replay
 
-From a checkout with Node.js 24 or later, install the locked dependencies and start the app. Node's built-in SQLite stores your work locally.
+Use Node.js 24 or later. The included replay needs no model key. One Node process serves the console and stores your work in SQLite.
 
 ```bash
 npm ci
 npm start
 ```
 
-1. Open [the workbench](http://127.0.0.1:4317) and sign in as `alice` with `local-demo`.
-2. Run the prefilled task. Read the outline when the task pauses, then confirm it. Open the resulting file and find the batch limit.
-3. Choose **Report a problem** to send the step for review. Sign out, open [blind review](http://127.0.0.1:4317/review) and use the local demo administrator. [Review a response](docs/guides/prepare-human-review.md) before looking at diagnostic scores.
+1. Open [Sandbox](http://127.0.0.1:4317/sandbox?lang=en) and sign in with the prefilled local demo administrator.
+2. Select **Run sample**. The sample asks for a Chinese specification for bulk imports. Read the outline and choose **Confirm and continue**.
+3. Choose **Verify & preview**. Find the limit of `500` and the SHA-256 deduplication rule. Select **Adopt artifact** to record acceptance of the exact file.
+4. Open **View trace** on the final step. Read the response, expand a quality check, then open **Spans** to see how the agent produced the file.
 
-Replay uses handwritten protocol examples. If a changed request returns `REPLAY_TAPE_MISSING`, restore the example or connect [a live model](docs/guides/native-runtime.md). See the [zero-key tutorial](docs/getting-started/01-zero-key-quickstart.md) for the expected output.
+The replay uses handwritten events. A fresh run shows unscored layers until you supply evaluation evidence. [Run the offline checks](docs/getting-started/01-zero-key-quickstart.md) or [turn feedback into a test](docs/getting-started/03-first-flywheel-loop.md).
 
-## What you can do
+## Use your own agent
 
-| Task | Where to start |
+In **Traces → Connect app**, create a scoped key and copy a Node.js, Python or curl example. Send OTLP/HTTP JSON or [post a trace directly](docs/reference/ui-and-api-contracts.md#trace-ingestion-and-lookup). Keep the key on your server.
+
+| Question | Where to work |
 | --- | --- |
-| Trace model calls, tools and latency | [Diagnostics](docs/guides/use-the-consoles.md) |
-| Verify assertions and run security checks | [Evaluation gates](docs/guides/run-evaluation-gates.md) |
-| Compare a judge with independent human decisions | [Calibration guide](docs/guides/calibrate-binary-judge.md) |
-| Compare agent versions and improve one skill | [Bring your own agent](docs/guides/byo-agent-and-pack-upgrade.md) · [Optimize a skill](docs/guides/optimize-agent-skill.md) |
+| What did the agent retrieve and use? | [Traces](docs/guides/use-the-consoles.md) shows the conversation, timing, retrieved documents and individual calls. |
+| Can we catch this mistake next time? | [Review & Align](docs/guides/prepare-human-review.md) records independent verdicts. [Datasets](docs/reference/evaluation-api.md#save-a-case) checks a correction against the old answer and freezes the case. |
+| Did the fix help across versions? | [Experiments](docs/reference/evaluation-api.md#run-and-compare) compares matched cases, latency, cost and stability over repeated trials. |
+| How much can we trust the judge? | [Judge alignment](docs/guides/calibrate-binary-judge.md) shows where human and model verdicts disagree. |
+| Can we increase traffic? | [Rollout](docs/playbook/06-lightweight-rollout-and-ab.md) separates rehearsals from live cohorts, guardrails and recovery checks. |
 
-## How to read results
+## Read the evidence
 
-Replay checks the workflow. Live runs record actual model calls. A calibrated judge also needs independent human labels, a fixed rubric and verified model identity. [Evidence labels](docs/reference/evaluation-artifacts.md) explain which conclusions each result supports.
+Start with [the evaluation playbook](docs/index.md#evaluation-playbook) for failure analysis, rule tests, judge calibration, repeat trials and A/B testing. [Evidence labels](docs/reference/evaluation-artifacts.md) explain what each run can establish.
 
-## Six-step evaluation playbook
+See the [documentation map](docs/index.md) for [configuration](docs/reference/env-and-config.md), [commands](docs/reference/cli-commands.md), [agent integrations](docs/guides/external-agent.md) and [troubleshooting](docs/runbooks/troubleshooting.md).
 
-| Chapter | Engineering decision |
-| --- | --- |
-| [1. Error analysis and saturation](docs/playbook/01-error-analysis-and-saturation.md) | Separate known failures from human review and decide when new labels stop adding information |
-| [2. Context and trace diagnosis](docs/playbook/02-four-layer-context-and-trace-diagnosis.md) | Find context bloat and attribute TTFT or tail latency |
-| [3. L1 gates, TDD and mutation meta-eval](docs/playbook/03-l1-code-gates-tdd-and-mutation-meta-eval.md) | Turn failures into executable assertions and test the evaluator |
-| [4. Binary judging and calibration](docs/playbook/04-l2-binary-judge-and-rogan-gladen-calibration.md) | Measure judge error and correct observed prevalence |
-| [5. Multi-turn reliability and optimization](docs/playbook/05-l3-multi-turn-revise-pass-k-and-skill-optimizer.md) | Catch state loss, measure repeated success, and compare four dimensions |
-| [6. Lightweight rollout and A/B](docs/playbook/06-lightweight-rollout-and-ab.md) | Check cohort assignment and interpret user-level evidence |
+## Contribute
 
-## Go deeper
-
-- Browse the full [documentation map](docs/index.md) for concepts, guides, and references.
-- Look up progressive settings in [Environment and configuration](docs/reference/env-and-config.md) and every flag in [Commands](docs/reference/cli-commands.md).
-- Diagnose integration failures with the [troubleshooting runbook](docs/runbooks/troubleshooting.md).
-
-## Contributing and license
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development expectations and [SECURITY.md](SECURITY.md) for reporting security issues. Never commit gateway credentials, `.env` files, trace secrets, or reviewed private content. Code and synthetic fixtures are under [Apache 2.0](LICENSE).
+Read [Contributing](CONTRIBUTING.md) and the [security policy](SECURITY.md). Keep credentials and private conversations out of the repository. Code and synthetic fixtures use the [Apache 2.0 license](LICENSE).

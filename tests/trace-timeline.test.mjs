@@ -1,15 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { domain,organize,segments } from '../web/src/lib/waterfall.ts';
-
-function spanTimeline(spans) {
-  const bounds=domain(spans);
-  return {extentMs:Number.isFinite(bounds.first)?bounds.length:null,rows:organize(spans).map(row=>{
-    const {span}=row,bar=segments(span,bounds);
-    return {...row,durationMs:bar?span.endMs-span.startMs:null,offsetMs:bar?span.startMs-bounds.first:null,
-      leftPercent:bar?.x??null,widthPercent:bar?.w??null};
-  })};
-}
+import { spanTimeline } from './span-timeline.mjs';
 
 test('span timeline groups recorded parents, sorts siblings and keeps overlap on a shared scale', () => {
   const result = spanTimeline([

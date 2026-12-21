@@ -1,6 +1,6 @@
 # Evaluation math and a durable feedback loop
 
-Console metrics in Eval Trace come from authenticated server data without browser calculations. The three console views are Workbench, Diagnostics and Evaluation, where Evaluation runs expose gate status and admitted Pareto candidates, and the flywheel panel reports feedback, reviewed cases, queued facts and outbox delivery. This page is for engineers deciding what the local evidence means.
+A release decision depends on the unit of analysis. [Experiments](../reference/evaluation-api.md#run-and-compare) compares matched cases across versions. [Rollout](../reference/evaluation-api.md#control-a-release) compares user cohorts. Counts for queued reviews and outbox delivery remain available in the [administrative API](../reference/platform-console-api.md#evaluation).
 
 ## Analyze independent users
 

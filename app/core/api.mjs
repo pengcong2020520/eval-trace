@@ -45,7 +45,7 @@ export function createCore({ db, authenticate, body, platform, releases, rollout
       principal(db,req,route,authenticate,config);
       return input;
     };
-    const context = { db, user, route, url, read, redactor, platform };
+    const context = { db, user, route, url, read, redactor, platform, demo };
     if (url.pathname.startsWith('/api/v1/review/')) return reviewRoute(context);
     if (user.role === 'reviewer') reject(403,'REVIEW_ONLY');
     if (url.pathname.startsWith('/api/v1/keys')) return manageKeys(context);

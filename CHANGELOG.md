@@ -4,13 +4,13 @@ Changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- Use built-in SQLite for all durable facts and optional outbox delivery; remove PostgreSQL and application Compose deployment files.
-- Retain independent-user A/B and guardrail analysis as standalone evaluation helpers while removing the rollout and shadow runtime controls.
-- Keep the three console views; Evaluation now shows gates, Pareto evidence and flywheel/outbox state.
-- Hold exclusive local application ownership through startup recovery and every shutdown cleanup path.
-- Add a Diagnostics waterfall from recorded span timings, hierarchy and unavailable-value labels.
-- Preserve evaluation failure causes and verified partial usage; add offline artifact admission checks with zero network calls.
-- Keep console actions disabled until state refresh settles; make browser geometry checks and native CI state observation deterministic.
+- Accept OTLP/HTTP JSON and direct trace uploads with scoped keys, redaction, indexed search and retention controls.
+- Consolidate durable facts and the outbox in SQLite, acquire an exclusive runtime lock and back up older application data before migration.
+- Use a single bilingual React console for conversation review, span inspection, datasets, experiments, calibration, rollout and sandbox replay.
+- Freeze dataset snapshots and compare paired trials with uncertainty, score provenance and trace links.
+- Turn verified review failures into regression drafts. Preserve independent labels, five-second undo, taxonomy changes and judge disagreement evidence.
+- Add revision-aware rollout steps, guardrail checks, user-level A/B evidence, emergency rollback and recovery verification.
+- Retain the former vertical demos in the [v0.2 archive](docs/adr/0006-generic-core-and-react-ui.md).
 
 ## [0.2.0] - 2026-12-02
 

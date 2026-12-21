@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile,mkdtemp,rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createApplication } from '../app/server/application.mjs';
+import { createEvaluationJobs } from '../app/server/evaluation-jobs.mjs';
+import { createReplayProvider } from '../app/runtime/replay-provider.mjs';
+import { login,request } from '../scripts/test-helpers.mjs';
 import { test, expect, button, signIn, apiClient, fits } from './v1-browser.mjs';
 
 test('a saved case runs red and green, freezes, exports, survives a draft edit and drives repeated isolated runs',async({page,request})=>{
@@ -164,5 +170,59 @@ test('gate evidence separates replay, meta-eval, live prerequisites and diagnost
   expect(passed).toBe(total);
   await expect(page.getByText('Passed '+passed+' / '+total,{exact:false}).first()).toBeVisible();
   await expect(page.getByText('No live comparison available')).toBeVisible();
+  await fits(page);
+});
+
+test('a protocol double exercises the live Pareto layout and request and cache counters',async({page})=>{
+  const dataDir=await mkdtemp(join(tmpdir(),'pareto-console-'));
+  const candidates=[
+    {id:'stable',accuracy:.91,coverage:.8,p95LatencyMs:100,costPerValid:.02,currency:'CNY',sampleCount:2,isFrontier:true},
+    {id:'candidate',accuracy:.89,coverage:.9,p95LatencyMs:80,costPerValid:.015,currency:'CNY',sampleCount:2,isFrontier:true},
+  ];
+  const liveRunner={
+    preflight:()=>({available:true,source:'live-model',reasonCodes:[],configDigest:'synthetic-pareto-test'}),
+    async execute(){
+      return {source:'live-model',sampleCount:2,passed:2,failed:0,modelApiCalls:7,nativeModelApiCalls:5,
+        judgeApiCalls:2,tokenEfficiency:{cacheHitRate:.25},qualityGate:{passed:true,reasonCodes:[]},releaseGate:{passed:true,reasonCodes:[]},
+        pareto:{available:true,source:'live-model',candidates,reasonCodes:[]}};
+    },
+  };
+  const jobs=createEvaluationJobs({dataDir:join(dataDir,'jobs'),listCases:()=>[],liveRunner});
+  const app=createApplication({dataDir:join(dataDir,'app'),provider:createReplayProvider(),evaluationJobs:jobs});
+  try{
+    await app.listen(0);
+    const {token}=await login(app.baseUrl,'admin');
+    const endpoint='/api/v1/experiments/gates';
+    const run=await request(app.baseUrl,endpoint,{token,method:'POST',body:{stage:'L2'}});
+    await expect.poll(async()=>(await request(app.baseUrl,endpoint,{token})).runs.find(r=>r.id===run.id)?.status).toBe('passed');
+    await signIn(page,app.baseUrl+'/experiments?tab=gates');
+    const table=page.getByRole('table').first();
+    await expect(table.locator('tbody tr').first().locator('td')).toHaveText(['stable','2','91%','80%','100 ms','CNY 0.02','Frontier']);
+    await expect(table.locator('tbody tr').last().locator('td')).toHaveText(['candidate','2','89%','90%','80 ms','CNY 0.015','Frontier']);
+    const history=page.locator('details[data-run-id="'+run.id+'"]');
+    await history.locator('summary').click();
+    for(const text of ['Model calls 7','Agent calls 5','Judge calls 2','Cache hit rate 25%'])await expect(history).toContainText(text);
+    await fits(page);
+  }finally{await app.close();await jobs.close();await rm(dataDir,{recursive:true,force:true});}
+});
+
+test('the import dialog rejects malformed reports and opens a paired comparison from JSON',async({page})=>{
+  await signIn(page,'/experiments');
+  await button(page,'Import report').click();
+  const dialog=page.getByRole('dialog');
+  const field=dialog.getByRole('textbox',{name:'Report JSON'});
+  await field.fill('{');
+  await button(dialog,'Import').click();
+  await expect(dialog.getByRole('alert')).toContainText('Invalid JSON');
+  const arm=pass=>({name:pass?'New revision':'Earlier revision',cases:[{
+    id:'batch',input:'How many?',title:'Import limit',output:pass?'500':'100',pass,
+  }]});
+  await dialog.getByLabel('Report file').setInputFiles({name:'paired.json',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify({baseline:arm(false),candidate:arm(true)}))});
+  await expect(field).toHaveValue(/New revision/);
+  await button(dialog,'Import').click();
+  await expect(page).toHaveURL(/baseline=.*candidate=/);
+  await expect(button(page,'Import limit')).toBeVisible();
+  await expect(button(page,/Fixed 1/)).toBeVisible();
   await fits(page);
 });

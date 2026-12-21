@@ -16,7 +16,8 @@ interface Candidate {id:string;name?:string;accuracy:number;coverage:number;p95L
 interface Frontier extends Capability {candidates?:Candidate[];runId?:string}
 interface GateJob {
   id:string;stage:Stage;status:string;source:string;updatedAt:number;createdAt:number;reasonCodes:string[];
-  modelApiCalls?:number;sampleCount?:number;passed?:number;failed?:number;cost?:number;currency?:string;
+  modelApiCalls?:number;nativeModelApiCalls?:number;judgeApiCalls?:number;tokenEfficiency?:{cacheHitRate?:number};
+  sampleCount?:number;passed?:number;failed?:number;cost?:number;currency?:string;
   releaseGate?:{passed:boolean;reasonCodes:string[]};progress?:{completed:number;total:number};
 }
 interface Gates {runs:GateJob[];capabilities:Record<Stage,Capability>;pareto:Frontier;calibration:Capability;
@@ -68,6 +69,9 @@ const HistoryEntry=memo(function HistoryEntry({entry}:{entry:GateJob}){
       <div className="row wrap small quiet">
         <EvidenceBadge source={entry.source}/>
         <span>{t('模型请求','Model calls')} {number(entry.modelApiCalls)}</span>
+        <span>{t('智能体调用','Agent calls')} {number(entry.nativeModelApiCalls)}</span>
+        <span>{t('裁判调用','Judge calls')} {number(entry.judgeApiCalls)}</span>
+        <span>{t('缓存命中率','Cache hit rate')} {percent(entry.tokenEfficiency?.cacheHitRate)}</span>
         <span>{entry.currency} {number(entry.cost,5)}</span>
       </div>
       {entry.releaseGate&&<Badge tone={entry.releaseGate.passed?'good':'warn'}>

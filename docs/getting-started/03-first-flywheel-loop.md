@@ -1,39 +1,37 @@
-# Turn a reported failure into a regression check
+# Turn an answer into a regression check
 
-Turn negative feedback from the local workbench into an annotated failure cluster, a saved regression case, and an executable assertion proven with a red/green check.
+> **Audience** Developers and reviewers trying a local replay<br>
+> **Time** Five minutes<br>
+> **Prerequisites** [A running local server](01-zero-key-quickstart.md) in replay mode<br>
+> **Result** A checked correction linked to its source trace and a separate human label
 
-> **Audience**: Developers trying the reviewer workflow<br>
-> **Time**: About five minutes<br>
-> **Prerequisites**: The local workbench started with Node.js 24<br>
-> **Result**: One annotated failure cluster and an executable assertion
+## Inspect the reply
 
-## 1. Run the scenario and flag the gap
+Sign in with the local demo administrator at [Sandbox](http://127.0.0.1:4317/sandbox?lang=en). Choose **Run sample**, then **Confirm and continue** after reading the outline. The final specification says that an import accepts up to 500 files. It leaves out a worked example for someone who has 501.
 
-1. Sign in as the demo user.
-2. Submit the prefilled batch-export specification.
-3. Read the outline, request the supplied revision, and confirm it. The final artifact includes the batch limit and SHA-256 verification requirement.
-4. Give the task negative feedback and explain which requirement should become a regression contract. Repeating the rating updates the same step cluster and must not flood the queue.
+For this exercise, use an extra acceptance criterion. The specification must show what to do with the first file over the limit. Enter this criterion under **Feedback** and choose **Improve**. Wait for **Feedback queued for review**.
 
-## 2. Review the report
+## Prove the rule catches the omission
 
-To judge the response without diagnostic hints, open [blind review](../guides/prepare-human-review.md). A report alone does not establish a failure. Mark the response as a pass if it preserves the requirements.
+1. Open [Review & Align → Queue](http://127.0.0.1:4317/review?lang=en). Read the user request and the final reply. A report asks for review. The reviewer decides if something failed.
+2. With the exercise criterion in mind, select **Fail**, choose the matching category and enter a reason such as “No example covers 501 files.”
+3. Select **Must include**, enter `501 个` as the check phrase and supply this short **Corrected response**.
 
-To reproduce the scripted check below, use the advanced form on a fresh queue item.
+   > 上限为 500 个。上传 501 个时提示分批上传。
 
-1. Sign out and sign in with the administrator demo account.
-2. Open the annotation queue and inspect the execution attempts.
-3. Write an open diagnostic note and select an executable assertion. For this scenario, require the final output to include `500` and `SHA-256`.
-4. Save the annotation. The dataset page now contains the regression case.
+4. Confirm that the original fails and the correction passes. As a counterexample, replace the phrase with `500`. Both answers contain it, so submission is blocked. Restore `501 个`.
+5. Choose **Submit and continue**. You have five seconds to undo the decision. Under **Results**, open **Regression case** to inspect the saved correction and its source.
 
-> [!NOTE]
-> The corrected output captures one reasonable answer. The assertion captures the actual invariant future runs must satisfy.
+This literal check protects one narrow example. For a real review, use the actual acceptance criteria and an adequate full correction. Keep a passing answer when it meets the request.
 
-## 3. Prove the check catches regressions
+## Reuse the case
 
-The automated HTTP journey uses a separate temporary workspace. It supplies the assertion and never changes your review.
+Edit the draft in **Datasets**. Publishing a snapshot freezes the cases, splits and content hash. Use the [runnable replay example](../reference/evaluation-api.md#save-a-case) if a captured prompt lacks the attachment needed by the supplied tape. A separate human label in **Human labels** records the original reply's verdict. Local demo labels stay diagnostic.
+
+To test the underlying replay contract in a temporary workspace, run the HTTP journey.
 
 ```bash
 npm run test:http
 ```
 
-It then changes `500` to `100` in the observed output. The original observation must pass, and the damaged one must fail. That red/green pair is the evidence that the annotation can prevent regression.
+This journey checks a different invariant. It changes the observed limit from `500` to `100` and verifies that the check detects the change. It leaves your local review untouched.

@@ -19,5 +19,5 @@ async function count(entry) {
 }
 await count('index.html');
 for(const key of Object.keys(manifest)) if (key.endsWith('/TracesPage.tsx')) await count(key);
-assert.ok(total<=110*1024,'Initial JavaScript over 110 KiB gzip: '+total);
-console.log('WEB PASS: login and traces use '+total+' bytes of JS gzipped (limit 112640)');
+assert.ok(total<=110000,'Initial JavaScript over 110 KB gzip: '+total);
+console.log('WEB PASS: login and traces use '+total+' bytes of JS gzipped (limit 110000)');

@@ -33,4 +33,4 @@ Native mode uses a pinned Codex App Server on macOS and Linux, current-user read
 
 ## Where to go next
 
-Start the [six-step playbook](../playbook/01-error-analysis-and-saturation.md) to connect this runtime boundary to evaluation practice.
+Start the [six-step playbook](../playbook/01-four-layer-context-and-trace-diagnosis.md) to connect this runtime boundary to evaluation practice.

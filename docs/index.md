@@ -9,6 +9,7 @@ Pick the page that matches your current task. Start with the [README](../README.
 | Developer | How does feedback become a test? | [First feedback loop](getting-started/03-first-flywheel-loop.md) |
 | Architect | Where are the boundaries? | [Architecture](concepts/architecture-overview.md) |
 | Contributor | What must pass before merge? | [Contributing](../CONTRIBUTING.md) |
+| Operator | Can we advance or roll back? | [Release controls](guides/use-the-consoles.md#rehearse-a-rollback) |
 | Operator | What does this error mean? | [Troubleshooting](runbooks/troubleshooting.md) |
 
 ## Understand the system
@@ -27,16 +28,18 @@ Pick the page that matches your current task. Start with the [README](../README.
 
 ## Evaluation playbook
 
-- [1. Error analysis and theoretical saturation](playbook/01-error-analysis-and-saturation.md)
-- [2. Four-layer context and trace diagnosis](playbook/02-four-layer-context-and-trace-diagnosis.md)
-- [3. L1 code gates, Red→Green TDD, and mutation meta-evaluation](playbook/03-l1-code-gates-tdd-and-mutation-meta-eval.md)
-- [4. L2 binary judging and Rogan–Gladen calibration](playbook/04-l2-binary-judge-and-rogan-gladen-calibration.md)
-- [5. L3 multi-turn revisions, pass^k, Pareto, and skill optimization](playbook/05-l3-multi-turn-revise-pass-k-and-skill-optimizer.md)
-- [6. Lightweight rollout and A/B statistics](playbook/06-lightweight-rollout-and-ab.md)
+The six chapters are in Chinese and follow one support conversation from its first incorrect reply to the release decision.
+
+- [1. 从一句答错的话追到具体节点](playbook/01-four-layer-context-and-trace-diagnosis.md)
+- [2. 定位首个错误，决定哪些样本需要人看](playbook/02-error-analysis-and-saturation.md)
+- [3. L1 用规则拦住同类错误](playbook/03-l1-code-gates-tdd-and-mutation-meta-eval.md)
+- [4. L2 用人工判断校准模型裁判](playbook/04-l2-binary-judge-and-rogan-gladen-calibration.md)
+- [5. L3 验证多轮记忆和重复运行的稳定性](playbook/05-l3-multi-turn-revise-pass-k-and-skill-optimizer.md)
+- [6. 灰度发布、A/B 测试与上线值班](playbook/06-lightweight-rollout-and-ab.md)
 
 ## Run and review
 
-- [Use the three consoles](guides/use-the-consoles.md)
+- [Follow a question through the console](guides/use-the-consoles.md)
 - [Run evaluation gates](guides/run-evaluation-gates.md)
 - [Calibrate a binary judge](guides/calibrate-binary-judge.md)
 - [Prepare human review](guides/prepare-human-review.md)

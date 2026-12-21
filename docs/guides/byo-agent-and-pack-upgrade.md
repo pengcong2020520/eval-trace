@@ -29,7 +29,7 @@ Each bundle must declare these fields.
 - Read-only execution with no native shell/file writes and `approvalPolicy:"never"`
 - 1–10 workflow steps, optional `confirm:true`, and quality/fast output caps
 
-Copy v1 to v2, increment the version, and change only the intended role, workflow, or skill layer. In a catalogue, point `stable` and `candidate` to their distinct `agentId@version` entries. The loader rejects symlinks, unsafe paths, duplicate identities, and equal stable/candidate hashes. Read [chapter 2](../playbook/02-four-layer-context-and-trace-diagnosis.md) before choosing the edit.
+Copy v1 to v2, increment the version, and change only the intended role, workflow, or skill layer. In a catalogue, point `stable` and `candidate` to their distinct `agentId@version` entries. The loader rejects symlinks, unsafe paths, duplicate identities, and equal stable/candidate hashes. Read [chapter 1](../playbook/01-four-layer-context-and-trace-diagnosis.md) before choosing the edit.
 
 Mount one pack for interactive checks with the command below.
 

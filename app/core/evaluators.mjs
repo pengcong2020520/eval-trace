@@ -1,3 +1,4 @@
+import { independentReview } from './review-material.mjs';
 import { randomUUID } from 'node:crypto';
 import { calibrateJudge, validateCalibrationArtifact } from '../eval/calibration.mjs';
 import { createBinaryJudge, requireJudgeConfig } from '../eval/judge.mjs';
@@ -31,14 +32,8 @@ function selectedRows(db,body,item,demo) {
     requireValue(isObject(exp) && typeof exp.humanPass==='boolean','HUMAN_LABEL_REQUIRED');
     const input=typeof row.input==='string'?row.input:json(row.input);
     const candidateOutput=textField(exp.candidateOutput ?? exp.failedOutput,32000);
-    const review=db.prepare(`SELECT d.reviewer_id,d.updated_ms FROM review_decisions d
-      JOIN review_queue q ON q.id=d.queue_id AND q.status='confirmed'
-      JOIN review_decisions s ON s.queue_id=q.id AND s.status='confirmed' AND s.role='independent'
-      JOIN traces t ON t.trace_id=q.trace_id AND t.provenance IN ('live-model','external-agent')
-      WHERE d.id=? AND d.status='confirmed' AND d.role='primary' AND s.reviewer_id<>d.reviewer_id
-        AND d.verdict=s.verdict AND s.updated_ms<=? AND t.trace_id=? AND d.verdict=?`)
-      .get(typeof exp.decisionId==='string'?exp.decisionId:null,Date.now()-5000,row.sourceTraceId,exp.humanPass?'pass':'fail');
-    if (!review || row.status!=='reviewed') reasons.add('INDEPENDENT_REVIEW_REQUIRED');
+    const review=independentReview(db,row);
+    if (!review) reasons.add('INDEPENDENT_REVIEW_REQUIRED');
     return {id:row.id,input,candidateOutput,humanPass:exp.humanPass,note:exp.note,
       baselineOutput:textField(exp.baselineOutput ?? exp.correctedOutput ?? candidateOutput,32000),
       ...(review?{review:{source:'human-review',reviewerId:review.reviewer_id,reviewedAt:new Date(review.updated_ms).toISOString()}}:{})};

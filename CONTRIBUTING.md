@@ -4,16 +4,16 @@ Prepare a change that passes Eval Trace CI gates and mainline regression. This g
 
 ## Development setup and CI gates
 
-Full development gates require Node.js 24, Python 3.11 or later, and the locked browser tools. CI selects Python 3.11. The three-command Quickstart remains Node-only.
+Use Node.js 24 and the locked development dependencies. The Playwright projects use Google Chrome on macOS and CI. On other platforms install Chromium with `npx playwright install chromium` or select a local Chrome installation with `BROWSER_TEST_CHANNEL=chrome`.
 
 Install the development tools, then run the same gates as CI.
 
 ```bash
 npm ci
-npx playwright install chromium
 npm run verify
-python3 -m unittest discover -s tests -p 'test_*.py'
 ```
+
+For frontend development run `npm start` and `npm run dev:web` in separate terminals. The production build type-checks the React source, emits static assets and checks the initial JavaScript budget. See [console setup](docs/reference/ui-and-api-contracts.md#run-the-console).
 
 ## Pull request workflow
 
