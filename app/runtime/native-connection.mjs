@@ -17,7 +17,9 @@ export function nativeBinary() {
   if (candidates.length !== 1) throw new Error('Official native Codex binary not found');
   const probeHome = mkdtempSync(path.join(tmpdir(), 'eval-trace-version-'));
   let version;
-  try { version = execFileSync(candidates[0], ['--version'], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH || '/usr/bin:/bin', HOME: probeHome, CODEX_HOME: probeHome } }).trim(); }
+  // On macOS concurrent first launches after npm ci can block on executable validation.
+  const timeout = process.platform === 'darwin' ? 30000 : 10000;
+  try { version = execFileSync(candidates[0], ['--version'], { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH || '/usr/bin:/bin', HOME: probeHome, CODEX_HOME: probeHome } }).trim(); }
   finally { rmSync(probeHome, { recursive: true, force: true }); }
   if (version !== `codex-cli ${CODEX_VERSION}`) throw new Error('Unsupported native Codex version');
   return candidates[0];

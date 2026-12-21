@@ -9,7 +9,7 @@ import { createEvaluationJobs } from '../app/server/evaluation-jobs.mjs';
 import { createReplayProvider } from '../app/runtime/replay-provider.mjs';
 
 async function login(page, username) {
-  await page.goto('/');
+  await page.goto('/?legacy=1');
   await expect(page.getByRole('button', { name: 'Open workbench' })).toBeEnabled();
   await expect(page.getByLabel('Account', { exact: true })).toHaveValue('alice');
   await expect(page.getByLabel('Password', { exact: true })).toHaveValue('local-demo');
@@ -224,7 +224,7 @@ test('evaluation console renders admitted Pareto candidates as a table', async (
       const listing = await (await context.request.get(app.baseUrl + '/admin/evals', { headers: { authorization: `Bearer ${auth}` } })).json();
       return listing.runs.find((entry) => entry.id === started.run.id)?.status;
     }, { timeout: 10000 }).toBe('passed');
-    await page.goto(app.baseUrl);
+    await page.goto(app.baseUrl+'/?legacy=1');
     await page.getByLabel('Account', { exact: true }).fill('admin');
     await page.getByLabel('Password', { exact: true }).fill('local-demo');
     await page.getByRole('button', { name: 'Open workbench' }).click();
@@ -340,7 +340,7 @@ test('native preprovisioned login accepts an operator account without demo crede
   try {
     await app.listen();
     const health = await (await context.request.get(app.baseUrl + '/health')).json(); expect(health.mode).toBe('native'); expect(health.authMode).toBe('preprovisioned');
-    await page.goto(app.baseUrl);
+    await page.goto(app.baseUrl+'/?legacy=1');
     await expect(page.getByRole('button', { name: 'Open workbench' })).toBeEnabled();
     await expect(page.getByLabel('Account', { exact: true })).toHaveValue('admin'); await expect(page.getByLabel('Account', { exact: true })).toHaveAttribute('autocomplete', 'username');
     expect(await page.getByLabel('Account', { exact: true }).evaluate(node => node.tagName)).toBe('INPUT');
@@ -452,7 +452,7 @@ test('Diagnostics displays context bloat badges, saturation funnel, and 1-click 
 
   try {
     await app.listen();
-    await page.goto(app.baseUrl);
+    await page.goto(app.baseUrl+'/?legacy=1');
     await expect(page.getByRole('button', { name: 'Open workbench' })).toBeEnabled();
     await page.getByLabel('Account', { exact: true }).fill('alice');
     await page.getByLabel('Password', { exact: true }).fill('local-demo');
@@ -572,7 +572,7 @@ test('Evaluation rollout card starts shadow, records a rollback, and runs fixtur
 
   try {
     await app.listen();
-    await page.goto(app.baseUrl);
+    await page.goto(app.baseUrl+'/?legacy=1');
     await expect(page.getByRole('button', { name: 'Open workbench' })).toBeEnabled();
     await page.getByLabel('Account', { exact: true }).fill('admin');
     await page.getByLabel('Password', { exact: true }).fill('local-demo');
@@ -635,7 +635,7 @@ test('standalone blind review can resume a private draft and requires explicit c
     await helpers.request(app.baseUrl,'/tasks/feedback',{token:a.token,method:'POST',body:{taskId,threadId,rating:'down',text:'PRIVATE-REASON'}});
     const requests=[];
     page.on('request',req=>requests.push(new URL(req.url()).pathname));
-    await page.goto(app.baseUrl+'/review');
+    await page.goto(app.baseUrl+'/review?legacy=1');
     await page.locator('#demo').click();
     await expect(page.locator('#conversation')).toContainText('500');
     await expect(page.locator('body')).not.toContainText('PRIVATE-REASON');

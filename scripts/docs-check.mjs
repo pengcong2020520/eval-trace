@@ -9,7 +9,7 @@ async function walk(dir, suffix) {
   if (!existsSync(dir)) return output;
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const file = join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...await walk(file, suffix));
+    if (entry.isDirectory() && entry.name !== 'dist') output.push(...await walk(file, suffix));
     else if (suffix.test(entry.name)) output.push(file);
   }
   return output;

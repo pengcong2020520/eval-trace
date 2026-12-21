@@ -6,7 +6,7 @@ test('local admin pages prefill the demo login without submitting or overriding 
   const password=page.locator('#login [autocomplete=current-password]');
   let submissions=0;
   page.on('request',req=>{if(req.url().endsWith('/auth/login')) submissions++;});
-  for(const path of ['/review']){
+  for(const path of ['/review?legacy=1']){
     await page.goto(path);
     await expect(username).toHaveValue('admin');
     await expect(password).toHaveValue('local-demo');
@@ -24,7 +24,7 @@ test('local admin pages prefill the demo login without submitting or overriding 
   let resume;
   const hold=new Promise(resolve=>{resume=resolve;});
   await page.route('**/health',async route=>{await hold;await route.continue();});
-  await page.goto('/review',{waitUntil:'domcontentloaded'});
+  await page.goto('/review?legacy=1',{waitUntil:'domcontentloaded'});
   await pending;
   // A password manager can populate the form before the auth panel is shown.
   await username.evaluate(field=>{field.value='another-account';});
@@ -36,7 +36,7 @@ test('local admin pages prefill the demo login without submitting or overriding 
 
 test('preprovisioned admin pages do not prefill demo credentials',async ({page})=>{
   await page.route('**/health',route=>route.fulfill({json:{authMode:'preprovisioned'}}));
-  for(const path of ['/review']){
+  for(const path of ['/review?legacy=1']){
     await page.goto(path);
     await expect(page.locator('#login')).toBeVisible();
     await expect(page.locator('#demo')).toBeHidden();
@@ -46,7 +46,7 @@ test('preprovisioned admin pages do not prefill demo credentials',async ({page})
 });
 
 async function signIn(page, username) {
-  await page.goto('/');
+  await page.goto('/?legacy=1');
   await expect(page.getByRole('button', { name: 'Open workbench' })).toBeEnabled();
   await expect(page.getByLabel('Account', { exact: true })).toHaveValue('alice');
   await expect(page.getByLabel('Password', { exact: true })).toHaveValue('local-demo');

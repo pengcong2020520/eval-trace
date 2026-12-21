@@ -374,7 +374,7 @@ function buildImportMismatchRun() {
 }
 
 async function signInAdmin(page, baseUrl) {
-  await page.goto(baseUrl);
+  await page.goto(baseUrl+'/?legacy=1');
   await expect(page.getByRole('button', { name: 'Open workbench' })).toBeEnabled();
   await page.getByLabel('Account', { exact: true }).fill('admin');
   await page.getByLabel('Password', { exact: true }).fill('local-demo');

@@ -1,5 +1,15 @@
 # Local UI and HTTP contracts
 
+## Run the console
+
+Use Node.js 24 and run `npm ci`, then `npm start`. Startup builds the console if it is missing or the sources have changed. For frontend development run `npm run dev:web` in a second terminal. Vite proxies local API calls to port 4317. Use `npm run build:web` to replace the production assets in `app/web/dist/` directly. Browser tests and packaging rebuild those assets for you.
+
+Open [Traces](http://127.0.0.1:4317/traces) to inspect a conversation. Use **Connect app** for a scoped key and an OTLP example, or [Sandbox](http://127.0.0.1:4317/sandbox) to run a recorded sample without an account at a model provider. A local demo fills the sign-in form and waits for you to submit it. Preprovisioned environments start with empty fields.
+
+The trace list loads at most 200 rows per request. Select a row to see the response and evaluation layers. Open **Spans** for timing and payloads, then **Copy link** to share a location with someone who already has access. **Add to dataset** and **Queue review** act on the selected span in this view and on the whole trace in the conversation view. Unscored layers and missing timestamps stay empty.
+
+The transitional console remains available at [the local compatibility entry](http://127.0.0.1:4317/?legacy=1) for workflows still moving to the new pages.
+
 ## Trace ingestion and lookup
 
 Use an administrator session to create a key with `POST /api/v1/keys`. Send a name, an array of scopes and optionally an absolute `expiresMs`. Copy the returned `secret` once. `GET /api/v1/keys` shows prefixes and usage, and `DELETE /api/v1/keys/:id` revokes a key. The server stores its digest. Supply the secret in the Authorization Bearer header. A key cannot act as a user session, manage keys, control releases or open workspaces.
