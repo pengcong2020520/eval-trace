@@ -12,6 +12,7 @@ import type { TraceList,TraceRow } from '../lib/types';
 import { Badge, Busy, Empty, IconButton, Pager, Problem } from '../components/Shared';
 import styles from './TracesPage.module.css';
 
+const DiagnosisPage=lazy(()=>import('./DiagnosisPage'));
 const TraceDetail=lazy(()=>import('../components/TraceDetail'));
 
 const criteria=['q','source','status','version','model','environment','minMs','maxMs','minScore','maxScore','bloat','sessionId','experimentId'];
@@ -140,7 +141,11 @@ function FilterBar({facets,change}:{facets:TraceList['facets'];change:(q:Query,r
   </div>;
 }
 
-export default function TracesPage({openSettings}:{openSettings:()=>void}) {
+export default function TracesPage(props:{openSettings:()=>void}) {
+  const {get}=useQueryState();
+  return get('mode')==='diagnosis'?<Suspense fallback={<Busy/>}><DiagnosisPage/></Suspense>:<TraceExplorer {...props}/>;
+}
+function TraceExplorer({openSettings}:{openSettings:()=>void}) {
   const {t}=useLang(),{user}=useWorkspace();
   const {get,update}=useQueryState();
   const small=useMedia('(max-width: 899px)');
@@ -165,6 +170,7 @@ export default function TracesPage({openSettings}:{openSettings:()=>void}) {
         <div className="page-title"><h1>{t('链路观测','Traces')}</h1>
           {data&&<Badge>{number(data.total)}</Badge>}</div>
         <div className="actions">
+          <button className="button" onClick={()=>go('traces',{mode:'diagnosis'})}>{t('根因分析','Root causes')}</button>
           <IconButton label={t('刷新链路','Refresh traces')} onClick={retry} disabled={loading}><RefreshCw size={16} className={loading?'spin':''}/></IconButton>
           {user.role==='admin'&&<button className="button" onClick={openSettings}><Plug size={15}/>{t('接入应用','Connect app')}</button>}
         </div>

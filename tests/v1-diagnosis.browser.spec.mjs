@@ -1,0 +1,68 @@
+import { randomUUID } from 'node:crypto';
+import { startRequest } from '../app/observability/request-trace.mjs';
+import { test, expect, button, signIn, apiClient, fits } from './v1-browser.mjs';
+
+const gates=['L1','L2','L3'].map(layer=>({layer,status:'passed'}));
+
+async function upload(client,series,cohort,trial) {
+  const request=startRequest({sessionId:randomUUID(),businessTaskId:randomUUID(),name:'Store enquiry',
+    input:'When does the River Street store open?',receiptRequired:true});
+  const kept=cohort==='candidate';
+  request.record('profile',{output:{facts:['River Street','9 am']}});
+  const record={text:kept?'River Street\n9 am':'9 am',ids:kept?['location','time']:['time']};
+  const span=request.record('record',{name:'Prepare a note',attributes:{operator:'tail'},input:{limit:kept?2:1,
+    items:[{id:'location',text:'River Street'},{id:'time',text:'9 am'}]},output:record});
+  const writer=request.record('generate',{output:{text:'today'}});
+  const text=record.text+' today';
+  request.record('assemble',{input:{recordId:span.spanId,generationId:writer.spanId},output:{text}});
+  request.record('policy',{output:{blocked:false}});
+  request.record('delivery',{output:{text,status:'sent'}});
+  request.record('assessment',{output:{checks:[{id:'street',dimension:'facts',label:'Include street',passed:true,
+      rule:{kind:'retain',value:'River Street'}}]}});
+  if (!kept) request.record('annotation',{output:{dimension:'Clarity',verdict:'Incomplete',comment:'No location supplied.'}});
+  const evaluation={series,caseId:'Store-9',trial,topic:'Opening hours',cohort,origin:kept?'observed':'reconstructed'};
+  const doc=request.finish({total:1,evaluation,output:text,metadata:{gates}});
+  await client('traces',doc);
+  return {trace:doc.traceId,span:span.spanId};
+}
+
+test('topic results, paired chats, cause evidence, replay and a deep link to the original span',async({page,request})=>{
+  const series=randomUUID(),client=await apiClient(request);
+  let sample;
+  for (const trial of [1,2,3]) {
+    const row=await upload(client,series,'baseline',trial);
+    if (trial===2)sample=row;
+    await upload(client,series,'candidate',trial);
+  }
+  await signIn(page);
+  await button(page,'Root causes').click();
+  await expect(page.getByRole('heading',{name:'Root cause analysis',exact:true}).first()).toBeVisible();
+  const dataset=(await client('diagnostics')).datasets.find(d=>d.series===series);
+  await page.getByLabel('Series',{exact:true}).selectOption(dataset.id);
+  await expect(page.getByText('100.0%',{exact:true})).toBeVisible();
+  await expect(page.getByText('0.0%',{exact:true})).toBeVisible();
+  await expect(page.getByText('When does the River Street store open?',{exact:true})).toHaveCount(2);
+  await page.getByLabel('Filter issues').selectOption('miss');
+  await button(page,'Trial 2').click();
+  await page.locator('[data-request="'+sample.trace+'"]').click();
+  await expect(page.getByText('No location supplied.')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Root cause analysis'}).getByText('Record limit dropped a known fact',{exact:true})).toBeVisible();
+  await expect(page.getByText('Passed despite this issue Pre-send check · L1 · L2')).toBeVisible();
+  await expect(page.getByRole('spinbutton',{name:'Record limit'})).toHaveValue('2');
+  await button(page,'Run replay').click();
+  await expect(page.getByText('Step output changed')).toBeVisible();
+  await expect(page.getByText(/Original matched.*External calls 0/)).toBeVisible();
+  await fits(page);
+  await page.reload();
+  await expect(page.locator('[data-request="'+sample.trace+'"]')).toHaveAttribute('aria-pressed','true');
+  await expect(button(page,'Trial 2')).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button',{name:'Prepare a note',exact:true}).first().click();
+  await expect(page).toHaveURL(new RegExp('trace='+sample.trace+'.*span='+sample.span));
+  await expect(page.getByLabel('Trace details')).toBeVisible();
+  await page.goBack();
+  await page.getByLabel('Find a conversation').fill('does not match');
+  await expect(page.getByText('No matching conversations')).toBeVisible();
+  await button(page,'Clear').click();
+  await expect(page.getByText('When does the River Street store open?',{exact:true})).toHaveCount(2);
+  await fits(page);
+});
