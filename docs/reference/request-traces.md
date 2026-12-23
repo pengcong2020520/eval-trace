@@ -1,0 +1,67 @@
+# Follow a request to its receipt
+
+The [request recorder](../../app/observability/request-trace.mjs) produces one complete JSON trace for each incoming message, scheduled continuation or callback. A session groups related requests. A business task can continue in another session. Synchronous agent calls, tools and retries belong under the request that started them.
+
+## Capture a request
+
+Use a fresh session per independent conversation. Reuse the same case ID and trial number across releases for comparison. Give distinct releases separate cohorts and sessions.
+
+```js
+import { startRequest } from './app/observability/request-trace.mjs';
+
+const request = startRequest({
+  name: 'Store hours', sessionId: 'session-A', businessTaskId: 'task-8',
+  input: 'When does River Street open?', receiptRequired: true
+});
+request.record('profile', { output: { facts: ['River Street', '9 am'] } });
+const record = request.record('record', {
+  attributes: { operator: 'tail' },
+  input: { limit: 1, items: [{ id: 'place', text: 'River Street' }, { id: 'time', text: '9 am' }] },
+  output: { ids: ['time'], text: '9 am' }
+});
+request.record('assemble', { input: { recordId: record.spanId }, output: { text: '9 am today' } });
+request.record('delivery', { output: { status: 'sent', text: '9 am today' } });
+request.record('assessment', { output: { checks: [{
+  id: 'address', dimension: 'facts', label: 'Preserve location', passed: null,
+  rule: { kind: 'retain', value: 'River Street' }
+}] } });
+const body = request.finish({
+  total: 1, output: '9 am today',
+  evaluation: { series: 'store', caseId: 'opening', topic: 'Hours', cohort: 'A', trial: 1 }
+});
+```
+
+This example uses simulated evidence. Send the resulting object to `POST /api/v1/traces` with an authenticated admin or a key with `traces:write`. Supply only the minimum permitted input and output excerpts. Keep credentials, private reasoning and unapproved source material outside the payload.
+
+Use `observe(stage, fields, run, project)` for a measured operation. The operation receives the parent ID for nested calls. The explicit projector determines which output is recorded. Use `record` for pre-existing observations and leave unknown times empty. Close a request only after every measured operation settles.
+
+## Link the chain
+
+| Field | Contract |
+|---|---|
+| `sessionId`, `businessTaskId` | Stable, non-personal IDs supplied at request start |
+| `trigger` | `user`, `system` or `callback`. Never reconstruct a new customer message from an old post. |
+| `position`, `previous` | One-based order and the actual preceding `{traceId, spanId}`, typically a receipt. A cross-session callback must link to the same task. |
+| `total`, `evaluation` | Optional unless comparing cohorts. Provide the total number of requests in the session and a stable series, case ID, topic, cohort and one-based trial. Use `eligible: false` for separate control cases. |
+| `evaluation.origin` | `observed` for new telemetry or `reconstructed` for a projection of earlier evidence |
+| `metadata.gates` | Original per-session L1 and L2 outcomes repeated on each request. Preserve missing scores. L3 repeats are grouped by case and cohort. |
+
+Upload complete requests in causal order. A retry of the same normalized snapshot is safe. Appending a child or changing a receipt on a sealed request returns a conflict. The existing incremental HTTP and OTLP formats remain available outside the request contract.
+
+## Read and challenge a finding
+
+`GET /api/v1/traces/{traceId}` includes linked requests, checks, evidence span IDs, diagnostic findings and available replay plans. Filter the trace list by `businessTaskId`, `sessionId`, `series`, `caseId`, `cohort` or `trigger`. `GET /api/v1/diagnostics` lists the available comparisons and the most recent series. Use the returned `dataset` ID to select another comparison. Each comparison is scoped to one producer, capped at 5,000 requests. Incomplete sessions remain unknown.
+
+Trace stages are carried in `attributes.stage`. Keep the actual user input, profile facts, query, ranked candidates, filter reasons, record, context, generation, assembly, policy and delivery separate. Give each attempt its own span. An assembly references its `generationId` and `recordId` in its input. Delivery carries the actual `text`, receipt reference and status (`sent`, `stopped` or `withheld`).
+
+An assessment reports an array of checks with ID, label, dimension and a Boolean or unknown result. Supported dimensions are delivery, consent, safety, intent, facts, use, quality and human. Literal `retain` and `avoid` rules are recalculated against delivered text. Other checks remain attributed to the supplied evaluator. A missing receipt never proves a correct answer.
+
+Send `{spanId, etag, set: {limit: 2}}` from a returned plan to `POST /api/v1/traces/{traceId}/replay`. This read-only operation first reproduces the observed output and then changes one field. It accepts no code, URLs, external tools or model requests.
+
+| Operator | Captured fields | Single change |
+|---|---|---|
+| `tail` | Ordered items with ID and text, limit, optional separator, observed IDs and joined text | Keep a different number of recent items |
+| `select` | Ranked IDs with comparison keys, existing keys, limit, deduplication order and selected IDs | Remove existing content first or last |
+| `containsAny` | Actual text, literal terms and observed Boolean result | Prefix one of those terms to probe sensitivity |
+
+Missing, clipped, masked or contradictory operator evidence blocks replay. A reproduced transformation establishes only that local effect. A transport failure locates a boundary. A competing explanation remains a hypothesis until independently tested. These findings do not grant approval to release a version or label a regression case.

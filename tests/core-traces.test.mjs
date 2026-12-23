@@ -130,6 +130,10 @@ test('runtime turns carry observed status, owner filtering, facets and audit for
     await api(baseUrl,alice)('/api/v1/keys',undefined,403);
     const trace=await admin(route);
     assert.equal(trace.status,'waiting');assert.equal(trace.provenance,'replay-fixture');
+    assert.equal(trace.related.session[0].businessTaskId,trace.metadata.taskId);
+    assert.equal(trace.related.session[0].traceId,trace.traceId);
+    assert.equal(trace.analysis.impact,'unconfirmed');
+    assert.equal((await admin('/api/v1/traces?businessTaskId='+trace.metadata.taskId)).total,1);
     assert.equal(trace.environment,'replay');assert.equal(trace.agentId,'doc-architect');
     assert.notEqual(trace.agentVersion,'unknown');
     assert.equal(trace.input.text,provider.scenario.prompt);assert.ok(trace.output);assert.ok(trace.spans.length);

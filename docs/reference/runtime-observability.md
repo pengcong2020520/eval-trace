@@ -2,6 +2,8 @@
 
 This reference defines the runtime, proxy, redaction, trial, and authentication contracts used to capture verifiable execution evidence from native and external runs.
 
+For linked agent requests, receipt checks and controlled replay, see [Follow a request to its receipt](request-traces.md).
+
 ## Native provider
 
 Implementation lives in [native-provider.mjs](../../app/runtime/native-provider.mjs).
