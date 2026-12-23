@@ -13,6 +13,7 @@ import { Fold, TraceChat } from './PayloadRenderer';
 import { TraceQuality } from './TraceQuality';
 import styles from './TraceDetail.module.css';
 
+const TraceDiagnosis=lazy(()=>import('./TraceDiagnosis'));
 const Payload=lazy(()=>import('./SpanPayload'));
 const TraceWaterfall=lazy(()=>import('./TraceWaterfall'));
 const AddToDataset=lazy(()=>import('./AddToDatasetModal'));
@@ -130,6 +131,8 @@ function Overview({trace,select}:{trace:Trace;select:(id:string)=>void}) {
     {trace.datasets.length>0&&<div className={styles.datasets}>{trace.datasets.map(d=>
       <a key={d.id} href={href('datasets',{dataset:d.id})}><Badge tone="purple"><Database size={12}/>{d.name}</Badge></a>)}</div>}
     <TraceQuality trace={trace}/>
+    {!!trace.metadata.requestTrace&&<TraceChat input={trace.input} output={trace.output}/>}
+    {(trace.analysis||trace.related)&&<TraceDiagnosis key={trace.traceId} trace={trace} select={select}/>}
     {(primary||lookup)&&<div className={styles.insight}>
       {primary&&<button onClick={()=>select(highlights!)} className={failed?'danger':''}>
         {failed?t('异常节点','Failed span'):empty?t('检索返回为空','No documents'):t('耗时最长的子步骤','Slowest child step')}
@@ -139,7 +142,7 @@ function Overview({trace,select}:{trace:Trace;select:(id:string)=>void}) {
     </div>}
     {trace.errorCode&&<div className="problem">{trace.errorCode}</div>}
     {!!trace.truncated&&<p className="small danger">{t('此记录在采集时已截断，部分内容不可见。','Part of this record was truncated during ingestion.')}</p>}
-    <TraceChat input={trace.input} output={trace.output}/>
+    {!trace.metadata.requestTrace&&<TraceChat input={trace.input} output={trace.output}/>}
     {assets&&<Payload input={null} output={{artifacts:meta.artifacts}} kind="artifact"/>}
     {trace.tags?.length>0&&<div className={styles.tags}>{trace.tags.map((tag,i)=><Badge key={i}>{pretty(tag)}</Badge>)}</div>}
   </>;

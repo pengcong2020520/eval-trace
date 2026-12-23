@@ -1,4 +1,5 @@
 import type { Role } from './router';
+import type { Analysis, Related } from './diagnosis';
 
 export interface User {id:string;username:string;role:Role}
 export interface Health {
@@ -26,6 +27,7 @@ export interface Span {
   links:{traceId?:string;spanId?:string}[];costAmount:number|null;costCurrency:string|null;
 }
 export interface Trace extends TraceRow {
+  analysis?:Analysis; related?:Related;
   input:unknown;output:unknown;metadata:Record<string,unknown>;endMs:number|null;queueWaitMs:number|null;
   scores:Score[]; spans:Span[]; datasets:{id:string;slug:string;name:string}[];
   tags:string[];costAmount:number|null;costCurrency:string|null;parentTraceId?:string;
