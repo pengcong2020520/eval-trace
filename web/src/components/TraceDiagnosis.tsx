@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowRight, Play } from 'lucide-react';
 import { api, message } from '../lib/api';
 import type { Trace, Span } from '../lib/types';
-import type { Analysis, ReplayPlan, ReplayResult } from '../lib/diagnosis';
+import type { Analysis, Contrast, ReplayPlan, ReplayResult } from '../lib/diagnosis';
 import { label } from '../lib/diagnosis';
 import { object, pretty, useLang } from '../lib/i18n';
 import { href } from '../lib/router';
@@ -60,6 +60,29 @@ function Replay({plan,trace,select}:{plan:ReplayPlan;trace:Trace;select:Select})
       </div>
     </div>}
   </section>;
+}
+
+function PairedEvidence({pair,select,checks}:{pair:Contrast;select:Select;checks:Analysis['checks']}) {
+  const {t}=useLang();
+  const names=(ids:string[])=>ids.map(id=>checks.find(c=>c.id===id)?.label||id).join(' · ');
+  return <details className={styles.block}>
+    <summary>{t('生成节点配对复验','Paired generation study')} · {label(pair.outcome,t)}</summary>
+    {pair.reason?<p className="small quiet">{label(pair.reason,t)}</p>:<>
+      <p className="small quiet">{t('这是另行导入的模型调用。已核对原输入摘要和单个字段差异。复验没有重发消息，不改变原评分。','Imported model calls. The original input digest and a one-field difference match. No message was sent again and scores are unchanged.')}</p>
+      <div className={styles.pair}>
+        {[pair.before,pair.after].map((s,i)=>s&&<section key={i}>
+          <div className="row wrap"><b>{i?t('变更组','Variant'):t('原条件','Control')}</b>
+            <Badge tone={s.status==='passed'?'good':'warn'}>{label(s.status,t)}</Badge>
+          </div>
+          <p className="small quiet">{pair.field} · {i?pair.replacement:pair.original}</p>
+          {s.status==='blocked'?<p>{t('拦截原因','Blocked by')} · {s.reason}</p>:<p>{s.text}</p>}
+          {!!s.failed?.length&&<p className="small danger">{t('未通过','Missed')} · {names(s.failed)}</p>}
+        </section>)}
+      </div>
+      <p className="tiny quiet">{t('仅比较这些指标','Checks in this comparison')} · {names(pair.criteria??[])}</p>
+    </>}
+    <button className={styles.step} onClick={()=>select(pair.spanId)}>{t('核对配对证据','Inspect paired evidence')}</button>
+  </details>;
 }
 
 function Provenance({spans,select}:{spans:Span[];select:Select}) {
@@ -189,6 +212,7 @@ export default function TraceDiagnosis({trace,select}:{trace:Trace;select:Select
             {label(c.passed===true?'passed':c.passed===false?'failed':'unknown',t)}</Badge>
           <span>{c.label}{c.rule?' · “'+c.rule.value+'”':''}</span></button>)}
       </details>}
+      {a.contrasts?.map(pair=><PairedEvidence key={pair.spanId} pair={pair} checks={a.checks} select={select}/>)}
       {optIn&&<Provenance spans={spans} select={select}/>}
       {decisions.map(s=><Knowledge span={s} select={select} key={s.spanId}/>)}
       {a.plans.length>0&&<details className={styles.block} open={replays.size>0}>

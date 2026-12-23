@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { hash, json } from '../app/core/contracts.mjs';
 import { startRequest } from '../app/observability/request-trace.mjs';
 import { test, expect, button, signIn, apiClient, fits } from './v1-browser.mjs';
 
@@ -64,5 +65,41 @@ test('topic results, paired chats, cause evidence, replay and a deep link to the
   await expect(page.getByText('No matching conversations')).toBeVisible();
   await button(page,'Clear').click();
   await expect(page.getByText('When does the River Street store open?',{exact:true})).toHaveCount(2);
+  await fits(page);
+});
+
+test('match repeated inputs and inspect imported model contrasts independently of the original score',async({page,request})=>{
+  const client=await apiClient(request),series=randomUUID();
+  const model='simulated',attrs={settings:hash('params'),instructions:hash('guide')};
+  const source={goal:'concise',facts:['A','B']},evaluator=hash('v1'),label='Keep B';
+  for(const trial of [1,2]) {
+    const b=startRequest({agentHash:hash('v1'),agentVersion:'1.0',name:'Test',
+      sessionId:randomUUID(),input:'List letters',businessTaskId:randomUUID()});
+    const text=trial===1?'A':'AB';
+    const writer=b.record('generate',{model,attributes:{...attrs,payload:hash(json(source)),receipt:randomUUID()},output:{text}});
+    b.record('assemble',{input:{generationId:writer.spanId},output:{text}});
+    b.record('delivery',{output:{text,status:'sent'}});
+    b.record('assessment',{attributes:{version:evaluator},output:{checks:[{id:'letter',dimension:'facts',
+      label,rule:{kind:'retain',value:'B'},passed:true}]}});
+    if (trial===1) {
+      const row=(goal,pass)=>({model,receipt:randomUUID(),...attrs,evaluator,status:'scored',
+        payload:hash(json({...source,goal})),text:pass?'Both A and B':'A alone',checks:[{id:'letter',passed:pass}]});
+      b.record('contrast',{attributes:{operator:'paired_generation'},input:{writerId:writer.spanId,
+        request:source,field:'goal',replacement:'list all',criteria:['letter'],evaluator},
+        output:{control:row('concise',false),variant:row('list all',true)}});
+    }
+    await client('traces',b.finish({output:text,total:1,evaluation:{series,trial,cohort:'test',caseId:'alpha',topic:'letters'}}));
+  }
+  const dataset=(await client('diagnostics')).datasets.find(d=>d.series===series);
+  await signIn(page,'/traces?mode=diagnosis&dataset='+dataset.id);
+  await page.getByLabel('Filter issues').selectOption('paired');
+  await page.getByText('Paired generation study · Only variant passed').click();
+  await expect(page.getByText('Both A and B',{exact:true})).toBeVisible();
+  await expect(page.getByText('50.0%',{exact:true})).toBeVisible();
+  await fits(page);
+  await page.getByLabel('Filter issues').selectOption('matched');
+  await button(page,'See trial 2').click();
+  await expect(button(page,'Trial 2')).toHaveAttribute('aria-pressed','true');
+  await expect(button(page,'See trial 1')).toBeVisible();
   await fits(page);
 });

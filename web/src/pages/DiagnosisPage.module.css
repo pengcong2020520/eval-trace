@@ -77,3 +77,6 @@
   .turn { padding:10px 6px; }
   .gates { gap:3px 9px; }
 }
+.sibling { margin:0 16px 12px; padding:12px; background:var(--blue-bg); border-radius:8px; display:grid; gap:8px; }
+.sibling>div:not(:first-child) { background:var(--paper); border-radius:6px; padding:9px; display:flex; flex-direction:column; gap:5px; align-items:flex-start; }
+.sibling p { white-space:pre-wrap; }

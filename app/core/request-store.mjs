@@ -1,5 +1,6 @@
 import { decode, hash, isObject, json, parse, reject, requireValue } from './contracts.mjs';
 import { diagnoseRequest } from './trace-diagnosis.mjs';
+import { generationKey, linkRepeatedInputs } from './trace-contrasts.mjs';
 
 // Secondary index for sealed requests only. Ordinary incremental OTLP batches
 // keep their existing upsert semantics. Removing a trace removes its index.
@@ -87,6 +88,8 @@ export function prepareRequest(db, batch, {ownerId,source}, count) {
   const diagnosis = diagnoseRequest([root,...steps]);
   const result = { business:diagnosis.business, impact:diagnosis.impact, execution:diagnosis.execution,
     incomplete:diagnosis.incomplete, checks:diagnosis.checks.length,
+    generation:generationKey(steps),
+    contrasts:diagnosis.contrasts.map(({spanId,outcome,before,after})=>({spanId,outcome,before:before?.status,after:after?.status})),
     findings:diagnosis.findings.map(({code,level,kind,spanId})=>({code,level,kind,spanId})) };
   return { save() {
     db.prepare('INSERT INTO trace_requests VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
@@ -102,7 +105,12 @@ export function relatedRequests(db, trace) {
   const session = db.prepare(base+'AND r.session_id=? ORDER BY r.position LIMIT 501').all(...values);
   const task = db.prepare(base+'AND r.session_id<>? AND r.business_task_id=? ORDER BY t.start_ms LIMIT 501')
     .all(...values,trace.metadata.requestTrace.businessTaskId);
-  return { session:session.slice(0,500).map(decode), task:task.slice(0,500).map(decode),
+  const reference=row=>{
+    const item=decode(row);
+    if (item.result) delete item.result.generation;
+    return item;
+  };
+  return { session:session.slice(0,500).map(reference), task:task.slice(0,500).map(reference),
     partial:session.length>500 || task.length>500 };
 }
 
@@ -164,6 +172,7 @@ export function investigation(db,user,params) {
       s.requests.find(r=>r.findings.some(f=>f.kind==='control')) ??
       s.requests.find(r=>r.findings.length) ?? s.requests[0]).traceId;
   }
+  linkRepeatedInputs(sessions);
   return { datasets, selected:datasets[index].id, sessions, partial:directory.length>200 };
 }
 

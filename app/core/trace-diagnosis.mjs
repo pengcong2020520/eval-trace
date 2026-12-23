@@ -1,5 +1,6 @@
 import { isObject, requireValue } from './contracts.mjs';
 import { replayPlan, replaySpan } from './trace-replay.mjs';
+import { contrastEvidence } from './trace-contrasts.mjs';
 
 const stage = s => s.attributes?.stage;
 const text = v => typeof v === 'string' ? v : typeof v?.text === 'string' ? v.text : '';
@@ -47,7 +48,10 @@ function controlGaps(spans, gates) {
 // receipt. An observation can locate a symptom without establishing its cause.
 export function diagnoseRequest(spans, metadata) {
   const root = spans.find(s => !s.parentSpanId);
-  const steps = spans.filter(s => s !== root).sort((a,b) => a.attributes.sequence-b.attributes.sequence);
+  const ordered = spans.filter(s => s !== root).sort((a,b) => a.attributes.sequence-b.attributes.sequence);
+  const posthoc = s => stage(s)==='contrast' && s.attributes.operator==='paired_generation';
+  const steps = ordered.filter(s=>!posthoc(s));
+  const contrasts = contrastEvidence(ordered);
   metadata ??= root.metadata;
   const gates = Array.isArray(metadata?.gates) ? metadata.gates : [];
   const checks = readChecks(steps);
@@ -143,10 +147,10 @@ export function diagnoseRequest(spans, metadata) {
         add('literal_gate','reproduced',s,[s],null,replay,'control');
     }
   }
-  const completeness = spans.some(s => s.truncated) || plans.some(p => ['baseline_mismatch','missing_evidence'].includes(p.reason));
+  const completeness = spans.some(s => s.truncated && !posthoc(s)) || plans.some(p => ['baseline_mismatch','missing_evidence'].includes(p.reason));
   const failed = failures.length || findings.some(f => f.kind==='business');
   const business = failed ? 'failed' : completeness || !checks.length ||
     checks.some(c => c.passed === null) ? 'unknown' : 'passed';
   return { version:1, admission:'diagnostic_only', business, impact, incomplete:completeness,
-    checks, findings, plans, execution:error || root.status==='ERROR' ? 'error' : 'ok' };
+    checks, findings, plans, contrasts, execution:error || root.status==='ERROR' ? 'error' : 'ok' };
 }
