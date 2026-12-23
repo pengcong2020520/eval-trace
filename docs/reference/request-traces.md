@@ -65,3 +65,15 @@ Send `{spanId, etag, set: {limit: 2}}` from a returned plan to `POST /api/v1/tra
 | `containsAny` | Actual text, literal terms and observed Boolean result | Prefix one of those terms to probe sensitivity |
 
 Missing, clipped, masked or contradictory operator evidence blocks replay. A reproduced transformation establishes only that local effect. A transport failure locates a boundary. A competing explanation remains a hypothesis until independently tested. These findings do not grant approval to release a version or label a regression case.
+
+## Compare real generation attempts
+
+Open **Traces → Root causes**. Filter to matching inputs to inspect different answers under the same recorded conditions. A match needs different call receipts, the same producer, series, cohort, case, version hash and turn, a different delivered result, and differing business checks. The index compares model name, instruction, settings and input fingerprints, assembly prefix and suffix, and the assessment version and check definitions. Unrecorded settings, nondeterminism and evaluator mistakes may still explain the divergence.
+
+Report separate paired model calls only when you have both observations. The pair is an imported diagnostic attachment included when sealing a request. It does not create another user turn, change the answer score or run a model on the server.
+
+- Record a generation span with model name plus attributes for receipt, instructions, settings and payload. The last three are SHA-256 hex digests. Compute the payload digest over UTF-8 bytes of JSON.stringify on the input object. Keep object keys in their original order.
+- Attach a later contrast span with the paired_generation operator. Supply a safe input object, the source writer ID, one field to replace, its replacement, ordered criteria and the evaluator digest. Omit the attachment if the object cannot be safely disclosed.
+- Supply control and variant results with distinct receipts. Both must match the model, settings, instructions and evaluator. The server verifies both input digests. A scored result needs text and a Boolean check per criterion. A blocked attempt needs a reason and no draft or checks.
+
+See the [executable examples](../../tests/trace-contrasts.test.mjs). A matching pair verifies consistency of reported inputs. It cannot certify provider identity, label accuracy or a causal improvement in a conversation.

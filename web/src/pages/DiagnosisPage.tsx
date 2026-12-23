@@ -28,6 +28,8 @@ function Metrics({sessions,cohorts,topic,filter}:{sessions:Session[];cohorts:str
     const b=rate(eligible),l1=rate(all,'l1'),l2=rate(all,'l2');
     return {name,b,l1,l2,all,eligible,failed,located,joint,consistent};
   });
+  const experiments=sessions.filter(s=>!topic||s.topic===topic).flatMap(s=>s.requests.flatMap(r=>r.contrasts??[]));
+  const usable=experiments.filter(x=>x.outcome!=='unverified');
   return <section className={'card '+styles.summary}>
     <div className={styles.rollup}>
       {groups.map(({name,b,l1,l2,all,failed,located,joint,consistent})=><div key={name}>
@@ -50,6 +52,14 @@ function Metrics({sessions,cohorts,topic,filter}:{sessions:Session[];cohorts:str
         </div>
       </div>)}
     </div>
+    {experiments.length>0&&<details className={styles.topics}>
+      <summary>{t('另做的生成节点复验','Separate generation studies')} · {usable.length}/{experiments.length} {t('组通过配对校验','pairs linked')}</summary>
+      <p>{t('只计入复验节点，不计入会话答对率。拦截和检查未过分开统计。不同指标的复验不合并计算效果。','Excluded from session scores. Vetoes and failed checks remain distinct. These counts do not estimate pooled effects.')}</p>
+      {(['before','after'] as const).map(key=><p key={key}>
+        <strong>{key==='before'?t('原条件','Control'):t('变更组','Variant')}</strong>
+        {(['passed','failed','blocked'] as const).map(v=><span key={v}> · {label(v,t)} {usable.filter(x=>x[key]===v).length}</span>)}
+      </p>)}
+    </details>}
     <details className={styles.topics}>
       <summary>{t('分题型看答对率和统计口径','Correctness by topic and metric definitions')}</summary>
       <p>{t('每场按该题的全部业务条件判断。分母含执行失败和待核验，排除无关请求。定位仅计算有直接观测或局部复现的业务问题，不含假设和检索信号。','A session must pass all answer checks. Errors and unknowns stay in the denominator. Out-of-scope sessions are excluded. Located failures require observed or locally reproduced business evidence.')}</p>
@@ -89,12 +99,14 @@ function Conversation({session,cohort,active,choose}:{session?:Session;cohort:st
           <span className={styles.notice}>{r.execution==='error'?t('执行失败，未收到有效答复','Failed without a valid reply'):label(r.impact,t)}</span>}
         {r.findings.map((item,i)=><span className={styles.flag} data-kind={item.kind} key={i}>
           {label(item.level,t)} · {label(item.code,t)}</span>)}
+        {r.matched&&<span className={styles.flag}>{t('同输入不同结果','Same inputs, different results')}</span>}
+        {!!r.contrasts?.length&&<span className={styles.flag} data-kind="signal">{t('含生成节点配对复验','Includes paired model calls')}</span>}
         <span className={styles.drill}>{t('查看这一轮的证据','Inspect this request')} ↘</span>
       </button>)}
   </section>;
 }
 
-function Inspector({id,session}:{id:string;session:Session}) {
+function Inspector({id,session,other,open}:{id:string;session:Session;other?:Turn;open:(turn:Turn,trial:number)=>void}) {
   const {t}=useLang();
   const {data:trace,error,retry}=useAbortableFetch<Trace>('/api/v1/traces/'+encodeURIComponent(id));
   if(error)return <Problem error={error} retry={retry}/>;
@@ -109,6 +121,17 @@ function Inspector({id,session}:{id:string;session:Session}) {
       <b>{label(turn.trigger,t)}</b> {turn.input||t('自动触发','Automatic trigger')}
       <span>{t('以下三层按整场会话评估','Layers below evaluate the session')}</span>
     </div>
+    {turn.matched&&other&&<div className={styles.sibling}>
+      <div className="row spread wrap">
+        <strong>{t('同输入不同结果','Same inputs, different results')} · {turn.matched.count} {t('次','runs')}</strong>
+        <button className="link" onClick={()=>open(other,turn.matched!.trial)}>{t('查看第 '+turn.matched.trial+' 次','See trial '+turn.matched.trial)} <span aria-hidden="true">↗</span></button>
+      </div>
+      <p className="small quiet">{t('生成输入、模型配置和本地拼接均匹配，生成正文与业务判分不同。请核对语义和判定规则。','The recorded input, model configuration and local wrapper match. Generated text and check outcomes differ. Review wording and the evaluator.')}</p>
+      {[turn,other].map((r,i)=><div key={r.traceId}>
+        <Status value={r.business} prefix={t('第 '+(i?turn.matched!.trial:session.trial)+' 次 · ','Trial '+(i?turn.matched!.trial:session.trial)+' · ')}/>
+        <p>{r.output}</p>
+      </div>)}
+    </div>}
     <TraceQuality trace={trace}/>
     <TraceDiagnosis trace={trace} select={span=>go('traces',{trace:id,span,wide:1,tab:'path'})}/>
   </div>;
@@ -131,8 +154,9 @@ export default function DiagnosisPage() {
   },[sessions]);
   const cohorts=distinct(sessions.map(s=>s.cohort));
   const options=distinct(sessions.flatMap(s=>findings(s).map(f=>f.code)));
+  const matchesTurn=(r:Turn)=>code==='matched'?!!r.matched:code==='paired'?!!r.contrasts?.length:r.findings.some(f=>f.code===code);
   const matches=(s:Session)=>(!topic||s.topic===topic)&&(!code||
-    (code==='failed'?s.business==='failed':code==='miss'?s.business==='failed'&&s.joint==='passed':findings(s).some(f=>f.code===code)));
+    (code==='failed'?s.business==='failed':code==='miss'?s.business==='failed'&&s.joint==='passed':s.requests.some(matchesTurn)));
   const visible=[...byCase].filter(([key,rows])=>rows.some(s=>matches(s)&&(!query||
     [key,s.topic,s.channel,...s.requests.flatMap(r=>[r.input,r.output])].join(' ').toLowerCase().includes(query))));
   const entry=visible.find(([k])=>k===get('case'))??visible[0];
@@ -144,8 +168,10 @@ export default function DiagnosisPage() {
   const pair=chosen.filter(s=>s.trial===trial);
   const arm=pair.find(s=>s.cohort===get('cohort'))??pair.find(s=>matches(s)&&s.cohort==='candidate')??pair.find(matches)??pair[0];
   const active=pair.flatMap(s=>s.requests).find(r=>r.traceId===get('request'))?.traceId??
-    arm?.requests.find(r=>r.findings.some(f=>f.code===code))?.traceId??arm?.focus;
+    arm?.requests.find(matchesTurn)?.traceId??arm?.focus;
   const selected=pair.find(s=>s.requests.some(r=>r.traceId===active));
+  const comparison=selected?.requests.find(r=>r.traceId===active)?.matched;
+  const other=comparison&&chosen.flatMap(s=>s.requests).find(r=>r.traceId===comparison.otherTraceId);
   useEffect(()=>{
     const box=list.current,child=box?.querySelector<HTMLElement>('[aria-current=true]');
     if (!box||!child) return;
@@ -192,6 +218,8 @@ export default function DiagnosisPage() {
           <option value="">{t('全部案例','All cases')}</option>
           <option value="failed">{t('业务未通过','Failed checks')}</option>
           <option value="miss">{t('业务未过但 L1、L2 通过','Missed by L1 and L2')}</option>
+          {sessions.some(s=>s.requests.some(r=>r.matched))&&<option value="matched">{t('同输入不同结果','Same inputs, different results')}</option>}
+          {sessions.some(s=>s.requests.some(r=>r.contrasts?.length))&&<option value="paired">{t('含配对复验','Paired studies')}</option>}
           {options.map(k=><option key={k} value={k}>{label(k,t)}</option>)}
         </select>
         <span className="small quiet">{visible.length}/{byCase.size} {t('例','cases')}</span>
@@ -225,7 +253,8 @@ export default function DiagnosisPage() {
               session={pair.find(s=>s.cohort===name)} active={active} choose={choose}/>)}
           </div>
           <div ref={focus} className={styles.focus} tabIndex={-1}>
-            {active&&selected&&<Inspector key={active} id={active} session={selected}/>}
+            {active&&selected&&<Inspector key={active} id={active} session={selected} other={other}
+              open={(r,n)=>update({case:entry[0],trial:n,request:r.traceId,cohort:selected.cohort})}/>}
             <div className={styles.return}><button className="link" onClick={()=>top.current?.scrollIntoView({block:'start'})}>
               ↑ {t('返回此案例的对话','Back to conversations')}</button></div>
           </div>

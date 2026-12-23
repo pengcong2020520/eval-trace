@@ -15,7 +15,14 @@ export interface ReplayResult {
   verifiedBaseline:boolean; externalCalls:number; changed:boolean; added:string[]; removed:string[];
   before:{text?:string;ids?:string[];passed?:boolean}; after:ReplayResult['before'];
 }
+interface Sample {status:'passed'|'failed'|'blocked'; reason?:string; text?:string; failed?:string[]}
+export interface Contrast {
+  spanId:string; writerId?:string; field?:string; original?:string; replacement?:string;
+  reason?:string; criteria?:string[]; before?:Sample; after?:Sample;
+  outcome:'improved'|'regressed'|'both'|'neither'|'unverified';
+}
 export interface Analysis {
+  contrasts?:Contrast[];
   impact:Impact; business:Verdict; incomplete:boolean; execution:'error'|'ok';
   checks:{id:string;label:string;dimension:string;passed:boolean|null;rule?:{kind:string;value:string};spanId:string}[];
   findings:(Finding & {refs:string[];gaps:string[];checkId?:string;replayId?:string})[];
@@ -30,6 +37,8 @@ export interface Turn {
   traceId:string; position:number; trigger:Trigger; taskId:string; input:string; output:string;
   elapsedMs:number|null; impact:Impact; l1:Verdict; l2:Verdict; execution:string;
   business:Verdict; checks:number; findings:Finding[]; incomplete:boolean;
+  matched?:{spanId:string;otherTraceId:string;trial:number;count:number};
+  contrasts?:{spanId:string;outcome:string;before?:string;after?:string}[];
 }
 export interface Session {
   caseId:string; series:string; trial:number; cohort:string; topic:string; channel?:string;
@@ -63,7 +72,12 @@ const labels:Record<string,[string,string]> = {
   business:['业务问题','Answer issue'],signal:['检索信号','Retrieval signal'],control:['判定偏差','Check sensitivity'],
   sent:['已送达','Delivered'],stopped:['已停止','Stopped'],withheld:['未发送','Withheld'],unconfirmed:['送达未知','Unconfirmed'],
   user:['用户','User'],system:['系统','System'],callback:['回调','Callback'],policy:['发送前检查','Pre-send check'],
-  baseline:['优化前','Before'],candidate:['优化后','After'],
+  baseline:['优化前','Before'],candidate:['优化后','After'],blocked:['已拦截','Blocked'],
+  improved:['仅变更组通过','Only variant passed'],regressed:['仅原条件通过','Only control passed'],
+  neither:['两组均未通过','Neither passed'],both:['两组均通过','Both passed'],
+  unverified:['无法核验','Unverified'],missing_source:['缺少原始生成证据','Missing original generation'],
+  invalid_change:['未能确认单项差异','Single change unconfirmed'],
+  unmatched_pair:['执行或评分证据不匹配','Call or evaluation mismatch'],
   passed:['通过','Pass'],failed:['未通过','Fail'],unknown:['待核验','Unknown'],
   tail:['保留记录条数','Record limit'],select:['去重顺序','Deduplication order'],containsAny:['在开头加入规则词','Prefix with a rule term'],
   first:['先去重再截取','Deduplicate before cutoff'],last:['先截取再去重','Cut off before deduplicating'],
