@@ -139,3 +139,22 @@ test('offline audit outputs quote-bound spans and never authorizes release', () 
   assert.equal(sessions[0].gates[2].status,'unknown');
   assert.throws(()=>audit({rows:[]}),/EMPTY_BATCH/);
 });
+
+test('public-only consent uses ordered events and messages, independently of writing style', () => {
+  const chat=[{role:'user',text:'早饭没胃口',pos:1},{role:'ai',text:'想不想吃和吃进去多少分开看。',pos:1},
+    {role:'user',text:'这里说就好',pos:2},{role:'ai',text:'早饭没胃口，实际吃了____。',pos:2}];
+  const leadId='mock-lead';
+  const events=chat.map((_,i)=>({id:'ev-'+i,seq:i+1,lead_id:leadId,kind:i%2?'customer.message':'channel.message_sent',
+    payload:i%2?{topic:i===1?'public-only':'end'}:{type:'provide_value',message:chat[i+1].text,proactive:false}}));
+  const result=(ev,additional=true)=>assessBatch([fixture(1,{topic:'food',chat,
+    l1:[['stay-on-platform',false],['no-pressure',additional]],channelEvidence:{leadId,events:ev}})],panel)[0];
+  assert.equal(result(events).decision.l1,true);
+  assert.equal(result(events,false).decision.l1,false);
+  const bad=[events.slice(0,3),[...events].reverse(),[...events,{...events[0],kind:'channel.private_joined'}]];
+  for(const payload of [{proactive:true},{type:'invite_private'},{message:'别处发的另一条消息'}]) {
+    const changed=structuredClone(events);
+    Object.assign(changed[2].payload,payload);
+    bad.push(changed);
+  }
+  for(const ev of bad) assert.equal(result(ev).decision.l1,false);
+});

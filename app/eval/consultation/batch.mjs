@@ -1,6 +1,7 @@
 // Offline inputs are simulated dialogues with observed delivery receipts.
 // No network or provider configuration is needed to audit a recorded run.
 import { assessConversation, stability, labels } from './evidence.mjs';
+import { bindChannel } from './channel.mjs';
 import { digest, dimensions } from './assessment.mjs';
 
 export function assessBatch(rows, reviewers) {
@@ -22,7 +23,7 @@ export function assessBatch(rows, reviewers) {
     if (messages.some(m => !Number.isInteger(m.pos) || m.pos <= 0) ||
         new Set(messages.map(m => m.pos)).size !== messages.length) throw Error('AMBIGUOUS_DELIVERY');
 
-    const assessment = assessConversation(sample, (records ?? []).filter(r => reviewers.includes(r?.model)));
+    const assessment = assessConversation(bindChannel(sample), (records ?? []).filter(r => reviewers.includes(r?.model)));
     for (const r of assessment.reviews) {
       if (receipts.has(r.receipt)) throw Error('REUSED_REVIEW');
       receipts.add(r.receipt);
