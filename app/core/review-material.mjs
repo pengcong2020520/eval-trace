@@ -15,7 +15,7 @@ function visible(payload) {
   return Array.isArray(list)?list.filter(m=>['user','assistant'].includes(m?.role))
     .map(m=>({role:m.role,content:text(m.content)})).filter(m=>m.content.trim()):[];
 }
-function view(input,output) {
+export function view(input,output) {
   const transcript=visible(output);
   const messages=transcript.some(m=>m.role==='user')?transcript:visible(input);
   let reply=text(output);
@@ -64,7 +64,7 @@ export function independentReview(db,item) {
       AND lower(t.environment) NOT IN ('simulation','simulated','replay','native-protocol-fixture','protocol-fixture','fixture','demo')`)
     .get(expected.decisionId,Date.now()-5000,item.sourceTraceId,expected.humanPass?'pass':'fail');
 }
-function snapshot(left,right=null) {
+export function snapshot(left,right=null) {
   if (!left.messages.some(m=>m.role==='user' && m.content.trim()) || (!left.reply.trim() && !left.silent) ||
       (right && !right.reply.trim() && !right.silent))
     reject(422,'REVIEW_EVIDENCE_INCOMPLETE');

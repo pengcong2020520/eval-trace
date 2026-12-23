@@ -181,7 +181,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   evaluationJobs ??= evaluationJobs===null ? null : (ownedEvaluationJobs = createEvaluationJobs({dataDir,db,liveRunner,listCases:()=>all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json))}));
   const releases = createReleaseControl({ db, rollout, platform, transaction, jobs: evaluationJobs });
   const core = createCore({ db, authenticate, body, platform, releases, rollout, jobs:evaluationJobs, provider,
-    baseUrl:()=>appBaseUrl, demo:allowDemoAccounts, liveRunner });
+    baseUrl:()=>appBaseUrl, demo:allowDemoAccounts, triagePolicy:policy, liveRunner });
   let watchdog, maintenance;
   function checkSafety() {
     try { releases.monitor(); }

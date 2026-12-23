@@ -1,0 +1,238 @@
+import { randomUUID } from 'node:crypto';
+import { decode, hash, json, paging, reject } from './contracts.mjs';
+import { transaction } from './sql.mjs';
+import { inspectCase, message } from './badcase-analysis.mjs';
+import { snapshot, view } from './review-material.mjs';
+import { syncRegression, compareIncoming, readRuns, reviewChanged } from './badcase-runs.mjs';
+
+// Only sealed requests have immutable receipts, position and a validated
+// predecessor chain. Runtime triage and partial OTLP spans keep their own flow.
+export function initializeCases(db,rate) {
+  transaction(db,()=>{
+    db.exec(`CREATE TABLE IF NOT EXISTS badcase_index(
+      trace_id TEXT PRIMARY KEY REFERENCES traces ON DELETE CASCADE,
+      match_key TEXT, group_key TEXT NOT NULL, tier TEXT NOT NULL, priority INTEGER NOT NULL,
+      report_json TEXT NOT NULL, assertions_json TEXT NOT NULL, queue_id TEXT REFERENCES review_queue ON DELETE SET NULL,
+      state TEXT NOT NULL, active_json TEXT, regression_id TEXT, revision TEXT,
+      started REAL NOT NULL, eligible INTEGER NOT NULL, trusted INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS bc_match ON badcase_index(match_key,started);
+    CREATE INDEX IF NOT EXISTS bc_queue ON badcase_index(queue_id);
+    CREATE INDEX IF NOT EXISTS bc_group ON badcase_index(group_key);
+    CREATE TABLE IF NOT EXISTS badcase_runs(
+      source_id TEXT NOT NULL REFERENCES badcase_index ON DELETE CASCADE,
+      candidate_id TEXT NOT NULL, revision TEXT NOT NULL, started REAL NOT NULL,
+      status TEXT NOT NULL, reason TEXT NOT NULL, version TEXT, rule_hash TEXT NOT NULL, cohort TEXT, trial INTEGER,
+      PRIMARY KEY(source_id,candidate_id)
+    );
+    CREATE INDEX IF NOT EXISTS bc_regression ON badcase_index(regression_id);
+    CREATE TRIGGER IF NOT EXISTS bc_item_deleted AFTER DELETE ON dataset_items BEGIN
+      DELETE FROM badcase_runs WHERE source_id IN (SELECT trace_id FROM badcase_index WHERE regression_id=old.id);
+      UPDATE badcase_index SET state='inconclusive',active_json=NULL,regression_id=NULL WHERE regression_id=old.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS bc_item_changed AFTER UPDATE ON dataset_items
+      WHEN new.status<>'reviewed' OR old.input_json<>new.input_json OR old.assertions_json<>new.assertions_json
+        OR old.expected_json IS NOT new.expected_json OR old.source_trace_id IS NOT new.source_trace_id BEGIN
+      DELETE FROM badcase_runs WHERE source_id IN (SELECT trace_id FROM badcase_index WHERE regression_id=old.id);
+      UPDATE badcase_index SET state='inconclusive',active_json=NULL,regression_id=NULL WHERE regression_id=old.id;
+    END;
+    CREATE INDEX IF NOT EXISTS bc_reverse ON badcase_runs(candidate_id);
+    CREATE TRIGGER IF NOT EXISTS bc_lost AFTER DELETE ON badcase_index BEGIN
+      UPDATE badcase_runs SET status='unknown',reason='expired' WHERE candidate_id=old.trace_id;
+      UPDATE badcase_index SET state='inconclusive' WHERE state='verified' AND
+        trace_id IN (SELECT source_id FROM badcase_runs WHERE candidate_id=old.trace_id);
+    END;`);
+    const missing=db.prepare(`SELECT r.trace_id FROM trace_requests r LEFT JOIN badcase_index b USING(trace_id)
+      WHERE b.trace_id IS NULL ORDER BY r.rowid`).all();
+    for(const row of missing) observeCases(db,[row.trace_id],rate);
+  });
+}
+
+function receiptFor(db,id) {
+  const row=decode(db.prepare(`SELECT status,output_json FROM spans WHERE trace_id=?
+    AND json_extract(attributes_json,'$.stage')='delivery'
+    ORDER BY json_extract(attributes_json,'$.sequence') DESC LIMIT 1`).get(id));
+  return row?.status!=='ERROR'?row?.output:null;
+}
+
+function conversation(db,t) {
+  const request=t.metadata.requestTrace;
+  const rows=db.prepare(`SELECT r.trigger,r.position,t.input_json,t.truncated,
+      (SELECT output_json FROM spans s WHERE s.trace_id=r.trace_id AND s.status<>'ERROR'
+        AND json_extract(s.attributes_json,'$.stage')='delivery'
+        ORDER BY json_extract(s.attributes_json,'$.sequence') DESC LIMIT 1) delivered_json,
+      EXISTS(SELECT 1 FROM spans s WHERE s.trace_id=r.trace_id AND json_extract(s.attributes_json,'$.stage')='assessment') assessed
+    FROM trace_requests r JOIN traces t USING(trace_id)
+    WHERE r.owner_id=? AND r.source=? AND r.session_id=? AND r.position<=?
+    ORDER BY r.position DESC LIMIT 100`).all(t.ownerId,t.source,t.sessionId,request.position).reverse().map(decode);
+  const messages=[],inputs=[];
+  let incomplete=rows.length!==request.position,assessed=false,used=0;
+  for(const row of rows) {
+    const current=row.position===request.position;
+    if(!current&&row.trigger==='user'&&!['sent','stopped'].includes(row.delivered?.status))incomplete=true;
+    if(!current&&row.assessed)assessed=true;
+    if(row.truncated)incomplete=true;
+    if(row.trigger==='user') {
+      const turns=view(row.input,null).messages;
+      const content=turns.findLast(m=>m.role==='user')?.content;
+      if(!content||content.includes('[REDACTED]'))incomplete=true;
+      if(content){
+        inputs.push([row.position,content]);
+        messages.push({role:'user',content});
+        used+=content.length;
+      }
+    }
+    const answer=row.delivered?.status==='sent'?message(row.delivered):'';
+    if(!current&&answer) {
+      messages.push({role:'assistant',content:answer});
+      used+=answer.length;
+    }
+  }
+  return {messages,inputs,incomplete:incomplete||used>64000,assessed};
+}
+
+export function queueCase(db,id,priority) {
+  const prior=db.prepare(`SELECT id FROM review_queue WHERE trace_id=? AND kind='single'
+    AND json_extract(material_json,'$.spanId') IS NULL AND status<>'archived' ORDER BY created_ms DESC LIMIT 1`).get(id);
+  if(prior) {
+    db.prepare('UPDATE review_queue SET priority=max(priority,?) WHERE id=?').run(priority,prior.id);
+    return prior.id;
+  }
+  const t=decode(db.prepare('SELECT * FROM traces WHERE trace_id=?').get(id));
+  const history=conversation(db,t);
+  const receipt=receiptFor(db,id);
+  const reply=receipt?.status==='sent'?message(receipt):'';
+  if(history.incomplete||!history.inputs.length||(!reply.trim()&&receipt?.status!=='stopped'))return null;
+  const material=snapshot({messages:history.messages,reply,silent:!reply.trim(),followup:[],
+    truncated:false,environment:t.environment});
+  const queueId='case:'+hash(id);
+  db.prepare(`INSERT INTO review_queue(id,trace_id,priority,material_json,created_by,created_ms)
+    VALUES(?,?,?,?,?,?)`).run(queueId,id,priority,json(material),'system',Date.now());
+  return queueId;
+}
+
+export function observeCases(db,ids,rate) {
+  for(const id of ids) {
+    const t=decode(db.prepare(`SELECT t.* FROM traces t JOIN trace_requests r USING(trace_id)
+      LEFT JOIN badcase_index b USING(trace_id) WHERE t.trace_id=? AND b.trace_id IS NULL`).get(id));
+    if(!t)continue;
+    t.spans=db.prepare('SELECT * FROM spans WHERE trace_id=? ORDER BY rowid').all(id).map(decode);
+    const history=conversation(db,t);
+    const {tier,priority,report,group,assertions}=inspectCase(t,history,rate);
+    const request=t.metadata.requestTrace,ev=request.evaluation;
+    const match=t.agentId&&history.inputs.length&&!history.incomplete&&request.trigger==='user'
+      ? hash(json([t.ownerId,t.source,t.environment,t.agentId,ev?.series,ev?.caseId,ev?.topic,ev?.channel,
+          request.position,history.inputs])):null;
+    const revision=t.agentHash||t.agentVersion||null;
+    const timestamped=t.spans.some(span=>span.startMs!=null&&!span.attributes['timing.unavailable']);
+    const trusted=report.impact==='sent'&&!['delivery_mismatch','incomplete','execution','engineering','blocked_but_sent']
+      .some(f=>report.flags.includes(f))&&!message(t.output).includes('[REDACTED]');
+    const queueId=['sample','anomaly'].includes(tier)?queueCase(db,id,priority):null;
+    db.prepare(`INSERT INTO badcase_index(trace_id,match_key,group_key,tier,priority,report_json,assertions_json,
+      state,queue_id,revision,started,eligible,trusted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id,match,group,tier,priority,json(report),json(assertions),queueId?'pending':'investigate',queueId,
+        revision,t.startMs,Number(timestamped&&ev?.eligible!==false&&ev?.origin!=='reconstructed'),Number(trusted));
+    syncRegression(db,id);
+    compareIncoming(db,id);
+  }
+}
+
+// Called with the queue transaction. Only materialize new review work after
+// the independent review can no longer be undone.
+export function syncRecurrences(db) {
+  const rows=db.prepare(`SELECT DISTINCT b.trace_id FROM badcase_runs r
+    JOIN badcase_index a ON a.trace_id=r.source_id JOIN badcase_index b ON b.trace_id=r.candidate_id
+    JOIN review_decisions d ON d.queue_id=a.queue_id AND d.role='independent' AND d.status='confirmed'
+    WHERE a.regression_id IS NOT NULL AND d.updated_ms<=? AND r.status='failed'
+      AND b.tier IN ('clear','sample')`).all(Date.now()-5000);
+  for(const row of rows) {
+    const id=row.trace_id,queue=queueCase(db,id,99);
+    db.prepare(`UPDATE badcase_index SET tier='anomaly',priority=99,queue_id=?,
+      report_json=json_insert(report_json,'$.flags[#]','recurrence') WHERE trace_id=?`).run(queue,id);
+    if(queue)reviewChanged(db,queue);
+  }
+}
+
+const listFrom=` FROM badcase_index b JOIN traces t USING(trace_id) JOIN trace_requests r USING(trace_id) `;
+const columns=`b.trace_id,b.state,b.priority,b.tier,b.group_key,b.queue_id,b.regression_id,
+   t.agent_version,t.agent_id,t.session_id,r.position,r.case_id,r.trial,r.cohort,
+   json_extract(t.metadata_json,'$.requestTrace.evaluation.topic') topic,
+   json_extract(b.report_json,'$.flags') flags_json,json_extract(b.report_json,'$.causes[0].code') cause,
+   json_extract(b.report_json,'$.causes[0].level') level,t.input_preview,
+   (SELECT count(*) FROM badcase_index s WHERE s.group_key=b.group_key AND s.tier<>'clear') frequency,
+   (SELECT count(*) FROM badcase_runs u WHERE u.source_id=b.trace_id) runs`;
+
+function list(db,params) {
+  const {limit,offset}=paging(params);
+  const filters=["b.tier<>'clear'"],args=[];
+  for(const [name,column] of [['state','b.state'],['tier','b.tier'],['group','b.group_key'],['case','r.case_id']]) {
+    const value=params.get(name);
+    if(value){filters.push(column+'=?');args.push(value);}
+  }
+  const flag=params.get('flag');
+  if(flag){filters.push("EXISTS(SELECT 1 FROM json_each(b.report_json,'$.flags') WHERE value=?)");args.push(flag);}
+  const where=listFrom+' WHERE '+filters.join(' AND ');
+  const total=db.prepare('SELECT count(*) n'+where).get(...args).n;
+  const counts=db.prepare(`SELECT state,count(*) n FROM badcase_index WHERE tier<>'clear' GROUP BY state`).all();
+  const items=db.prepare('SELECT '+columns+where+` ORDER BY b.state IN ('verified','dismissed'),
+    b.state='reopened' DESC,b.priority DESC,frequency DESC,b.started DESC,b.trace_id LIMIT ? OFFSET ?`)
+    .all(...args,limit,offset).map(decode);
+  return {total,items,limit,offset,counts:Object.fromEntries(counts.map(c=>[c.state,c.n]))};
+}
+
+function detail(db,id,user) {
+  const row=decode(db.prepare('SELECT '+columns+`,b.report_json,b.assertions_json,b.active_json,t.output_json`+
+    listFrom+' WHERE b.trace_id=?').get(id));
+  if(!row)reject(404,'CASE_NOT_FOUND');
+  const t=decode(db.prepare('SELECT * FROM traces WHERE trace_id=?').get(id));
+  const history=conversation(db,t);
+  const receipt=receiptFor(db,id);
+  const reviewable=!!row.queueId&&['pending','second_review'].includes(row.state)&&!db.prepare(`SELECT 1
+    FROM review_decisions WHERE queue_id=? AND status='confirmed' AND (reviewer_id=? OR updated_ms>?)`)
+    .get(row.queueId,user.id,Date.now()-5000);
+  const evidence=decode(db.prepare(`SELECT d.failure_id,json_extract(d.data_json,'$.fields.note') note,
+    json_extract(i.expected_json,'$.correctedOutput') correction,i.dataset_id FROM review_decisions d
+    LEFT JOIN dataset_items i ON i.id=? WHERE d.queue_id=? AND d.status='confirmed' AND d.role='primary'`)
+    .get(row.regressionId,row.queueId));
+  const results=readRuns(db,id);
+  const reply=db.prepare('SELECT output_json FROM traces WHERE trace_id=?');
+  const attempts=results.map(r=>({...r,latest:r.revision===results[0].revision,
+    reply:message(decode(reply.get(r.candidateId))?.output)}));
+  const parents=db.prepare(`SELECT source_id FROM badcase_runs r JOIN badcase_index a ON a.trace_id=r.source_id
+    WHERE candidate_id=? AND r.status='failed' AND a.regression_id IS NOT NULL`).all(id).map(v=>v.source_id);
+  return {...row,messages:history.messages,output:receipt?.status==='sent'?message(receipt):message(t.output),
+    reviewable,attempts,parents,
+    evidence:['pending','second_review'].includes(row.state)?null:evidence};
+}
+
+// A dispute never becomes a tie-break vote or overwrites prior decisions.
+// A new pair must independently review the same immutable conversation.
+function reopenReview({db,user,platform},id,prior) {
+  const row=db.prepare(`SELECT b.priority,q.material_json FROM badcase_index b JOIN review_queue q ON b.queue_id=q.id
+    WHERE b.trace_id=? AND q.id=? AND b.state IN ('disputed','inconclusive') AND b.regression_id IS NULL
+      AND NOT EXISTS(SELECT 1 FROM review_decisions WHERE queue_id=q.id AND updated_ms>?)`)
+    .get(id,typeof prior==='string'?prior:'',Date.now()-5000);
+  if(!row)reject(409,'REVIEW_CLOSED');
+  const next=randomUUID();
+  db.prepare(`INSERT INTO review_queue(id,trace_id,priority,material_json,created_by,created_ms)
+    VALUES(?,?,?,?,?,?)`).run(next,id,row.priority,row.material_json,user.id,Date.now());
+  db.prepare('UPDATE badcase_index SET queue_id=? WHERE trace_id=?').run(next,id);
+  reviewChanged(db,next);
+  platform.audit(user.id,'badcase_review_reopened',{traceId:id,previous:prior,next});
+  return {id:next};
+}
+
+export async function badcaseRoute(context) {
+  const {db,url,user,route}=context;
+  const restart=/^POST \/api\/v1\/badcases\/([\w.:@-]+)\/review$/.exec(route);
+  if(restart){
+    const body=await context.read();
+    return transaction(db,()=>reopenReview(context,restart[1],body?.queueId));
+  }
+  const match=/^GET \/api\/v1\/badcases(?:\/([\w.:@-]+))?$/.exec(route);
+  if(!match)reject(404,'ROUTE_NOT_FOUND');
+  return transaction(db,()=>{
+    syncRecurrences(db);
+    return match[1]?detail(db,match[1],user):list(db,url.searchParams);
+  });
+}

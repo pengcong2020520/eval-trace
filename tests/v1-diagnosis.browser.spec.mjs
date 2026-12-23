@@ -112,3 +112,21 @@ test('match repeated inputs and inspect imported model contrasts independently o
   await expect(button(page,'See trial 1')).toBeVisible();
   await fits(page);
 });
+
+test('triage opens a replayable finding and the exact blind item on both layouts',async({page,request})=>{
+  const client=await apiClient(request);
+  const {trace,span}=await upload(client,randomUUID(),'baseline',1);
+  const item=await client('badcases/'+trace);
+  await signIn(page,'/review?tab=badcases&id='+trace);
+  await expect(page.locator('article strong').filter({hasText:'Local replay · Record limit 1 → 2'})).toBeVisible();
+  await expect(page.locator('article').getByText('Record limit dropped a known fact')).toBeVisible();
+  await fits(page);
+  await button(page,'Inspect span').first().click();
+  await expect(page).toHaveURL(new RegExp('span='+span));
+  await page.goBack();
+  await button(page,'Review case').click();
+  await expect.poll(()=>new URL(page.url()).searchParams.get('item')).toBe(item.queueId);
+  await expect(page.getByText('9 am today',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText('Record limit dropped a known fact')).toHaveCount(0);
+  await fits(page);
+});

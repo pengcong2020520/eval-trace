@@ -5,6 +5,9 @@ import { decode, isObject, json, paging, reject, requireValue, textField } from 
 import { transaction } from './sql.mjs';
 import { enqueue, loadReview, syncQueue } from './review-material.mjs';
 
+import { syncRecurrences } from './badcases.mjs';
+import { reviewChanged } from './badcase-runs.mjs';
+
 const undoWindow=5000;
 function list({db,url,user}) {
   const {limit,offset}=paging(url.searchParams);
@@ -20,8 +23,8 @@ function list({db,url,user}) {
     (SELECT substr(json_extract(m.value,'$.content'),1,80)
       FROM json_each(q.material_json,'$.messages') m
       WHERE json_extract(m.value,'$.role')='user' ORDER BY m.key DESC LIMIT 1) prompt
-    ${from} ORDER BY q.priority DESC,q.created_ms,q.id LIMIT ? OFFSET ?`)
-    .all(...args,limit,offset).map(decode);
+    ${from} ORDER BY (q.id=?) DESC,q.priority DESC,q.created_ms,q.id LIMIT ? OFFSET ?`)
+    .all(...args,url.searchParams.get('first')||'',limit,offset).map(decode);
   const completed=db.prepare("SELECT count(*) n FROM review_decisions WHERE reviewer_id=? AND status='confirmed'").get(user.id).n;
   const categories=taxonomy(db).items.filter(item=>!item.mergedInto).map(({id,name,description})=>({id,name,description}));
   return {items,limit,offset,total,completed,categories};
@@ -114,6 +117,7 @@ function decide(context,queueId,body,action) {
   if (!primary && row.kind==='single') db.prepare(`INSERT INTO saturation_log(id,reviewer_id,review_mode,verdict,primary_failure,created_ms,decision_id)
     VALUES(?,?,'convergent',?,?,?,?)`).run(randomUUID(),user.id,Number(fields.verdict==='pass'),failureId,now,id);
   scoreDecision(db,id,row,material,fields.verdict,role,now);
+  reviewChanged(db,queueId);
   platform.audit(user.id,'review_submitted',{id,queueId,role});
   // Do not leak whether the first reviewer agreed to a second reviewer.
   return {id,saved:true,undoUntil:now+undoWindow,undoMs:undoWindow,tdd:verified?.tdd ?? null,
@@ -138,6 +142,7 @@ function undo({db,user,platform},queueId,decisionId) {
   db.prepare("DELETE FROM scores WHERE source='human' AND id IN (?,?,?)").run(decisionId,decisionId+':0',decisionId+':1');
   db.prepare('DELETE FROM review_decisions WHERE id=?').run(decisionId);
   db.prepare('UPDATE review_queue SET status=? WHERE id=?').run(primary?'pending':'second_review',queueId);
+  reviewChanged(db,queueId);
   platform.audit(user.id,'review_undone',{id:decisionId,queueId});
   return {id:queueId,undone:true};
 }
@@ -167,7 +172,15 @@ export async function reviewRoute(context) {
   return transaction(db,()=>{
     if (!id) {
       syncQueue(db);
-      return body?enqueue(context,body):list(context);
+      syncRecurrences(db);
+      if(!body)return list(context);
+      const result=enqueue(context,body);
+      if(!body.spanId&&!body.otherTraceId) {
+        db.prepare("UPDATE badcase_index SET queue_id=?,tier='anomaly' WHERE trace_id=? AND queue_id IS NULL")
+          .run(result.id,body.traceId);
+        reviewChanged(db,result.id);
+      }
+      return result;
     }
     if (method==='GET' && !action) return loadReview(context,id).payload;
     if (method==='POST' && action) return action==='undo'?undo(context,id,body.id):decide(context,id,body,action);

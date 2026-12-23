@@ -19,7 +19,7 @@ export default function ReviewQueue() {
   const {get,update}=useQueryState();
   const compact=useMedia('(max-width: 1030px)');
   const offset=Math.max(0,Number.parseInt(get('offset'))||0);
-  const queue=useAbortableFetch<Queue>(queuePath+'?limit=30&offset='+offset);
+  const queue=useAbortableFetch<Queue>(queuePath+'?limit=30&offset='+offset+'&first='+encodeURIComponent(get('first')));
   const taxonomy=useAbortableFetch<Taxonomy>(admin?taxonomyPath:null);
   const [leaving,setLeaving]=useState(false),[remove,setRemove]=useState('');
   const [drafts,setDrafts]=useState<Set<string>>(new Set());
