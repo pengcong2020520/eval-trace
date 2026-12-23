@@ -18,6 +18,11 @@ async function upload(client,series,cohort,trial) {
   request.record('assemble',{input:{recordId:span.spanId,generationId:writer.spanId},output:{text}});
   request.record('policy',{output:{blocked:false}});
   request.record('delivery',{output:{text,status:'sent'}});
+  for(const quote of ['9 am today','Missing quote']) request.record('judge',{
+    name:'Independent review',attributes:{operator:'blind_review'},output:{quote,
+      ratings:['Fit','Facts','Use','Tone','Scope'].map(label=>({label,score:label==='Facts'?1:2})),
+      why:'Check the street address.'}
+  });
   request.record('assessment',{output:{checks:[{id:'street',dimension:'facts',label:'Include street',passed:true,
       rule:{kind:'retain',value:'River Street'}}]}});
   if (!kept) request.record('annotation',{output:{dimension:'Clarity',verdict:'Incomplete',comment:'No location supplied.'}});
@@ -47,6 +52,10 @@ test('topic results, paired chats, cause evidence, replay and a deep link to the
   await button(page,'Trial 2').click();
   await page.locator('[data-request="'+sample.trace+'"]').click();
   await expect(page.getByText('No location supplied.')).toBeVisible();
+  const evidence=page.getByRole('region',{name:'Blind review evidence'});
+  await expect(evidence.getByText('Facts 1')).toBeVisible();
+  await expect(evidence.getByText('Check the street address.')).toHaveCount(1);
+  await expect(evidence.getByText('Unverified quote or scores')).toBeVisible();
   await expect(page.getByRole('region',{name:'Root cause analysis'}).getByText('Record limit dropped a known fact',{exact:true})).toBeVisible();
   await expect(page.getByText('Passed despite this issue Pre-send check · L1 · L2')).toBeVisible();
   await expect(page.getByRole('spinbutton',{name:'Record limit'})).toHaveValue('2');
