@@ -5,7 +5,7 @@ import { api, copy, message } from '../lib/api';
 import { useAbortableFetch } from '../lib/hooks';
 import { useToast, useWorkspace } from '../lib/context';
 import { dateTime, duration, number, object, pretty, shortId, useLang } from '../lib/i18n';
-import { href } from '../lib/router';
+import { go, href } from '../lib/router';
 import { organize } from '../lib/waterfall';
 import { Badge, Busy, CodeBlock, CopyButton, Dialog, IconButton, Problem, Tabs } from './Shared';
 import { EvidenceBadge } from './Identity';
@@ -74,6 +74,8 @@ export default function TraceDetail({traceId,tab,span,compare,change,close,expan
             <Plus size={14}/>{t('加入评测集','Add to dataset')}</button>
           <button className="button dense" title={action} disabled={saving} onClick={()=>void enqueue()}>
             <ClipboardList size={14}/>{t('送入标注队列','Queue review')}</button>
+          {!!trace.metadata.requestTrace&&<button className="button dense" onClick={()=>go('review',{tab:'badcases',id:traceId})}>
+            {t('异常分诊','Bad cases')}</button>}
         </>}
         <button className="button dense flat" onClick={share} aria-label={t('复制节点定位链接','Copy span link')}>
           <Link2 size={14}/>{t('复制链接','Copy link')}</button>

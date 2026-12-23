@@ -9,13 +9,14 @@ import styles from './Review.module.css';
 const JudgeAlignment=lazy(()=>import('../components/JudgeAlignment'));
 const FailureTaxonomy=lazy(()=>import('../components/FailureTaxonomy'));
 const ReviewResults=lazy(()=>import('../components/ReviewResults'));
-const sections=['queue','align','taxonomy','results'] as const;
+const BadCases=lazy(()=>import('../components/BadCases'));
+const sections=['queue','badcases','align','taxonomy','results'] as const;
 type Section=typeof sections[number];
 
 export default function ReviewAlignPage(){
   const {t}=useLang(),{get}=useQueryState(),admin=useWorkspace().user.role==='admin';
   const tab=admin?sections.find(section=>section===get('tab'))??'queue':'queue';
-  const names:Record<Section,string>={queue:t('标注队列','Queue'),align:t('裁判校准','Judge alignment'),
+  const names:Record<Section,string>={badcases:t('异常分诊','Bad cases'),queue:t('标注队列','Queue'),align:t('裁判校准','Judge alignment'),
     taxonomy:t('失效分类','Taxonomy'),results:t('标注成果','Results')};
   return <div className={'page '+(tab==='queue'?styles.fixed:'')}>
     <div className={'page-head wrap '+styles.header}>
@@ -24,7 +25,7 @@ export default function ReviewAlignPage(){
         choose={id=>go('review',{tab:id==='queue'?null:id})} label={t('审核视图','Review views')}/>}
     </div>
     <Suspense fallback={<Busy/>}>
-      {tab==='align'?<JudgeAlignment/>:tab==='taxonomy'?<FailureTaxonomy/>:tab==='results'?<ReviewResults/>:<ReviewQueue/>}
+      {tab==='badcases'?<BadCases/>:tab==='align'?<JudgeAlignment/>:tab==='taxonomy'?<FailureTaxonomy/>:tab==='results'?<ReviewResults/>:<ReviewQueue/>}
     </Suspense>
   </div>;
 }

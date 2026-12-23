@@ -16,7 +16,9 @@ import { createEvaluators } from './evaluators.mjs';
 import { httpBatch, normalize, otlpBatch } from './telemetry.mjs';
 import { pruneTraces, storeSpans, traceDetail, traceList } from './trace-store.mjs';
 
-export function createCore({ db, authenticate, body, platform, releases, rollout, jobs, provider, baseUrl, demo, liveRunner, env = process.env }) {
+import { initializeCases, observeCases, badcaseRoute } from './badcases.mjs';
+
+export function createCore({ db, triagePolicy={positiveSampleRate:0.1}, authenticate, body, platform, releases, rollout, jobs, provider, baseUrl, demo, liveRunner, env = process.env }) {
   const config = traceConfig(env);
   const local = createRedactor({ secrets: [env.EVAL_TRACE_INGEST_KEY, env.EVAL_JUDGE_API_KEY, env.AGENT_GATEWAY_KEY].filter(Boolean) });
   const redactor = {
@@ -27,6 +29,7 @@ export function createCore({ db, authenticate, body, platform, releases, rollout
   trackGateJobs(db);
   upgradeSaturation(db);
   protectVersions(db);
+  initializeCases(db,triagePolicy);
   const evaluators=createEvaluators({db,env,redactor,demo});
   liveRunner?.usePublishedCalibration?.(evaluators.publication);
   const experiments=createExperiments({db,provider,baseUrl,rollout,jobs,redactor,evaluators});
@@ -60,9 +63,13 @@ export function createCore({ db, authenticate, body, platform, releases, rollout
       const input = await read();
       const raw = otlp ? otlpBatch(input) : httpBatch(input);
       const spans = raw.map(span => normalize(span,redactor));
-      const receipt = transaction(db, () => storeSpans(db,spans,{
-        ownerId:user.id, source:otlp ? 'otlp' : 'http', provenance:'external-agent',
-      }));
+      const receipt = transaction(db, () => {
+        const saved=storeSpans(db,spans,{
+          ownerId:user.id, source:otlp ? 'otlp' : 'http', provenance:'external-agent',
+        });
+        observeCases(db,saved.traceIds,triagePolicy);
+        return saved;
+      });
       return otlp ? {} : receipt;
     }
     if (route === 'GET /api/v1/diagnostics') return investigation(db,user,url.searchParams);
@@ -99,6 +106,7 @@ export function createCore({ db, authenticate, body, platform, releases, rollout
     if (url.pathname.startsWith('/api/v1/datasets') && ['admin','key'].includes(user.role)) return datasetRoute(context);
     if (url.pathname.startsWith('/api/v1/experiments') && ['admin','key'].includes(user.role)) return experiments.handle(context);
     if (user.role !== 'admin') reject(403,'ADMIN_REQUIRED');
+    if (url.pathname.startsWith('/api/v1/badcases')) return badcaseRoute(context);
     if (url.pathname.startsWith('/api/v1/evaluators')) return evaluators.handle(context);
     if (url.pathname.startsWith('/api/v1/rollout/')) return rolloutRoute({ ...context, releases, rollout });
     if (url.pathname.startsWith('/api/v1/taxonomy')) return taxonomyRoute(context);
