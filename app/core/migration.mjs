@@ -1,5 +1,6 @@
 import { chmodSync, linkSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { installRequests } from './request-store.mjs';
 import { backfill } from './legacy.mjs';
 
 import { hasTable, transaction } from './sql.mjs';
@@ -53,6 +54,7 @@ export function migrate(db, redactor) {
     const latest = db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version;
     if (latest > 2) throw new Error('Unsupported newer database version');
     if (latest === 2) {
+      if (!hasTable(db,'trace_requests')) transaction(db,()=>installRequests(db));
       // The first writer may have been an offline CLI without the runtime tables.
       if (hasTable(db,'triage') && !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='pin_triage_trace_id_INSERT'").get()) {
         transaction(db,()=>installPinning(db));
@@ -63,6 +65,7 @@ export function migrate(db, redactor) {
   transaction(db, () => {
     db.exec(readFileSync(new URL('./v2.sql', import.meta.url), 'utf8'));
     installPinning(db);
+    installRequests(db);
     backfill(db, redactor);
     db.prepare('INSERT INTO schema_migrations VALUES(2,?)').run(Date.now());
   });

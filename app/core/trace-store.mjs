@@ -1,4 +1,5 @@
 import { decode, hash, json, paging, parse, reject, requireValue } from './contracts.mjs';
+import { prepareRequest } from './request-store.mjs';
 import { normalize } from './telemetry.mjs';
 import { transaction } from './sql.mjs';
 
@@ -27,9 +28,10 @@ const aggregation = `SELECT min(CASE WHEN ${usableTime} THEN start_ms END) AS st
 // One trace stub per batch. Retries replace a span and its own external scores.
 // Always aggregate from durable unique spans, never from delivery counts.
 export function storeSpans(db, records, { ownerId, source, provenance, now = Date.now(), experimentId = null, itemId = null, trialIndex = null }) {
-  const groups = new Map();
+  const groups = new Map(), received = new Map();
   for (const span of records) {
     if (!groups.has(span.traceId)) groups.set(span.traceId, new Map());
+    received.set(span.traceId,(received.get(span.traceId)??0)+1);
     groups.get(span.traceId).set(span.spanId, span);
   }
   const upsert = db.prepare(spanSql);
@@ -38,6 +40,8 @@ export function storeSpans(db, records, { ownerId, source, provenance, now = Dat
   const addScore = db.prepare(`INSERT INTO scores(id,target_type,target_id,trace_id,name,value,label,explanation,source,created_ms)
     VALUES(?,'span',?,?,?,?,?,?,'telemetry',?)`);
   for (const [traceId, batch] of groups) {
+    const sealed = prepareRequest(db,[...batch.values()],{ownerId,source},received.get(traceId));
+    if (sealed?.duplicate) continue;
     const first = batch.values().next().value;
     db.prepare(`INSERT INTO traces(trace_id,name,owner_id,source,provenance,start_ms,status,created_ms,experiment_id,dataset_item_id,trial_index)
       VALUES(?,?,?,?,?,?,'waiting',?,?,?,?) ON CONFLICT(trace_id) DO NOTHING`)
@@ -79,6 +83,7 @@ export function storeSpans(db, records, { ownerId, source, provenance, now = Dat
         savedRoot?.ttft_ms ?? (a.first_token_at==null ? null : a.first_token_at-a.started),
         a.input_tokens, a.cached_input_tokens, a.output_tokens, a.reasoning_tokens, a.currencies > 1 ? null : a.cost_amount,
         a.currencies === 1 ? a.currency : null, a.currencies === 1 ? a.pricing : null, a.n, Number(a.bytes > 16384), a.clipped, traceId);
+    sealed?.save();
   }
   return { traceIds: [...groups.keys()], received: records.length };
 }
@@ -146,6 +151,14 @@ export function traceList(db, user, params) {
     agentVersion:'agent_version',environment:'environment',sessionId:'session_id',experimentId:'experiment_id',provenance:'provenance'})) {
     if (params.get(key)) { where.push('t.' + column + '=?'); args.push(params.get(key)); }
   }
+  for (const [key,column] of Object.entries({businessTaskId:'business_task_id',caseId:'case_id',series:'series',cohort:'cohort',trigger:'trigger'})) {
+    if (!params.get(key)) continue;
+    if (key==='businessTaskId') {
+      where.push("((t.source='runtime' AND json_extract(t.metadata_json,'$.taskId')=?) OR EXISTS(SELECT 1 FROM trace_requests r WHERE r.trace_id=t.trace_id AND r.business_task_id=?))");
+      args.push(params.get(key));
+    } else where.push('EXISTS(SELECT 1 FROM trace_requests r WHERE r.trace_id=t.trace_id AND r.'+column+'=?)');
+    args.push(params.get(key));
+  }
   if (['1','true'].includes(params.get('bloat'))) where.push('t.has_bloat=1');
   for (const [field,op] of [['minMs','>='],['maxMs','<='],['minScore','>='],['maxScore','<=']]) {
     if (!params.get(field)) continue;
@@ -158,6 +171,7 @@ export function traceList(db, user, params) {
   const { limit,offset } = paging(params);
   const rows = db.prepare(`SELECT t.trace_id,t.name,t.session_id,t.source,t.provenance,t.environment,t.agent_id,t.agent_version,t.model,
     t.status,t.error_code,t.input_preview,t.output_preview,
+    (SELECT trigger FROM trace_requests r WHERE r.trace_id=t.trace_id) AS request_trigger,
     CASE WHEN EXISTS(SELECT 1 FROM spans WHERE trace_id=t.trace_id AND ${usableTime}) THEN t.start_ms END AS start_ms,
     t.elapsed_ms,t.ttft_ms,t.input_tokens,t.output_tokens,t.span_count,
     t.has_bloat,t.truncated,t.pinned,t.created_ms,(SELECT min(value) FROM scores WHERE trace_id=t.trace_id) AS min_score,

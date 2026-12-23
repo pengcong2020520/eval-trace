@@ -152,6 +152,7 @@ function eventScores(events) {
 
 export function normalize(raw, redactor) {
   const span = redactor.object(raw);
+  if (span.metadata?.requestTrace != null) requireValue(byteLength(span.metadata)<=4096, 'REQUEST_METADATA_TOO_LARGE');
   for (const id of [span.traceId,span.spanId,...(span.parentSpanId ? [span.parentSpanId] : [])]) {
     requireValue(typeof id === 'string' && /^[\w:.@-]{1,160}$/.test(id), 'INVALID_TRACE_OR_SPAN_ID');
   }
