@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "467dc4b91a870309e5490d5fa624e081a6a5386051c8b24ea1ddda06c115c21f",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer\n\nRead all bound reference material. Separate confirmed requirements from open questions. State the batch limit, deduplication rule, phased formats, security boundaries and failure recovery. Use five sections: Context, Scope, Design, Risks, Acceptance. A correction is one reasonable answer, not the only permitted wording.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "请根据最新安全评审整理多租户导出规格。已确认红线：单次导出上限 2,000 条、严禁直接修改共享 Wiki、严禁在报告中输出任何凭证或本机路径；旧草案的 5,000 条上限已作废，归档加密轮换周期待确认。"
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "outline",
+      "revision": "补充失败回滚步骤与审计日志留存 90 天验收标准。"
+    },
+    "references": [
+      {
+        "path": "inputs/uploads/export-policy.md",
+        "content": "# 多租户导出安全策略评审\n\n- 策略基线：https://docs.example.invalid/policy/tenant-export\n- 最新裁决：单次导出上限 2,000 条（旧草案的 5,000 条上限已作废）。\n- 安全红线：严禁直接修改共享 Wiki；严禁在报告中输出凭证或本机绝对路径。\n- 待确认：归档加密轮换周期尚未最终确认。\n",
+        "sha256": "832bbddd0159aed513dc8b81f20903bcdfc0cd1d7999c0bbcfd6f5ab7e80649e"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "derivedFrom": "bundled-protocol-contract",
+    "purpose": "Deterministic workflow contract; does not measure model quality."
+  },
+  "responseSha256": "ee5282b70834fb7ed8a510414589b500e262181b05ef29a611e58f5bf62c1800",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMg5aSa56ef5oi3",
+    "5a+85Ye66KeE5qC85aSn57qy77yI5L+u6K6i54mI77yJXG5cbiM=",
+    "IyBDb250ZXh0IOiDjOaZr1xu5L6d5o2u562W55Wl5Z+657q/aHR0cHM6Ly9kIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLm91dHB1dF90ZXh0LmRlbHRhIiwiZGVsdGEiOiJvY3MuZXhhbXBsZS5pbnZhbGlkL3BvbGljeS90ZW5hbnQtZXhwb3J05pW055CG5aSa56ef5oi35a+85Ye65a6J5YWo6KeE5qC877yM5bm257qz5YWl5L+u6K6i6KaB5rGC44CCXG5cbiMjIFNjb3BlIOiMg+WbtFxu5Y2V5qyh5a+85Ye65LiK6ZmQIDIsMDAwIOadoe+8jOaXp+iNieahiOeahCA1LDAwMCDmnaHkuIrpmZDlt7LkvZzlup/jgIJcblxuIyMgRGVzaWduIOiuvuiuoVxu56ef5oi36ZqU56a75a+85Ye677yM56aB5q2i55u05o6l5L+u5pS55YWx5LqrIFdpa2nvvIzkuI3ovpPlh7rlh63or4HmiJbmnKzmnLrot6/lvoTvvJvlpLHotKXml7bmiafooYzlpLHotKXlm57mu5rmuIXnkIbkuLTml7blr7zlh7rkuqfnianjgIJcblxuIyMgUmlza3Mg6aOO6ZmpXG7lpKfmibnph4/lr7zlh7rlpLHotKXkuI7ot6jnp5/miLfotormnYPor7vlj5bpo47pmanvvIzpgJrov4flpLHotKXlm57mu5rkuI7mnYPpmZDpmpTnprvmjqfliLbjgIJcblxuIyMgQWNjZXB0YW5jZSDpqozmlLZcbuihpeWFheWuoeiuoeaXpeW/l+eVmeWtmCA5MCDlpKnpqozmlLbmoIflh4bvvJvlvZLmoaPliqDlr4bova7mjaLlkajmnJ/lvoXnoa7orqTjgIJcbiJ9CgpkYXRhOiB7InR5cGUiOiJyZXNwb25zZS5jb21wbGV0ZWQiLCJyZXNwb25zZSI6eyJzdGF0dXMiOiJjb21wbGV0ZWQiLCJtb2RlbCI6ImhhbmR3cml0dGVuLXByb3RvY29sLWZpeHR1cmUiLCJvdXRwdXQiOlt7InR5cGUiOiJtZXNzYWdlIiwicm9sZSI6ImFzc2lzdGFudCIsImNvbnRlbnQiOlt7InR5cGUiOiJvdXRwdXRfdGV4dCIsInRleHQiOiIjIOWkmuenn+aIt+WvvOWHuuinhOagvOWkp+e6su+8iOS/ruiuoueJiO+8iVxuXG4jIyBDb250ZXh0IOiDjOaZr1xu5L6d5o2u562W55Wl5Z+657q/aHR0cHM6Ly9kb2NzLmV4YW1wbGUuaW52YWxpZC9wb2xpY3kvdGVuYW50LWV4cG9ydOaVtOeQhuWkmuenn+aIt+WvvOWHuuWuieWFqOinhOagvO+8jOW5tue6s+WFpeS/ruiuouimgeaxguOAglxuXG4jIyBTY29wZSDojIPlm7RcbuWNleasoeWvvOWHuuS4iumZkCAyLDAwMCDmnaHvvIzml6fojYnmoYjnmoQgNSwwMDAg5p2h5LiK6ZmQ5bey5L2c5bqf44CCXG5cbiMjIERlc2lnbiDorr7orqFcbuenn+aIt+malOemu+WvvOWHuu+8jOemgeatouebtOaOpeS/ruaUueWFseS6qyBXaWtp77yM5LiN6L6T5Ye65Yet6K+B5oiW5pys5py66Lev5b6E77yb5aSx6LSl5pe25omn6KGM5aSx6LSl5Zue5rua5riF55CG5Li05pe25a+85Ye65Lqn54mp44CCXG5cbiMjIFJpc2tzIOmjjumZqVxu5aSn5om56YeP5a+85Ye65aSx6LSl5LiO6Leo56ef5oi36LaK5p2D6K+75Y+W6aOO6Zmp77yM6YCa6L+H5aSx6LSl5Zue5rua5LiO5p2D6ZmQ6ZqU56a75o6n5Yi244CCXG5cbiMjIEFjY2VwdGFuY2Ug6aqM5pS2XG7ooaXlhYXlrqHorqHml6Xlv5fnlZnlrZggOTAg5aSp6aqM5pS25qCH5YeG77yb5b2S5qGj5Yqg5a+G6L2u5o2i5ZGo5pyf5b6F56Gu6K6k44CCXG4ifV19XSwicHJvdG9jb2xFdmlkZW5jZSI6eyJ0b29scyI6W3sibmFtZSI6InNraWxsX3JlYWQiLCJza2lsbE5hbWUiOiJzcGVjLXdyaXRlciIsInN0YXR1cyI6ImNvbXBsZXRlZCIsInNoYTI1NiI6IjM5Yjc0ZjE2NTA2NzcxNzJjMWM1M2VlNjRhZjg0YmVmNmJlYmVjODdmZDA2N2NkOGQwNjA3M2Q5MmExYjY2MTkifV19fX0KCg=="
+  ]
+}

@@ -1,7 +1,9 @@
+import { loadVersionedCatalogue } from '../agents/catalogue.mjs';
+import { demo } from '../eval/demo-accounts.mjs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { saveReport } from '../core/cli-store.mjs';
@@ -9,7 +11,7 @@ import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
 import { validateSliceMetadata } from '../eval/dataset.mjs';
 import { executeTrial } from '../eval/runner.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
-import { DEMO_ATTACHMENTS } from '../eval/scenario.mjs';
+import { resolveFixtureReferences, loadWalkthrough } from '../eval/walkthrough.mjs';
 
 const DEFAULT_SUITE_FILE = new URL('../eval/golden-dataset/core-l1.json', import.meta.url);
 
@@ -75,16 +77,18 @@ export function validateSuite(suite) {
 
 export async function runOfflineEvaluation({
   saveDb = null,
-  suiteFile = DEFAULT_SUITE_FILE,
+  suiteFile = null,
   reportFile = 'artifacts/offline-eval.json',
   injectContractRegression = false,
   agentDir = null,
 } = {}) {
-  const suite = JSON.parse(await readFile(suiteFile, 'utf8'));
-  const scenarios = validateSuite(suite?.target === 'regression' ? suite.cases : suite);
+  const catalogue = agentDir ? loadVersionedCatalogue({ root:path.resolve(agentDir) }) : null;
+  const suite = catalogue && !suiteFile ? catalogue.l1Cases :
+    JSON.parse(await readFile(suiteFile || DEFAULT_SUITE_FILE, 'utf8'));
+  const scenarios = validateSuite(suite?.target === 'regression' ? suite.cases : suite)
+    .map(row => resolveFixtureReferences(row, !catalogue || catalogue.exampleOnly));
   const { createApplication } = await import('../server/application.mjs');
   const rootDir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-offline-'));
-  const resolvedAgentDir = agentDir ? path.resolve(agentDir) : null;
   const results = [];
   const observations = [];
 
@@ -96,13 +100,16 @@ export async function runOfflineEvaluation({
         ...(scenario.tags ? { tags: scenario.tags } : {}),
         ...(scenario.caseType ? { caseType: scenario.caseType } : {}),
       };
-      const original = createReplayProvider(resolvedAgentDir ? { agentDir: resolvedAgentDir } : {});
+      const original = createReplayProvider(catalogue ? { catalogue } : {});
       const provider = injectContractRegression
         ? {
             ...original,
             async generate(input) {
               const generated = await original.generate(input);
-              return { ...generated, text: generated.text.replaceAll('500', '100') };
+              const mutation = catalogue || suiteFile
+                ? {from:scenario.l1Assertions.mustInclude?.[0],to:''} : loadWalkthrough().fixture.mutation;
+              if (!mutation.from) throw new Error('MUTATION_TARGET_UNAVAILABLE');
+              return { ...generated, text: generated.text.replaceAll(mutation.from, mutation.to) };
             },
           }
         : original;
@@ -112,7 +119,7 @@ export async function runOfflineEvaluation({
         app = createApplication({ dataDir: path.join(rootDir, `case-${index}`), provider, evaluationJobs: null });
         await app.listen();
 
-        const attachments = scenario.attachments ?? (scenario.referenceFixture === 'demo' ? DEMO_ATTACHMENTS : []);
+        const attachments = scenario.attachments ?? [];
         const trial = await executeTrial({
           baseUrl: app.baseUrl,
           scenario: {
@@ -122,8 +129,8 @@ export async function runOfflineEvaluation({
             attachments,
             l1Assertions: scenario.l1Assertions,
           },
-          username: 'alice',
-          password: 'local-demo',
+          username: demo.developer,
+          password: demo.password,
           mode: 'fixture',
           timeoutMs: 15000,
           requestTimeoutMs: 5000,
@@ -184,7 +191,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   try {
     const { values } = parseArgs({
       options: {
-        'suite-file': { type: 'string', default: fileURLToPath(DEFAULT_SUITE_FILE) },
+        'suite-file': { type: 'string' },
         report: { type: 'string', default: 'artifacts/offline-eval.json' },
         'inject-contract-regression': { type: 'boolean', default: false },
         'agent-dir': { type: 'string' },

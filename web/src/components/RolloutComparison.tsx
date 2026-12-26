@@ -1,3 +1,4 @@
+import defaults from '../../../app/eval/rollout-defaults.json';
 import { useState } from 'react';
 import { FlaskConical } from 'lucide-react';
 import { api } from '../lib/api';
@@ -34,7 +35,7 @@ function Report({evidence}:{evidence:Evidence}){
   </div>;
 }
 
-function Simulation({close}:{close:()=>void}){
+function Simulation({close,baselineRate}:{close:()=>void;baselineRate:number}){
   const {t}=useLang();
   const [data,set]=useState<AB>(),[busy,lock]=useState(false),[error,setError]=useState<unknown>();
   async function simulate(form:FormData){
@@ -53,9 +54,9 @@ function Simulation({close}:{close:()=>void}){
         <p className="quiet small">{t('每位用户模拟一次任务。结果不会写入线上证据或改变放量阶段。','One task per user. Simulation never changes live evidence or release state.')}</p>
       </div>
       <fieldset disabled={busy} className={styles.bind}>
-        <label className="field">{t('稳定版采纳率 (%)','Stable adoption (%)')}<input type="number" min={0} max={100} required step="any" name="stable" defaultValue={20}/></label>
-        <label className="field">{t('候选版采纳率 (%)','Candidate adoption (%)')}<input type="number" min={0} max={100} required step="any" name="canary" defaultValue={25}/></label>
-        <label className="field">{t('每组用户','Users per arm')}<input type="number" min={1} max={1000} required name="size" defaultValue={100}/></label>
+        <label className="field">{t('稳定版采纳率 (%)','Stable adoption (%)')}<input type="number" min={0} max={100} required step="any" name="stable" defaultValue={baselineRate*100}/></label>
+        <label className="field">{t('候选版采纳率 (%)','Candidate adoption (%)')}<input type="number" min={0} max={100} required step="any" name="canary" defaultValue={baselineRate*100}/></label>
+        <label className="field">{t('每组用户','Users per arm')}<input type="number" min={1} max={1000} required name="size" defaultValue={defaults.simulation.usersPerArm}/></label>
       </fieldset>
       <button className="button primary" disabled={busy}>{t('计算模拟结果','Calculate simulation')}</button>
       <Problem error={error}/>
@@ -98,6 +99,6 @@ export default function RolloutComparison({data}:{data:Overview}){
       </div>}
       {randomized&&ab.reasonCodes.map(code=><p className="small quiet break" key={code}>{explanation(code,t)}</p>)}
     </div>
-    {show&&<Simulation close={()=>open(false)}/>}
+    {show&&<Simulation baselineRate={policy.baselineRate} close={()=>open(false)}/>}
   </section>;
 }

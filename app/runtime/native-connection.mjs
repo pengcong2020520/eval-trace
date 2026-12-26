@@ -1,3 +1,4 @@
+import pkg from '../../package.json' with { type: 'json' };
 import { spawn, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
@@ -49,7 +50,7 @@ export class NativeConnection extends EventEmitter {
     });
     // Native stderr is deliberately not copied to disk; exceptions leave through safe codes.
     this.child.stderr.resume();
-    await this.request('initialize', { clientInfo: { name: 'eval_trace', title: 'Eval Trace', version: '0.2.0' }, capabilities: { experimentalApi: true } });
+    await this.request('initialize', { clientInfo: { name: 'eval_trace', title: 'Eval Trace', version: pkg.version }, capabilities: { experimentalApi: true } });
     this.send({ method: 'initialized', params: {} });
     const features = []; let cursor; const seen = new Set();
     do { const page = await this.request('experimentalFeature/list', { limit: 200, ...(cursor ? { cursor } : {}) }); features.push(...page.data); cursor = page.nextCursor; if (cursor && seen.has(cursor)) throw new Error('Feature pagination repeated'); seen.add(cursor); } while (cursor);

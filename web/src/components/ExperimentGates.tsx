@@ -10,18 +10,22 @@ import { EvidenceBadge } from './Identity';
 import { Badge, Busy, CodeBlock, Problem } from './Shared';
 import styles from '../pages/Experiments.module.css';
 
-interface Capability {available:boolean;reasonCodes:string[];source?:string}
+interface Capability {
+  available:boolean;reasonCodes:string[];source?:string;
+  scope?:string;configDigest?:string;candidateVariant?:string;
+}
 interface Candidate {id:string;name?:string;accuracy:number;coverage:number;p95LatencyMs:number;costPerValid:number;
   currency?:string;sampleCount:number;isFrontier:boolean;dominatedBy?:string}
 interface Frontier extends Capability {candidates?:Candidate[];runId?:string}
 interface GateJob {
   id:string;stage:Stage;status:string;source:string;updatedAt:number;createdAt:number;reasonCodes:string[];
+  configurationSha256?:string;
   modelApiCalls?:number;nativeModelApiCalls?:number;judgeApiCalls?:number;tokenEfficiency?:{cacheHitRate?:number};
   sampleCount?:number;passed?:number;failed?:number;cost?:number;currency?:string;
   releaseGate?:{passed:boolean;reasonCodes:string[]};progress?:{completed:number;total:number};
 }
 interface Gates {runs:GateJob[];capabilities:Record<Stage,Capability>;pareto:Frontier;calibration:Capability;
-  meta:{pass:boolean;source:string;caught:number;total:number;escaped:number;baselines:number}}
+  meta:null|{scope:string;pass:boolean;source:string;caught:number;total:number;escaped:number;baselines:number}}
 const root='/api/v1/experiments';
 
 function FrontierTable({rows}:{rows:Candidate[]}) {
@@ -96,8 +100,10 @@ export default function ExperimentGates({refresh}:{refresh:()=>void}) {
   }
   function card(stage:Stage) {
     if(!data)return null;
-    const run=data.runs.find(r=>r.stage===stage),cap=data.capabilities[stage];
-    const reason=cap.reasonCodes?.[0];
+    const cap=data.capabilities[stage];
+    const run=data.runs.find(r=>r.stage===stage && (stage!=='L1'||isActive(r.status)||
+      (!!cap.configDigest&&r.configurationSha256===cap.configDigest)));
+    const reason=cap.reasonCodes?.[0]??run?.reasonCodes?.[0];
     const busy=isActive(run?.status);
     const status=busy?t('执行中','Running'):run?.status==='passed'?t('通过','Passed'):run?.status==='failed'?t('未通过','Failed'):
       cap.available?t('可运行','Ready'):t('待准备','Prerequisite');
@@ -111,6 +117,9 @@ export default function ExperimentGates({refresh}:{refresh:()=>void}) {
         {run.progress?.total!=null?number(run.progress.completed)+' / '+number(run.progress.total):
           run.sampleCount!=null?t('通过 ','Passed ')+number(run.passed)+' / '+number(run.sampleCount):null}</p>}
       {reason&&<p className="small quiet">{message(reason,t)}</p>}
+      {stage==='L1'&&cap.scope==='bundled-example'&&<p className="small quiet">
+        {t('内置示例只验证评测流程，不能用于上线。','The built-in example tests the evaluation process only. It cannot authorize a release.')}</p>}
+      {stage==='L1'&&cap.candidateVariant&&<p className="small quiet">{t('评测版本','Evaluated version')} · {cap.candidateVariant}</p>}
       {stage==='security'&&<p className="small quiet">{t('验证应用边界，未测模型抗注入能力。','Application boundary checks only. Model injection resistance is unmeasured.')}</p>}
       <span className="grow"/>
       {stage==='L2'&&cap.reasonCodes?.includes('HUMAN_CALIBRATION_REQUIRED')?
@@ -125,13 +134,13 @@ export default function ExperimentGates({refresh}:{refresh:()=>void}) {
     {data&&<>
       <section className={styles.gates}>
         {card('L1')}{card('security')}
-        <article className={'card '+styles.stage}>
+        {data.meta&&<article className={'card '+styles.stage}>
           <div className="row spread wrap"><b>{t('变异元评测','Meta-eval')}</b>
             <Badge tone={data.meta.pass?'good':'bad'}>{data.meta.pass?t('通过','Passed'):t('未通过','Failed')}</Badge></div>
-          <div><EvidenceBadge source={data.meta.source}/></div>
+          <div><EvidenceBadge source={data.meta.source}/> {t('仅限示例规则','Example rules only')}</div>
           <p className="small">{t('已检出变异','Mutations caught')} · {data.meta.caught} / {data.meta.total}</p>
           <p className="small quiet">{t('漏检','Escaped')} {data.meta.escaped} · {t('基准','Baselines')} {data.meta.baselines}</p>
-        </article>
+        </article>}
         {card('L2')}{card('L3')}
       </section>
       <div className="card pad row spread wrap">

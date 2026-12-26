@@ -43,7 +43,7 @@ Triage samples 10% of clean completions in each stratum by default. Invalid valu
 | `EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD` | `0.30` | `editDistanceThreshold` greater than 0 and at most 1 |
 | `EVAL_POSITIVE_SAMPLE_RATE` | `0.10` | `positiveSampleRate` from 0 to 1 per stratum. Set to `0` to disable automatic sampling |
 
-Local test harnesses additionally read `BROWSER_TEST_PORT` (default `4327`), optional `BROWSER_TEST_CHANNEL=chrome`, and `CI`. Application runtime does not require them. A second process on one data directory fails with `APP_DATA_DIR_BUSY`.
+Local test harnesses additionally read `BROWSER_TEST_PORT` (default `4327`), optional `BROWSER_TEST_CHANNEL`, and `CI`. Leaving the channel unset uses Playwright’s managed Chromium on every platform. Application runtime does not require them. A second process on one data directory fails with `APP_DATA_DIR_BUSY`.
 
 ## Tier 1 — live Codex Harness
 
@@ -84,6 +84,7 @@ The [calibration API](evaluation-api.md) uses the three explicit server settings
 | `EVAL_JUDGE_REVISION_POLICY` | `response-revision` with explicit revision, otherwise `declared-model` | Revision evidence policy |
 | `EVAL_APP_URL` | `http://127.0.0.1:4317` for live-job config | Remote application under evaluation |
 | `EVAL_AGENT_VARIANT` | None | Trusted variant for standalone runner trials |
+| `EVAL_SECURITY_PLAN` | None | Trusted JSON file for a [live security run](cli-commands.md), or `example` for the bundled demonstration |
 | `EVAL_BASELINE_VARIANT` | Catalogue stable | Trusted live baseline variant |
 | `EVAL_CANDIDATE_VARIANT` | Catalogue candidate | Trusted live candidate variant |
 | `APP_CALIBRATION_FILE` | None | Operator-owned live calibration artifact |

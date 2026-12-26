@@ -1,3 +1,4 @@
+import { demo, demoPasswordFor } from './demo-accounts.mjs';
 import { randomUUID } from 'node:crypto';
 import { roleStepsFromTurns } from '../runtime/external-adapter.mjs';
 import { validateDataset } from './dataset.mjs';
@@ -784,7 +785,7 @@ export async function runEvaluation({
   baseUrl,
   dataset,
   mode = 'fixture',
-  adminPassword = 'local-demo',
+  adminPassword = demoPasswordFor(baseUrl),
   sessionToken = null,
   variant = null,
   repeat = 1,
@@ -802,7 +803,10 @@ export async function runEvaluation({
     const raw = rawRows[idx] || {};
     return raw.reviseSimulator === undefined ? item : { ...item, reviseSimulator: raw.reviseSimulator };
   });
-  if (!sessionToken) nonempty(adminPassword, 'administrator password', 512);
+  if (!sessionToken) {
+    if (!adminPassword || (adminPassword === demo.password && !demoPasswordFor(base))) fail('EVAL_CONFIG_REQUIRED');
+    nonempty(adminPassword, 'administrator password', 512);
+  }
   finite(repeat, 'repeat', { min: 1, max: 100, integer: true });
   finite(k, 'k', { min: 1, max: repeat, integer: true });
   finite(timeoutMs, 'timeoutMs', { min: 1000, max: 600000, integer: true });
@@ -815,7 +819,7 @@ export async function runEvaluation({
   if (mode === 'live' && health.mode !== 'native') fail('EVAL_LIVE_RUNTIME_REQUIRED');
   if (health.capabilities?.isolatedTrials !== true) fail('EVAL_ISOLATED_TRIALS_REQUIRED');
   if (mode === 'fixture' && health.mode !== 'replay') fail('EVAL_FIXTURE_RUNTIME_REQUIRED');
-  const adminToken = sessionToken ?? (await request('/auth/login', { method: 'POST', body: { username: 'admin', password: adminPassword } })).token;
+  const adminToken = sessionToken ?? (await request('/auth/login', { method: 'POST', body: { username: adminPassword === demo.password ? demo.admin : 'admin', password: adminPassword } })).token;
   const results = new Array(cases.length);
   let next = 0;
   async function isolatedTrial(scenario) {

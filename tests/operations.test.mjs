@@ -46,6 +46,7 @@ function harness(t) {
   const audit = [];
   const runs = ['L1','L2','L3','security'].map(stage => ({
     stage, id: stage, configurationSha256: stage, multiTurn: { passed: true, scenarios: 1, trials: 3, retained: 3 }, status: 'passed', source: 'live-model', sampleCount: 6, metrics: { candidate: { passHatK: 1 } },
+    scope:'agent-pack', agentId:catalogue.agentId, agentHash:catalogue.hashFor(catalogue.candidate),
     baselineVariant: catalogue.stable, candidateVariant: catalogue.candidate, releaseGate: { passed: true },
   }));
   function transaction(fn) {
@@ -54,7 +55,7 @@ function harness(t) {
     catch (error) { db.exec('ROLLBACK'); throw error; }
   }
   const platform = { redactor: createRedactor(), audit: (...args) => audit.push(args) };
-  const capabilities = { L2: { available: true, configDigest: 'L2' }, L3: { available: true, configDigest: 'L3' } };
+  const capabilities = { L1: { available:true, configDigest:'L1' }, L2: { available: true, configDigest: 'L2' }, L3: { available: true, configDigest: 'L3' } };
   const restart = () => createReleaseControl({ db, rollout, now, platform, transaction, jobs: { list: () => ({ runs, capabilities }) } });
   const service = restart();
   const admin = { id: 'real-id', username: 'operator' };
@@ -89,6 +90,20 @@ function harness(t) {
   }
   return { admin, service, tick, tasks, advance, shadow, rollout, audit, restart, runs, db };
 }
+
+test('a demonstration, another agent or stale L1 evidence cannot unlock a candidate',t=>{
+  const {runs,advance,shadow,tick}=harness(t);
+  shadow();tick(DAY);
+  const l1=runs.find(run=>run.stage==='L1');
+  for(const [key,value] of Object.entries({scope:'bundled-example',agentId:'unrelated',agentHash:'wrong',
+    candidateVariant:'unrelated',configurationSha256:'old'})){
+    const original=l1[key];
+    l1[key]=value;
+    assert.throws(()=>advance('canary_5'),{code:'RELEASE_GATE_BLOCKED'});
+    l1[key]=original;
+  }
+  advance('canary_5');
+});
 
 test('managed release rechecks stages and windows, isolates AB, and keeps monitoring after full rollout', t => {
   const { admin, service, advance, tick, shadow, tasks, rollout, runs, db } = harness(t);

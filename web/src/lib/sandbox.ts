@@ -3,7 +3,11 @@ import type { StreamEvent } from './hooks';
 
 export interface FileRef {path:string;sha256:string}
 export interface TextFile extends FileRef {content:string}
-export interface Scenario {prompt:string;revision:string;attachments:TextFile[]}
+interface SampleText {zh:string; en:string}
+export interface Scenario {
+  prompt:string; revision:string; attachments:TextFile[];
+  regressionExample?:{failedOutput:SampleText; correctedOutput:SampleText; assertions:Record<string,unknown>};
+}
 export interface SessionInfo {id:string;name:string}
 
 interface Turn {

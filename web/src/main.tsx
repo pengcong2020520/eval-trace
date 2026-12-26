@@ -1,3 +1,4 @@
+import demoUsers from '../../app/eval/fixtures/demo-accounts.json';
 import './styles/tokens.css';
 import './styles/primitives.css';
 import './styles/layout.css';
@@ -77,7 +78,7 @@ function App() {
   }
   async function switchDemo() {
     if (!demo) return;
-    await signIn(user?.role==='admin'?'alice':'admin','local-demo');
+    await signIn(user?.role==='admin'?demoUsers.developer:demoUsers.admin,demoUsers.password);
     visit('/',true);
   }
   if (failure) return <Problem error={failure} retry={()=>location.reload()}/>;

@@ -1,3 +1,4 @@
+import demoUsers from '../../../app/eval/fixtures/demo-accounts.json';
 import { useState } from 'react';
 import { ArrowRight, Check, ChevronRight, Fingerprint, Languages, LoaderCircle, LockKeyhole, UserRound } from 'lucide-react';
 import { useLang } from '../lib/i18n';
@@ -7,11 +8,11 @@ import styles from './Login.module.css';
 
 export default function LoginPage({demo,signIn}:{demo:boolean;signIn:(username:string,password:string)=>Promise<void>}) {
   const {lang,setLang,t}=useLang();
-  const [name,setName]=useState(demo?'admin':'');
+  const [name,setName]=useState(demo?demoUsers.admin:'');
   const [choice,reset]=useState(0);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<unknown>();
-  const roles=[['admin',t('管理员','Administrator')],['alice',t('开发者','Developer')]];
+  const roles=[[demoUsers.admin,t('管理员','Administrator')],[demoUsers.developer,t('开发者','Developer')]];
   return <main className={styles.page}>
     <header><div className="row"><Logo/><strong>Eval Trace</strong></div>
       <button className="button flat" onClick={()=>setLang(lang==='zh'?'en':'zh')}><Languages size={16}/>{t('English','简体中文')}</button>
@@ -49,7 +50,7 @@ export default function LoginPage({demo,signIn}:{demo:boolean;signIn:(username:s
         <label className="field">{t('账号','Account')}<span><UserRound size={17}/>
           <input required autoComplete="username" name="username" key={choice} defaultValue={name} onChange={e=>setName(e.target.value)}/></span></label>
         <label className="field">{t('密码','Password')}<span><LockKeyhole size={17}/>
-          <input required type="password" autoComplete="current-password" name="password" key={choice} defaultValue={demo?'local-demo':''}/></span></label>
+          <input required type="password" autoComplete="current-password" name="password" key={choice} defaultValue={demo?demoUsers.password:''}/></span></label>
         <Problem error={error}/>
         <button type="submit" className="button primary" disabled={busy}>{t('进入工作台','Sign in')}{busy?<LoaderCircle className="spin" size={17}/>:<ArrowRight size={17}/>}</button>
         <div className={styles.note}><Fingerprint size={15}/>{demo?t('仅本机可用','Local demo'):t('受控访问','Restricted access')}<ChevronRight size={13}/>Eval Trace</div>

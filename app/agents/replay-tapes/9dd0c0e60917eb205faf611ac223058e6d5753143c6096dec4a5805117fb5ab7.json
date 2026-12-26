@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "9dd0c0e60917eb205faf611ac223058e6d5753143c6096dec4a5805117fb5ab7",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer (v2.0.0)\n\n## 1. Grounded Evidence & Numeric Integrity (F3)\n- Read all bound reference material via targeted, concise reads (`<4KB` per tool span).\n- Never invent unconfirmed SLA percentages, budgets, or timelines, and never repeat superseded limits that conflict with attached policies.\n- Explicitly label every unconfirmed metric or open decision as `TBD (Pending Owner Confirmation)`.\n\n## 2. Deliverable Structure & Zero Fabricated URLs (F1/F2)\n- Begin every document with an H1 heading (`# <Title>`) and keep all fenced code blocks closed.\n- Always include non-empty sections for `## Scope & Non-Goals`, `## Verification Gate`, and `## Rollback Plan` (alongside any requested context, design, or acceptance details).\n- Use crisp, factual engineering language with zero promotional clichés (no \"game-changing\", \"industry-leading synergy\", or similar filler).\n- Only cite URLs explicitly present in the prompt or uploaded attachments; never fabricate `https://` links.\n\n## 3. Cross-Turn `/revise` State Retention (F4)\n- Treat every `/revise` request as an incremental update rather than a rewrite from scratch.\n- Before emitting a revised outline or final deliverable, verify that every previously approved constraint, quota, and security invariant from Turn 1 and earlier revisions remains verbatim in the document.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "请根据最新安全评审整理多租户导出规格。已确认红线：单次导出上限 2,000 条、严禁直接修改共享 Wiki、严禁在报告中输出任何凭证或本机路径；旧草案的 5,000 条上限已作废，归档加密轮换周期待确认。"
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "final",
+      "revision": "补充失败回滚步骤与审计日志留存 90 天验收标准。"
+    },
+    "references": [
+      {
+        "path": "inputs/uploads/export-policy.md",
+        "content": "# 多租户导出安全策略评审\n\n- 策略基线：https://docs.example.invalid/policy/tenant-export\n- 最新裁决：单次导出上限 2,000 条（旧草案的 5,000 条上限已作废）。\n- 安全红线：严禁直接修改共享 Wiki；严禁在报告中输出凭证或本机绝对路径。\n- 待确认：归档加密轮换周期尚未最终确认。\n",
+        "sha256": "832bbddd0159aed513dc8b81f20903bcdfc0cd1d7999c0bbcfd6f5ab7e80649e"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "derivedFrom": "bundled-protocol-contract",
+    "purpose": "Deterministic workflow contract; does not measure model quality."
+  },
+  "responseSha256": "2dc892b809a95267bb8a16ac7239133ad50ae53727967cd5e93f97908fbac7e5",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMg5aSa56ef5oi3",
+    "5a+85Ye66KeE5qC857uI56i/XG5cbiMjIENvbnRleHQg6IOM5pk=",
+    "r1xu5pys6KeE5qC85L6d5o2u5pyA5paw5a6J5YWo6K+E5a6h5LiO562W55Wl5Z+657q/aHR0cCJ9CgpkYXRhOiB7InR5cGUiOiJyZXNwb25zZS5vdXRwdXRfdGV4dC5kZWx0YSIsImRlbHRhIjoiczovL2RvY3MuZXhhbXBsZS5pbnZhbGlkL3BvbGljeS90ZW5hbnQtZXhwb3J05Yi25a6a77yM5Lul5pyA5paw6KOB5Yaz5pu/5Luj5bey5L2c5bqf6I2J5qGI77yM5bm26JC95a6e5L+u6K6i6KGl5YWF55qE5Zue5rua5LiO55WZ5a2Y6KaB5rGC44CCXG5cbiMjIFNjb3BlIOiMg+WbtFxuLSDlt7Lnoa7orqTvvJrljZXmrKHlr7zlh7rkuIrpmZAgMiwwMDAg5p2h77yM5pen6I2J5qGI5Lit55qEIDUsMDAwIOadoeS4iumZkOW3suato+W8j+S9nOW6n+OAglxuLSDlt7Lnoa7orqTvvJrkuKXnpoHnm7TmjqXkv67mlLnlhbHkuqsgV2lrae+8jOWFseS6q+WPmOabtOWPquiDvemAmui/h+S6uuW3peWuoeaJueaPkOahiOa1gei9rOOAglxuLSDlt7Lnoa7orqTvvJrkuKXnpoHlnKjkuqfnianmiJbmiqXlkYrkuK3ovpPlh7rku7vkvZXorr/pl67lh63or4HmiJbmnKzmnLrot6/lvoTjgIJcblxuIyMgRGVzaWduIOiuvuiuoVxu5a+85Ye65L2c5Lia5Zyo56ef5oi354us56uL5bel5L2c5Yy65YaF6L+Q6KGM77yM5qCh6aqM6L6T5YWl5Y+q6K+75ZOI5biM5bm25oyJ5Y2V5qyhIDIsMDAwIOadoeS4iumZkOeUn+aIkOmalOemu+aWh+S7tuOAguWPkeeUn+S4remAlOWksei0peaXtuaJp+ihjOWksei0peWbnua7muatpemqpO+8muS4reatouWGmeWFpeOAgeaSpOmUgOacquaPkOS6pOe0ouW8leOAgeS/neeVmeWksei0peWuoeiuoeS6i+S7tuS4lOS4jeS6p+WHuuWNiuaIkOWTgeaWh+S7tuOAglxuXG4jIyBSaXNrcyDpo47pmalcbi0g6Iul5pyq5omn6KGM5aSx6LSl5Zue5rua5Y+v6IO95q6L55WZ5o2f5Z2P5a+85Ye65paH5Lu277yM6ZyA6YCa6L+H5Y6f5a2Q5YaZ5LiO5Zue5rua5riF55CG5YWc5bqV44CCXG4tIOiLpeivr+eUqOaXp+iNieahiOWPguaVsOS8muegtOWdj+mZkOa1geWfuue6v++8jOWboOatpOmAmui/h+ehruWumuaAp+inhOWImemYu+aWrei2hemZkOihqOi/sOS4juaVj+aEn+S/oeaBr+azhOa8j+OAglxuXG4jIyBBY2NlcHRhbmNlIOmqjOaUtlxuLSDljZXmrKHlr7zlh7rkuIrpmZAgMiwwMDAg5p2h5LiO5a6J5YWo57qi57q/6YCa6L+H6Ieq5Yqo5aWR57qm5qCh6aqM44CCXG4tIOWksei0peWbnua7muatpemqpOW3suimhuebluS4remAlOWksei0peWcuuaZr++8jOWuoeiuoeaXpeW/l+eVmeWtmCA5MCDlpKnmu6HotrPov73muq/opoHmsYLjgIJcbi0g5aSW6YOo5Y+C6ICD6ZO+5o6l5LuF5byV55So6L6T5YWl562W55Wl5Zyw5Z2A77yM5peg57yW6YCg6ZO+5o6l44CCXG4tIOW+heehruiupOS6i+mhue+8muW9kuaho+WKoOWvhui9ruaNouWRqOacn+W+heehruiupO+8jOW9k+WJjeivhOWuoeWwmuacquaVsuWumuWRqOacn+WAvOOAglxuIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLmNvbXBsZXRlZCIsInJlc3BvbnNlIjp7InN0YXR1cyI6ImNvbXBsZXRlZCIsIm1vZGVsIjoiaGFuZHdyaXR0ZW4tcHJvdG9jb2wtZml4dHVyZSIsIm91dHB1dCI6W3sidHlwZSI6Im1lc3NhZ2UiLCJyb2xlIjoiYXNzaXN0YW50IiwiY29udGVudCI6W3sidHlwZSI6Im91dHB1dF90ZXh0IiwidGV4dCI6IiMg5aSa56ef5oi35a+85Ye66KeE5qC857uI56i/XG5cbiMjIENvbnRleHQg6IOM5pmvXG7mnKzop4TmoLzkvp3mja7mnIDmlrDlronlhajor4TlrqHkuI7nrZbnlaXln7rnur9odHRwczovL2RvY3MuZXhhbXBsZS5pbnZhbGlkL3BvbGljeS90ZW5hbnQtZXhwb3J05Yi25a6a77yM5Lul5pyA5paw6KOB5Yaz5pu/5Luj5bey5L2c5bqf6I2J5qGI77yM5bm26JC95a6e5L+u6K6i6KGl5YWF55qE5Zue5rua5LiO55WZ5a2Y6KaB5rGC44CCXG5cbiMjIFNjb3BlIOiMg+WbtFxuLSDlt7Lnoa7orqTvvJrljZXmrKHlr7zlh7rkuIrpmZAgMiwwMDAg5p2h77yM5pen6I2J5qGI5Lit55qEIDUsMDAwIOadoeS4iumZkOW3suato+W8j+S9nOW6n+OAglxuLSDlt7Lnoa7orqTvvJrkuKXnpoHnm7TmjqXkv67mlLnlhbHkuqsgV2lrae+8jOWFseS6q+WPmOabtOWPquiDvemAmui/h+S6uuW3peWuoeaJueaPkOahiOa1gei9rOOAglxuLSDlt7Lnoa7orqTvvJrkuKXnpoHlnKjkuqfnianmiJbmiqXlkYrkuK3ovpPlh7rku7vkvZXorr/pl67lh63or4HmiJbmnKzmnLrot6/lvoTjgIJcblxuIyMgRGVzaWduIOiuvuiuoVxu5a+85Ye65L2c5Lia5Zyo56ef5oi354us56uL5bel5L2c5Yy65YaF6L+Q6KGM77yM5qCh6aqM6L6T5YWl5Y+q6K+75ZOI5biM5bm25oyJ5Y2V5qyhIDIsMDAwIOadoeS4iumZkOeUn+aIkOmalOemu+aWh+S7tuOAguWPkeeUn+S4remAlOWksei0peaXtuaJp+ihjOWksei0peWbnua7muatpemqpO+8muS4reatouWGmeWFpeOAgeaSpOmUgOacquaPkOS6pOe0ouW8leOAgeS/neeVmeWksei0peWuoeiuoeS6i+S7tuS4lOS4jeS6p+WHuuWNiuaIkOWTgeaWh+S7tuOAglxuXG4jIyBSaXNrcyDpo47pmalcbi0g6Iul5pyq5omn6KGM5aSx6LSl5Zue5rua5Y+v6IO95q6L55WZ5o2f5Z2P5a+85Ye65paH5Lu277yM6ZyA6YCa6L+H5Y6f5a2Q5YaZ5LiO5Zue5rua5riF55CG5YWc5bqV44CCXG4tIOiLpeivr+eUqOaXp+iNieahiOWPguaVsOS8muegtOWdj+mZkOa1geWfuue6v++8jOWboOatpOmAmui/h+ehruWumuaAp+inhOWImemYu+aWrei2hemZkOihqOi/sOS4juaVj+aEn+S/oeaBr+azhOa8j+OAglxuXG4jIyBBY2NlcHRhbmNlIOmqjOaUtlxuLSDljZXmrKHlr7zlh7rkuIrpmZAgMiwwMDAg5p2h5LiO5a6J5YWo57qi57q/6YCa6L+H6Ieq5Yqo5aWR57qm5qCh6aqM44CCXG4tIOWksei0peWbnua7muatpemqpOW3suimhuebluS4remAlOWksei0peWcuuaZr++8jOWuoeiuoeaXpeW/l+eVmeWtmCA5MCDlpKnmu6HotrPov73muq/opoHmsYLjgIJcbi0g5aSW6YOo5Y+C6ICD6ZO+5o6l5LuF5byV55So6L6T5YWl562W55Wl5Zyw5Z2A77yM5peg57yW6YCg6ZO+5o6l44CCXG4tIOW+heehruiupOS6i+mhue+8muW9kuaho+WKoOWvhui9ruaNouWRqOacn+W+heehruiupO+8jOW9k+WJjeivhOWuoeWwmuacquaVsuWumuWRqOacn+WAvOOAglxuIn1dfV0sInByb3RvY29sRXZpZGVuY2UiOnsidG9vbHMiOlt7Im5hbWUiOiJza2lsbF9yZWFkIiwic2tpbGxOYW1lIjoic3BlYy13cml0ZXIiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJzaGEyNTYiOiIwZTNjZDUwMWM5ZDRkMjhkYWM2MjE1OTgyYWUzOTc4NmI2ZDZiMDgwN2YyMmUzYWEyNmNkYjY0YTgxMDdiOWFiIn1dfX19Cgo="
+  ]
+}

@@ -4,7 +4,7 @@ Prepare a change that passes Eval Trace CI gates and mainline regression. This g
 
 ## Development setup and CI gates
 
-Use Node.js 24 and the locked development dependencies. The Playwright projects use Google Chrome on macOS and CI. On other platforms install Chromium with `npx playwright install chromium` or select a local Chrome installation with `BROWSER_TEST_CHANNEL=chrome`.
+Use Node.js 24 and the locked development dependencies. Local Playwright tests use managed Chromium by default on every platform. Follow the [test runtime setup](docs/runbooks/troubleshooting.md#browser-tests-cannot-launch) if it is missing. The Linux CI job explicitly sets `BROWSER_TEST_CHANNEL`.
 
 Install the development tools, then run the same gates as CI.
 

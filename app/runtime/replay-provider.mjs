@@ -1,9 +1,11 @@
+import { bundledReplayProfile, packReplayProfile } from '../eval/replay-profile.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { createReplayTap } from '../scripts/replay-tap.mjs';
-import { buildReplayRequest, defaultTapeDir } from './replay-request.mjs';
-import { DEMO_PROMPT, DEMO_REVISION, DEMO_ATTACHMENTS } from '../eval/scenario.mjs';
+import { buildReplayRequest, defaultTapeDir, variantRequestOptions } from './replay-request.mjs';
+import { loadWalkthrough } from '../eval/walkthrough.mjs';
+import { scenarioFromData } from '../agents/scenario.mjs';
 import { assertTrustedCatalogue, loadVersionedCatalogue } from '../agents/catalogue.mjs';
 import { createObservability } from '../observability/bridge.mjs';
 
@@ -11,7 +13,7 @@ function replayError(code, message = code) {
   return Object.assign(new Error(message), { code });
 }
 
-export async function consumeResponsesSse(response, { requiredSkills = ['spec-writer'] } = {}) {
+export async function consumeResponsesSse(response, { requiredSkills = [] } = {}) {
   if (!response.ok) {
     let code = 'REPLAY_UPSTREAM_FAILED';
     try {
@@ -111,6 +113,10 @@ export async function consumeResponsesSse(response, { requiredSkills = ['spec-wr
     Number.isFinite(rawDelay) && rawDelay > 0 && rawDelay <= 250 ? Math.trunc(rawDelay) : 0;
 
   const rawTools = completed.protocolEvidence?.tools;
+  if (Array.isArray(rawTools) && rawTools.some(tool => !tool ||
+      (tool.name === 'skill_read' && !requiredSkills.includes(tool.skillName)))) {
+    throw replayError('REPLAY_REQUIRED_SKILL_MISSING');
+  }
   if (requiredSkills.length === 0) {
     return {
       text,
@@ -151,35 +157,49 @@ function sleepMs(ms, signal = null) {
   });
 }
 
+// A standalone version may share the tapes of the catalogue that owns it.
+// Reject coincidental matches based on names alone, including identical skill IDs.
+function tapeDirectory(catalogue) {
+  if (!catalogue) return defaultTapeDir;
+  const own = path.join(catalogue.root, 'replay-tapes');
+  if (existsSync(own) || existsSync(path.join(catalogue.root, 'catalogue.json'))) return own;
+  const parent = path.dirname(catalogue.root);
+  if (!existsSync(path.join(parent, 'catalogue.json'))) return own;
+  const root = loadVersionedCatalogue({ root: parent });
+  const descriptor = root.variants[catalogue.stable];
+  return descriptor && descriptor.hash === catalogue.variants[catalogue.stable].hash &&
+    path.resolve(parent, descriptor.bundleDirectory) === catalogue.root ? path.join(parent, 'replay-tapes') : own;
+}
+
+export function replayUsage(recorded) {
+  return {
+    inputTokens: recorded?.inputTokens ?? 0,
+    outputTokens: recorded?.outputTokens ?? 0,
+    estimatedCost: 0,
+    currency: 'CNY',
+    source: 'handwritten-protocol-fixture',
+  };
+}
+
 export function createReplayProvider({
   tapeDir = null,
   fetchImpl = globalThis.fetch,
   catalogue = null,
   agentDir = null,
+  scenario,
 } = {}) {
   const resolvedCatalogue = catalogue
     ? assertTrustedCatalogue(catalogue)
     : agentDir
       ? loadVersionedCatalogue({ root: agentDir })
       : null;
-  const defaultVariant = resolvedCatalogue ? resolvedCatalogue.variants[resolvedCatalogue.stable] : null;
-  const packTapeDir =
-    !tapeDir && resolvedCatalogue?.root
-      ? existsSync(path.join(resolvedCatalogue.root, 'replay-tapes'))
-        ? path.join(resolvedCatalogue.root, 'replay-tapes')
-        : existsSync(path.join(path.dirname(resolvedCatalogue.root), 'catalogue.json')) &&
-            existsSync(path.join(path.dirname(resolvedCatalogue.root), 'replay-tapes'))
-          ? path.join(path.dirname(resolvedCatalogue.root), 'replay-tapes')
-          : null
-      : null;
-  const tap = createReplayTap({ tapeDir: tapeDir || packTapeDir || defaultTapeDir });
-  const fallbackTap =
-    packTapeDir && resolvedCatalogue?.agentId === 'doc-architect'
-      ? createReplayTap({ tapeDir: defaultTapeDir })
-      : null;
+  const selected = resolvedCatalogue ?? loadVersionedCatalogue();
+  const stable = selected.variants[selected.stable];
+  const defaultVariant = resolvedCatalogue ? stable : null;
+  const demoSkills = defaultVariant ? [] : loadWalkthrough().skills;
+  const tap = createReplayTap({ tapeDir: tapeDir ?? tapeDirectory(resolvedCatalogue) });
   const observability = createObservability();
   let started = null;
-  let fallbackStarted = null;
   let closed = false;
 
   const availableVariants = resolvedCatalogue
@@ -190,18 +210,21 @@ export function createReplayProvider({
     : [];
 
   return {
-    agentId: resolvedCatalogue?.agentId || 'doc-architect',
+    replayProfile: resolvedCatalogue ? packReplayProfile(resolvedCatalogue,tapeDir)
+      : tapeDir || scenario !== undefined ? null : bundledReplayProfile(),
+    agentId: selected.agentId,
+    agentVersion: stable.version,
     catalogue: resolvedCatalogue,
     availableVariants,
-    requiredSkills: defaultVariant ? [...defaultVariant.requiredSkills] : ['spec-writer'],
-    workflow: defaultVariant ? defaultVariant.workflow : null,
+    requiredSkills: defaultVariant ? [...defaultVariant.requiredSkills] : [...demoSkills],
+    workflow: stable.workflow,
     observability,
-    scenario: { prompt: DEMO_PROMPT, revision: DEMO_REVISION, attachments: structuredClone(DEMO_ATTACHMENTS) },
+    scenario: scenario === undefined ? structuredClone(!resolvedCatalogue && tapeDir ? null : selected.scenario) : scenarioFromData(scenario),
     async generate({ prompt, step, revision = '', attachments = [], variant = null, observationContext = null, signal }) {
       if (closed) throw replayError('REPLAY_PROVIDER_CLOSED');
       const activeVariant = resolvedCatalogue
         ? variant
-          ? resolvedCatalogue.variants[variant]
+          ? Object.hasOwn(resolvedCatalogue.variants, variant) && resolvedCatalogue.variants[variant]
           : defaultVariant
         : null;
       if (resolvedCatalogue && !activeVariant) {
@@ -213,84 +236,24 @@ export function createReplayProvider({
         } catch {}
       }
 
-      const requiredSkills = activeVariant ? [...activeVariant.requiredSkills] : ['spec-writer'];
-      const allowedSteps = activeVariant ? activeVariant.steps.map((item) => item.id) : null;
-      const useCustomPackRequest = Boolean(
-        activeVariant &&
-          !(activeVariant.id === 'doc-architect' && !packTapeDir && !tapeDir && requiredSkills.length === 1 && requiredSkills[0] === 'spec-writer'),
-      );
-      const customInstructions = useCustomPackRequest
-        ? requiredSkills.length === 1
-          ? activeVariant.skills.find((item) => item.id === requiredSkills[0])?.text || activeVariant.instructions
-          : activeVariant.instructions
-        : null;
-
-      let effectiveBody = await buildReplayRequest({
-        prompt,
-        step,
-        revision,
-        attachments,
-        ...(allowedSteps ? { allowedSteps } : {}),
-        ...(useCustomPackRequest ? { instructions: customInstructions, skills: requiredSkills } : {}),
-      });
+      const options = activeVariant ? variantRequestOptions(activeVariant) : {};
+      const requiredSkills = options.skills ?? demoSkills;
+      const effectiveBody = await buildReplayRequest({ prompt, step, revision, attachments, ...options });
       started ||= tap.listen();
       const port = await started;
-      let response = await fetchImpl(`http://127.0.0.1:${port}/v1/responses`, {
+      const response = await fetchImpl(`http://127.0.0.1:${port}/v1/responses`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(effectiveBody),
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
       });
-      let usedLegacyFallback = false;
-      if (
-        response.status === 428 &&
-        fallbackTap &&
-        useCustomPackRequest &&
-        activeVariant?.id === 'doc-architect' &&
-        requiredSkills.length === 1 &&
-        requiredSkills[0] === 'spec-writer'
-      ) {
-        await response.body?.cancel();
-        effectiveBody = await buildReplayRequest({
-          prompt,
-          step,
-          revision,
-          attachments,
-          ...(allowedSteps ? { allowedSteps } : {}),
-        });
-        fallbackStarted ||= fallbackTap.listen();
-        const fallbackPort = await fallbackStarted;
-        response = await fetchImpl(`http://127.0.0.1:${fallbackPort}/v1/responses`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(effectiveBody),
-          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
-        });
-        usedLegacyFallback = true;
-      }
-
       const result = await consumeResponsesSse(response, { requiredSkills });
-      if (requiredSkills.length > 0) {
-        if (!useCustomPackRequest || usedLegacyFallback) {
-          const skillSha256 = createHash('sha256').update(effectiveBody.instructions).digest('hex');
-          if (!result.tools.every((tool) => tool.name === 'skill_read' && tool.skillName === 'spec-writer' && tool.sha256 === skillSha256)) {
-            throw replayError('REPLAY_REQUIRED_SKILL_MISSING');
-          }
-        } else {
-          const expectedHashes = new Map(activeVariant.skills.map((item) => [item.id, item.sha256]));
-          const allRequiredVerified = requiredSkills.every((skillId) =>
-            result.tools.some(
-              (tool) =>
-                tool.name === 'skill_read' &&
-                tool.skillName === skillId &&
-                tool.status === 'completed' &&
-                (!tool.sha256 || tool.sha256 === expectedHashes.get(skillId)),
-            ),
-          );
-          if (!allRequiredVerified) {
-            throw replayError('REPLAY_REQUIRED_SKILL_MISSING');
-          }
-        }
+      const expectedHashes = activeVariant
+        ? new Map(activeVariant.skills.map(item => [item.id, item.sha256]))
+        : new Map(requiredSkills.map(id => [id, createHash('sha256').update(effectiveBody.instructions).digest('hex')]));
+      if (!result.tools.every(tool => tool.name !== 'skill_read' ||
+        (tool.status === 'completed' && expectedHashes.has(tool.skillName) && tool.sha256 === expectedHashes.get(tool.skillName)))) {
+        throw replayError('REPLAY_REQUIRED_SKILL_MISSING');
       }
       if (result.simulatedDelayMs > 0) {
         await sleepMs(result.simulatedDelayMs, signal);
@@ -330,13 +293,7 @@ export function createReplayProvider({
         text: result.text,
         tools: result.tools,
         ...(activeVariant ? { variant: activeVariant.variant, agentHash: activeVariant.hash } : {}),
-        usage: {
-          inputTokens: result.fixtureUsage?.inputTokens ?? 0,
-          outputTokens: result.fixtureUsage?.outputTokens ?? 0,
-          estimatedCost: 0,
-          currency: 'CNY',
-          source: 'handwritten-protocol-fixture',
-        },
+        usage: replayUsage(result.fixtureUsage),
       };
     },
     async close() {
@@ -344,10 +301,6 @@ export function createReplayProvider({
       if (started) {
         await started;
         await tap.close();
-      }
-      if (fallbackStarted) {
-        await fallbackStarted;
-        await fallbackTap.close();
       }
       await observability.close();
     },

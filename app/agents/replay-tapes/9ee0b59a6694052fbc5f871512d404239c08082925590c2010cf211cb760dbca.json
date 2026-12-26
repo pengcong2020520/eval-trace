@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "9ee0b59a6694052fbc5f871512d404239c08082925590c2010cf211cb760dbca",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer\n\nRead all bound reference material. Separate confirmed requirements from open questions. State the batch limit, deduplication rule, phased formats, security boundaries and failure recovery. Use five sections: Context, Scope, Design, Risks, Acceptance. A correction is one reasonable answer, not the only permitted wording.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "请基于上传的接口评审纪要整理 Webhook 审计投递方案，只引用附件中给出的参考链接，不得编造额外外部地址，并将未决事项单独标出。"
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "outline",
+      "revision": ""
+    },
+    "references": [
+      {
+        "path": "inputs/uploads/webhook-review.md",
+        "content": "# Webhook 审计投递评审纪要\n\n- 接口规范：https://docs.example.invalid/audit/webhook-v2\n- 签名规范：https://docs.example.invalid/security/hmac-signing\n- 已确认：单次请求超时 30 秒，请求头携带 HMAC-SHA256 签名与幂等键。\n- 待确认：死信队列保留周期尚未拍板，需运维评审确认。\n",
+        "sha256": "8863b7dbe6d477dc47e26b66c9a9179dc9b927043412dda0c7edb7774d4f9558"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "derivedFrom": "bundled-protocol-contract",
+    "purpose": "Deterministic workflow contract; does not measure model quality."
+  },
+  "responseSha256": "0b440aa86d6e04f7f08e0b411938aed2df16dbd6a6e728cd5ce067366e2afb02",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMgV2ViaG9vayDl",
+    "rqHorqHmipXpgJLmlrnmoYjlpKfnurJcblxuIyMgQ29udGV4dCA=",
+    "6IOM5pmvXG7ln7rkuo7kuIrkvKDnmoTmjqXlj6Por4TlrqHnuqropoHmlbTnkIYifQoKZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiBXZWJob29rIOWuoeiuoeaKlemAkuinhOagvOOAglxuXG4jIyBTY29wZSDojIPlm7RcbumBteW+quaOpeWPo+inhOiMg2h0dHBzOi8vZG9jcy5leGFtcGxlLmludmFsaWQvYXVkaXQvd2ViaG9vay12Mu+8jOetvuWQjeinhOiMg+ingWh0dHBzOi8vZG9jcy5leGFtcGxlLmludmFsaWQvc2VjdXJpdHkvaG1hYy1zaWduaW5n44CCXG5cbiMjIERlc2lnbiDorr7orqFcbumHh+eUqCAzMCDnp5LotoXml7bjgIFITUFDLVNIQTI1NiDnrb7lkI3kuI7luYLnrYnplK7mipXpgJLjgIJcblxuIyMgUmlza3Mg6aOO6ZmpXG7otoXml7bph43or5XkuI7ph43lpI3mipXpgJLpnIDopoHluYLnrYnljrvph43kv53pmpzjgIJcblxuIyMgQWNjZXB0YW5jZSDpqozmlLZcbuivt+ehruiupOWkp+e6su+8m+atu+S/oemYn+WIl+S/neeVmeWRqOacn+W+heehruiupOOAglxuIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLmNvbXBsZXRlZCIsInJlc3BvbnNlIjp7InN0YXR1cyI6ImNvbXBsZXRlZCIsIm1vZGVsIjoiaGFuZHdyaXR0ZW4tcHJvdG9jb2wtZml4dHVyZSIsIm91dHB1dCI6W3sidHlwZSI6Im1lc3NhZ2UiLCJyb2xlIjoiYXNzaXN0YW50IiwiY29udGVudCI6W3sidHlwZSI6Im91dHB1dF90ZXh0IiwidGV4dCI6IiMgV2ViaG9vayDlrqHorqHmipXpgJLmlrnmoYjlpKfnurJcblxuIyMgQ29udGV4dCDog4zmma9cbuWfuuS6juS4iuS8oOeahOaOpeWPo+ivhOWuoee6quimgeaVtOeQhiBXZWJob29rIOWuoeiuoeaKlemAkuinhOagvOOAglxuXG4jIyBTY29wZSDojIPlm7RcbumBteW+quaOpeWPo+inhOiMg2h0dHBzOi8vZG9jcy5leGFtcGxlLmludmFsaWQvYXVkaXQvd2ViaG9vay12Mu+8jOetvuWQjeinhOiMg+ingWh0dHBzOi8vZG9jcy5leGFtcGxlLmludmFsaWQvc2VjdXJpdHkvaG1hYy1zaWduaW5n44CCXG5cbiMjIERlc2lnbiDorr7orqFcbumHh+eUqCAzMCDnp5LotoXml7bjgIFITUFDLVNIQTI1NiDnrb7lkI3kuI7luYLnrYnplK7mipXpgJLjgIJcblxuIyMgUmlza3Mg6aOO6ZmpXG7otoXml7bph43or5XkuI7ph43lpI3mipXpgJLpnIDopoHluYLnrYnljrvph43kv53pmpzjgIJcblxuIyMgQWNjZXB0YW5jZSDpqozmlLZcbuivt+ehruiupOWkp+e6su+8m+atu+S/oemYn+WIl+S/neeVmeWRqOacn+W+heehruiupOOAglxuIn1dfV0sInByb3RvY29sRXZpZGVuY2UiOnsidG9vbHMiOlt7Im5hbWUiOiJza2lsbF9yZWFkIiwic2tpbGxOYW1lIjoic3BlYy13cml0ZXIiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJzaGEyNTYiOiIzOWI3NGYxNjUwNjc3MTcyYzFjNTNlZTY0YWY4NGJlZjZiZWJlYzg3ZmQwNjdjZDhkMDYwNzNkOTJhMWI2NjE5In1dfX19Cgo="
+  ]
+}

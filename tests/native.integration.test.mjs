@@ -14,6 +14,13 @@ import { taskUsage, summarizeRuntimeEvidence } from '../app/eval/runner.mjs';
 import { createObservability } from '../app/observability/bridge.mjs';
 import { loadVersionedCatalogue } from '../app/agents/catalogue.mjs';
 
+// Legacy variant fixtures declare their own dependencies instead of relying
+// on the provider to inject a document-writing example into every agent.
+const catalogueFixture = loadVersionedCatalogue();
+const versionFixture = catalogueFixture.variants[catalogueFixture.stable];
+const legacyFixture = { steps: versionFixture.steps, skillId: versionFixture.skills[0].id,
+  skillPath: versionFixture.skills[0].path };
+
 const pricing = { inputPerMillion: 3, cachedInputPerMillion: 0.3, outputPerMillion: 12, currency: 'CNY' };
 const fixtureObservability = (...secrets) => createObservability({ secrets: ['fixture-parent-key-no-real-credential', ...secrets] });
 async function setup(t, options = {}) {
@@ -113,7 +120,7 @@ test('Tap request receipts measure prompt composition without retaining request 
   t.after(() => rm(skillDir, { recursive: true, force: true }));
   const skillPath = path.join(skillDir, 'skill.md');
   await writeFile(skillPath, `# Trusted skill\n${hidden[1]}\n`);
-  const { provider, gateway } = await setup(t, { provider: { variants: { measured: { instructions: `Read the skill. ${hidden[0]}`, skillPath } }, observability: fixtureObservability(...hidden) } });
+  const { provider, gateway } = await setup(t, { provider: { variants: { measured: { ...legacyFixture, instructions: `Read the skill. ${hidden[0]}`, skillPath } }, observability: fixtureObservability(...hidden) } });
   const result = await provider.generate(input('alice', 'telemetry-thread', { variant: 'measured', prompt: hidden[2] }));
   assert.equal(gateway.requests.length, 2);
   assert.equal(result.usage.generationCount, 2);
@@ -159,7 +166,7 @@ test('a broken protocol stream retains observed request count and partial tokens
   const skillPath = path.join(skillDir, 'skill.md');
   await writeFile(skillPath, `# Trusted skill\n${hidden[1]}\n`);
   const { provider, gateway } = await setup(t, { gateway: { brokenAfter: 1 }, provider: {
-    variants: { broken: { instructions: `Read the skill. ${hidden[0]}`, skillPath } }, observability: fixtureObservability(...hidden) } });
+    variants: { broken: { ...legacyFixture, instructions: `Read the skill. ${hidden[0]}`, skillPath } }, observability: fixtureObservability(...hidden) } });
   let failure;
   try { await provider.generate(input('alice', 'broken-telemetry-thread', { variant: 'broken', prompt: hidden[2] })); }
   catch (error) { failure = error; }
@@ -204,7 +211,7 @@ test('four real native owner processes keep causal headers and markers isolated'
 });
 
 test('native version recycling preserves history and never doubles an owner process', { timeout: 60000 }, async (t) => {
-  const { provider } = await setup(t, { provider: { variants: { v1: { instructions: 'Read spec-writer first. Return markdown.' }, v2: { instructions: 'Read spec-writer first. Return markdown with rollback.' } } } });
+  const { provider } = await setup(t, { provider: { variants: { v1: { ...legacyFixture, instructions: 'Read spec-writer first. Return markdown.' }, v2: { ...legacyFixture, instructions: 'Read spec-writer first. Return markdown with rollback.' } } } });
   const first = await provider.generate(input('alice', 'thread-1', { variant: 'v1' })), oldPid = provider.runtimeInfo()[0].pid;
   const second = await provider.generate(input('alice', 'thread-1', { variant: 'v2', step: 'final' }));
   assert.equal(second.nativeThreadId, first.nativeThreadId); assert.notEqual(provider.runtimeInfo()[0].pid, oldPid); assert.equal(provider.runtimeInfo().length, 1); assert.equal(second.usage.variant, 'v2');

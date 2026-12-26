@@ -1,3 +1,4 @@
+import pkg from '../../package.json' with { type: 'json' };
 import { randomBytes } from 'node:crypto';
 import { createRedactor } from './redaction.mjs';
 
@@ -11,7 +12,7 @@ function value(item) {
   return { stringValue: typeof item === 'object' ? JSON.stringify(item) : String(item) };
 }
 export function otlpPayload(spans) {
-  return { resourceSpans: [{ resource: { attributes: [{ key: 'service.name', value: { stringValue: 'eval-trace' } }] }, scopeSpans: [{ scope: { name: 'eval-trace-runtime', version: '0.2.0' }, spans: spans.map((span) => ({
+  return { resourceSpans: [{ resource: { attributes: [{ key: 'service.name', value: { stringValue: 'eval-trace' } }] }, scopeSpans: [{ scope: { name: 'eval-trace-runtime', version: pkg.version }, spans: spans.map((span) => ({
     traceId: span.traceId, spanId: span.spanId, ...(span.parentSpanId ? { parentSpanId: span.parentSpanId } : {}), name: span.name, kind: 1,
     startTimeUnixNano: String(BigInt(Math.trunc(span.startMs)) * 1000000n), endTimeUnixNano: String(BigInt(Math.trunc(span.endMs)) * 1000000n),
     attributes: Object.entries(span.attributes || {}).map(([key, item]) => ({ key, value: value(item) })), links: span.links || [],

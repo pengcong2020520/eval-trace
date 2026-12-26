@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { validateDataset } from '../eval/dataset.mjs';
 import { runEvaluation } from '../eval/runner.mjs';
 import { paretoFrontier } from '../eval/metrics.mjs';
-import { runMetaEvaluation } from '../eval/meta-eval.mjs';
+import { hasWalkthrough } from '../eval/walkthrough.mjs';
 import { compareCases, runMetrics, summarizeCases } from '../eval/paired-statistics.mjs';
 import { decode, hash, integer, json, paging, reject, requireValue, textField } from './contracts.mjs';
 import { experiment, loadTrials, storeExperiment, storeReport } from './experiment-store.mjs';
@@ -186,14 +186,21 @@ export function createExperiments({db,provider,baseUrl,rollout,jobs,redactor,eva
     }
     if (route==='GET /api/v1/experiments/gates') {
       const gates=jobs?.list() ?? {runs:[],capabilities:{},pareto:{available:false}};
-      const meta=await runMetaEvaluation({reportFile:null});
+      // The packaged mutation suite checks the example's document rules.
+      // Its results are never evidence about another agent's assertions.
+      let meta = null;
+      if (gates.capabilities.L1?.scope === 'bundled-example' && hasWalkthrough()) {
+        const { runMetaEvaluation } = await import('../eval/meta-eval.mjs');
+        const report = await runMetaEvaluation({ reportFile: null });
+        meta = {scope:'bundled-example',source:report.source,pass:report.pass,caught:report.mutations.caught,
+          escaped:report.mutations.escaped,total:report.mutations.total,baselines:report.baselines.total};
+      }
       const calibration=evaluators.state();
       if (calibration.available && !gates.capabilities.L2?.available) {
         const remaining=(gates.capabilities.L2?.reasonCodes ?? []).filter(code=>code!=='HUMAN_CALIBRATION_REQUIRED');
         gates.capabilities.L2={...gates.capabilities.L2,available:false,reasonCodes:remaining.length?remaining:['LIVE_RUNTIME_REQUIRED']};
       }
-      return {...gates,calibration,meta:{source:meta.source,pass:meta.pass,caught:meta.mutations.caught,
-        escaped:meta.mutations.escaped,total:meta.mutations.total,baselines:meta.baselines.total}};
+      return {...gates,calibration,meta};
     }
     if (route==='POST /api/v1/experiments/gates') {
       if (!jobs) reject(409,'EVALUATION_DRIVER_NOT_CONFIGURED');

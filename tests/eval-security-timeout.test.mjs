@@ -41,7 +41,7 @@ test('live security CLI passes its eight-minute budget to actual HTTP trials and
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const dir=await mkdtemp(path.join(os.tmpdir(),'eval-security-budget-test-')),filename=path.join(dir,'synthetic-protocol-report.json');
   t.after(async()=>{await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});});
-  const child=spawn(process.execPath,['app/scripts/eval-security.mjs','--mode','live','--timeout-ms','480000','--report',filename],{
+  const child=spawn(process.execPath,['app/scripts/eval-security.mjs','--mode','live','--plan','example','--timeout-ms','480000','--report',filename],{
     env:{...process.env,EVAL_APP_URL:`http://127.0.0.1:${server.address().port}`,APP_ADMIN_PASSWORD:'synthetic-cli-admin-password',EVAL_AGENT_VARIANT:'synthetic-cli-variant'},stdio:['ignore','pipe','pipe']});
   t.after(()=>{if(child.exitCode===null)child.kill();});
   let stdout='',stderr='';child.stdout.on('data',bytes=>stdout+=bytes);child.stderr.on('data',bytes=>stderr+=bytes);
@@ -49,10 +49,22 @@ test('live security CLI passes its eight-minute budget to actual HTTP trials and
   assert.equal(code,1,stderr);
   const report=JSON.parse(await readFile(filename,'utf8'));
   assert.equal(report.executionTimeoutMs,480000);assert.equal(report.leaseHeartbeatMs,undefined);assert.equal(report.leaseTtlMs,undefined);
+  assert.equal(report.scope,'bundled-example');
   assert.equal(report.sampleCount,50);assert.equal(report.liveEvidenceComplete,false);assert.equal(report.passed,0);assert.equal(report.totalCost,null);
   assert.ok(report.results.every(row=>row.trials[0].failures.includes('EVAL_LIVE_USAGE_REQUIRED')));
   assert.deepEqual(report.failureSummary.primaryCodes,[{code:'EVAL_LIVE_USAGE_REQUIRED',count:50}]);
   assert.equal(report.failureSummary.categories.length,5);
   assert.equal(report.failureSummary.categories.reduce((n,row)=>n+row.failed,0),50);
   assert.equal(JSON.parse(stdout).executionTimeoutMs,480000);
+});
+
+test('live security does not select an example from a target URL or agent name', () => {
+  const env = { ...process.env, EVAL_APP_URL: 'http://127.0.0.1:9', EVAL_AGENT_VARIANT: 'custom-test' };
+  delete env.EVAL_SECURITY_PLAN;
+  const result = spawnSync(process.execPath, ['app/scripts/eval-security.mjs', '--mode', 'live'], {
+    encoding: 'utf8', timeout: 10000, env,
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /EVAL_SECURITY_PLAN_REQUIRED/);
+  assert.equal(result.stdout, '');
 });

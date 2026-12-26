@@ -29,12 +29,13 @@ test('three gateway variables boot native Codex as the current user and complete
   let baseUrl;
   for (let attempt = 0; attempt < 300; attempt++) {
     baseUrl = stdout.match(/Eval Trace native workbench: (http:\/\/[^\s]+)/)?.[1];
-    if (baseUrl && /Local demo accounts: alice \/ bob \/ admin/.test(stdout)) break;
+    if (baseUrl && /Local demo accounts enabled\./.test(stdout)) break;
     if (child.exitCode !== null) assert.fail(`Native bootstrap exited: ${stderr}`);
     await sleep(20);
   }
   assert.ok(baseUrl, `Native bootstrap did not listen: ${stderr}`);
-  assert.match(stdout, /Local demo accounts: alice \/ bob \/ admin/);
+  assert.match(stdout, /Local demo accounts enabled\./);
+  assert.doesNotMatch(stdout, /\b(?:alice|bob|admin|local-demo)\b/i);
   const request = async (route, { token, method = 'GET', body } = {}) => {
     const response = await fetch(baseUrl + route, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });

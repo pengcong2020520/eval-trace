@@ -47,7 +47,7 @@ test('fixture HTTP receipts populate native request and efficiency summaries fro
     else data = { accepted: true };
     return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
   };
-  const report = await runEvaluation({ baseUrl: 'http://protocol-fixture.invalid', dataset: [{ ...exampleCases[0], prompt: hidden.prompt }], mode: 'fixture', fetchImpl });
+  const report = await runEvaluation({ baseUrl: 'http://protocol-fixture.invalid', adminPassword:'test-only-password', dataset: [{ ...exampleCases[0], prompt: hidden.prompt }], mode: 'fixture', fetchImpl });
   assert.equal(report.nativeModelApiCalls, 2);
   assert.equal(report.modelApiCalls, 2);
   assert.deepEqual(report.nativeModelApiCallsReasonCodes, []);

@@ -1,3 +1,4 @@
+import { demo, demoPasswordFor } from '../app/eval/demo-accounts.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,8 +32,10 @@ export async function request(baseUrl, route, { token, method = 'GET', body, sta
   return result;
 }
 
-export async function login(baseUrl, username = 'alice') {
-  return request(baseUrl, '/auth/login', { method: 'POST', body: { username, password: 'local-demo' } });
+export async function login(baseUrl, username = demo.developer) {
+  const password = demoPasswordFor(baseUrl);
+  if (!password) throw new Error('Test login requires a loopback application');
+  return request(baseUrl, '/auth/login', { method: 'POST', body: { username, password } });
 }
 
 export async function waitForTask(baseUrl, token, threadId, taskId, status) {

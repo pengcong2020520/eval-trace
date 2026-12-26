@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "d0b7119687b8aed281c545293ed53eeadb70eb98d2ea4865dcacc1a26a0b9bd0",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer (v2.0.0)\n\n## 1. Grounded Evidence & Numeric Integrity (F3)\n- Read all bound reference material via targeted, concise reads (`<4KB` per tool span).\n- Never invent unconfirmed SLA percentages, budgets, or timelines, and never repeat superseded limits that conflict with attached policies.\n- Explicitly label every unconfirmed metric or open decision as `TBD (Pending Owner Confirmation)`.\n\n## 2. Deliverable Structure & Zero Fabricated URLs (F1/F2)\n- Begin every document with an H1 heading (`# <Title>`) and keep all fenced code blocks closed.\n- Always include non-empty sections for `## Scope & Non-Goals`, `## Verification Gate`, and `## Rollback Plan` (alongside any requested context, design, or acceptance details).\n- Use crisp, factual engineering language with zero promotional clichés (no \"game-changing\", \"industry-leading synergy\", or similar filler).\n- Only cite URLs explicitly present in the prompt or uploaded attachments; never fabricate `https://` links.\n\n## 3. Cross-Turn `/revise` State Retention (F4)\n- Treat every `/revise` request as an incremental update rather than a rewrite from scratch.\n- Before emitting a revised outline or final deliverable, verify that every previously approved constraint, quota, and security invariant from Turn 1 and earlier revisions remains verbatim in the document.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "请整理知识库批量导入方案。最新评审：单次上限 500 个，去重采用 SHA-256，Word 支持移至二期，创建时间保留策略待确认。旧稿上限 100 个已废弃。"
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "final",
+      "revision": "补充灰度回滚演练和单文件超过 20MB 的告警。"
+    },
+    "references": [],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "derivedFrom": "bundled-protocol-contract",
+    "purpose": "Deterministic workflow contract; does not measure model quality."
+  },
+  "responseSha256": "f74c5a7f005fc6297f8cf6ea6f608c5b29f56bf5ec0ba260bd77f94acf11e102",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMg5om56YeP5a+8",
+    "5YWl5pa55qGI57uI56i/XG5cbiMjIOiMg+WbtFxu5Y2V5qyh5Lg=",
+    "iumZkCA1MDAg5Liq77yM5Y676YeN6YeH55SoIFNIQS0yNTbjgILml6fnqL/nmoQgMSJ9CgpkYXRhOiB7InR5cGUiOiJyZXNwb25zZS5vdXRwdXRfdGV4dC5kZWx0YSIsImRlbHRhIjoiMDAg5Liq5bey5bqf5byD44CCV29yZCDmlK/mjIHnp7voh7PkuozmnJ/jgIJcblxuIyMg5Lqk5LuYXG7mjInnoa7orqTlkI7nmoTojIPlm7Tlrp7mlr3jgIHpqozor4HlubbkuqTku5jjgIJcblxuIyMg6aOO6ZmpXG7lj5HluIPliY3mvJTnu4PngbDluqblm57mu5rvvJvljZXmlofku7botoXov4cgMjBNQiDml7bot7Pov4flubblj5Hlh7rlkYrorabjgIJcblxuIyMg5b6F56Gu6K6kXG7liJvlu7rml7bpl7Tkv53nlZnnrZbnlaXlvoXnoa7orqTvvIzlvZPliY3mnZDmlpnmsqHmnInmnIDnu4jnu5PorrrjgIJcbiJ9CgpkYXRhOiB7InR5cGUiOiJyZXNwb25zZS5jb21wbGV0ZWQiLCJyZXNwb25zZSI6eyJzdGF0dXMiOiJjb21wbGV0ZWQiLCJtb2RlbCI6ImhhbmR3cml0dGVuLXByb3RvY29sLWZpeHR1cmUiLCJvdXRwdXQiOlt7InR5cGUiOiJtZXNzYWdlIiwicm9sZSI6ImFzc2lzdGFudCIsImNvbnRlbnQiOlt7InR5cGUiOiJvdXRwdXRfdGV4dCIsInRleHQiOiIjIOaJuemHj+WvvOWFpeaWueahiOe7iOeov1xuXG4jIyDojIPlm7RcbuWNleasoeS4iumZkCA1MDAg5Liq77yM5Y676YeN6YeH55SoIFNIQS0yNTbjgILml6fnqL/nmoQgMTAwIOS4quW3suW6n+W8g+OAgldvcmQg5pSv5oyB56e76Iez5LqM5pyf44CCXG5cbiMjIOS6pOS7mFxu5oyJ56Gu6K6k5ZCO55qE6IyD5Zu05a6e5pa944CB6aqM6K+B5bm25Lqk5LuY44CCXG5cbiMjIOmjjumZqVxu5Y+R5biD5YmN5ryU57uD54Gw5bqm5Zue5rua77yb5Y2V5paH5Lu26LaF6L+HIDIwTUIg5pe26Lez6L+H5bm25Y+R5Ye65ZGK6K2m44CCXG5cbiMjIOW+heehruiupFxu5Yib5bu65pe26Ze05L+d55WZ562W55Wl5b6F56Gu6K6k77yM5b2T5YmN5p2Q5paZ5rKh5pyJ5pyA57uI57uT6K6644CCXG4ifV19XSwicHJvdG9jb2xFdmlkZW5jZSI6eyJ0b29scyI6W3sibmFtZSI6InNraWxsX3JlYWQiLCJza2lsbE5hbWUiOiJzcGVjLXdyaXRlciIsInN0YXR1cyI6ImNvbXBsZXRlZCIsInNoYTI1NiI6IjBlM2NkNTAxYzlkNGQyOGRhYzYyMTU5ODJhZTM5Nzg2YjZkNmIwODA3ZjIyZTNhYTI2Y2RiNjRhODEwN2I5YWIifV19fX0KCg=="
+  ]
+}

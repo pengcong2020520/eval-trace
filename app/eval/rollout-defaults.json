@@ -1,0 +1,16 @@
+{
+  "policy": {
+    "min_samples": 20,
+    "max_error_rate": 0.02,
+    "max_review_rate": 0.05,
+    "max_p95_ms": 12000,
+    "max_avg_cost": 0.25,
+    "currency": "CNY",
+    "unit_adopted_value": 1,
+    "min_users_per_arm": 5,
+    "min_tasks_per_arm": 5,
+    "baseline_rate": 0.2,
+    "mde": 0.5
+  },
+  "simulation": { "usersPerArm": 100, "tasksPerUser": 1, "cost": 0.1 }
+}

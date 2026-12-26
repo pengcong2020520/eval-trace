@@ -1,7 +1,19 @@
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
-export const skillFile = new URL('../eval/fixtures/spec-writer.md', import.meta.url);
+import { loadWalkthrough } from '../eval/walkthrough.mjs';
+
+export function variantRequestOptions(variant) {
+  const skills = [...variant.requiredSkills];
+  return {
+    allowedSteps: variant.steps.map(step => step.id),
+    instructions: skills.length === 1
+      ? variant.skills.find(item => item.id === skills[0]).text
+      : variant.instructions,
+    skills,
+  };
+}
+
 export const defaultTapeDir = new URL('../eval/fixtures/replay-tapes/', import.meta.url);
 
 function buildSkillReadTools(skills) {
@@ -32,7 +44,13 @@ export async function buildReplayRequest({
   instructions = null,
   skills = null,
 }) {
-  const validSteps = Array.isArray(allowedSteps) && allowedSteps.length ? allowedSteps : ['outline', 'final'];
+  const bundled = allowedSteps === null && instructions === null && skills === null;
+  const demo = bundled ? loadWalkthrough() : null;
+  const validSteps = bundled ? Object.keys(demo.fixture.outputs) : allowedSteps;
+  if (!Array.isArray(validSteps) || !validSteps.length || !bundled &&
+      (typeof instructions !== 'string' || !instructions.trim() || (skills !== null && !Array.isArray(skills)))) {
+    throw Object.assign(new Error('Incomplete replay profile'), { code: 'REPLAY_REQUEST_INVALID' });
+  }
   const normalizedStep = typeof step === 'number' ? validSteps[step] : step;
   if (
     typeof prompt !== 'string' ||
@@ -44,8 +62,8 @@ export async function buildReplayRequest({
   ) {
     throw Object.assign(new Error('Invalid replay scenario input'), { code: 'REPLAY_REQUEST_INVALID' });
   }
-  const resolvedInstructions = typeof instructions === 'string' ? instructions : await readFile(skillFile, 'utf8');
-  const resolvedSkills = Array.isArray(skills) ? skills : ['spec-writer'];
+  const resolvedInstructions = typeof instructions === 'string' ? instructions : await readFile(demo.skillFile, 'utf8');
+  const resolvedSkills = bundled ? demo.skills : skills ?? [];
   const references = attachments.map((attachment) => {
     if (
       typeof attachment?.path !== 'string' ||

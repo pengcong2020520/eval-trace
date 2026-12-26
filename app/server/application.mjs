@@ -1,3 +1,6 @@
+import pkg from '../../package.json' with { type: 'json' };
+import { profileForProvider } from '../eval/replay-profile.mjs';
+import { demo, demoAccounts } from '../eval/demo-accounts.mjs';
 import { activeFailure } from '../core/taxonomy.mjs';
 import { paging } from '../core/contracts.mjs';
 import { createReleaseControl } from './release-control.mjs';
@@ -57,7 +60,6 @@ import path from 'node:path';
 
 const MAX_BODY = 256 * 1024;
 const ROOTS = new Set(['inputs', 'drafts', 'outputs']);
-const DEMO_USERS = ['alice', 'bob', 'admin'];
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const json = (value) => JSON.stringify(value);
 const parse = (value, fallback = null) => value ? JSON.parse(value) : fallback;
@@ -160,10 +162,10 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   function transaction(fn) { db.exec('BEGIN IMMEDIATE'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } }
 
   try { transaction(() => {
-    const initialAccounts = allowDemoAccounts ? DEMO_USERS.map((username) => ({ username, role: username === 'admin' ? 'admin' : 'user', password: 'local-demo' })) : accounts || [];
+    const initialAccounts = allowDemoAccounts ? demoAccounts() : accounts || [];
     if (!allowDemoAccounts) {
-      for (const user of all('SELECT * FROM users')) if (timingSafeEqual(scryptSync('local-demo', user.salt, 32), Buffer.from(user.password_hash, 'hex'))) throw new Error('Configured authentication refused an existing demo-password account. Rotate its credentials without deleting data.');
-      if (!Array.isArray(initialAccounts) || initialAccounts.some((account) => !/^[a-z][a-z0-9_-]{0,79}$/.test(account.username) || !['user', 'admin', 'reviewer'].includes(account.role) || typeof account.password !== 'string' || account.password.length < 16 || account.password.length > 512 || account.password === 'local-demo')) throw new Error('Configured accounts require explicit roles and passwords of 16..512 characters');
+      for (const user of all('SELECT * FROM users')) if (timingSafeEqual(scryptSync(demo.password, user.salt, 32), Buffer.from(user.password_hash, 'hex'))) throw new Error('Configured authentication refused an existing demo-password account. Rotate its credentials without deleting data.');
+      if (!Array.isArray(initialAccounts) || initialAccounts.some((account) => !/^[a-z][a-z0-9_-]{0,79}$/.test(account.username) || !['user', 'admin', 'reviewer'].includes(account.role) || typeof account.password !== 'string' || account.password.length < 16 || account.password.length > 512 || account.password === demo.password)) throw new Error('Configured accounts require explicit roles and passwords of 16..512 characters');
     }
     for (const { username, role, password } of initialAccounts) {
       if (q('SELECT id FROM users WHERE username=?', username)) continue;
@@ -179,7 +181,21 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   if(!all('PRAGMA table_info(events)').some(column=>column.name==='event_type'))db.exec("ALTER TABLE events ADD COLUMN event_type TEXT NOT NULL DEFAULT 'state'");
   db.exec('CREATE TABLE IF NOT EXISTS task_streams(owner_id TEXT NOT NULL,task_id TEXT NOT NULL,turn_id TEXT NOT NULL,text TEXT NOT NULL,PRIMARY KEY(owner_id,task_id))');
   platform = createControlPlane({ dataDir, db, provider, services, transport, annotationQueueId, tokenLimit });
-  evaluationJobs ??= evaluationJobs===null ? null : (ownedEvaluationJobs = createEvaluationJobs({dataDir,db,liveRunner,listCases:()=>all('SELECT case_json FROM cases ORDER BY rowid').map(row=>parse(row.case_json))}));
+  if (evaluationJobs === undefined) {
+    const replayProfile = profileForProvider(provider);
+    // Preserve old unscoped walkthrough cases only inside the demonstration.
+    // Authorization checks only need revision IDs, never customer text.
+    const scope = "(json_extract(case_json,'$.agentId')=? OR (? AND json_extract(case_json,'$.agentId') IS NULL))";
+    const params = [platform.agentId, Number(replayProfile?.kind === 'bundled-example')];
+    evaluationJobs = ownedEvaluationJobs = createEvaluationJobs({
+      dataDir, db, liveRunner, replayProfile,
+      listCases: () => all('SELECT case_json FROM cases WHERE '+scope+' ORDER BY rowid',...params)
+        .map(row => parse(row.case_json)),
+      caseRevision: () => all('SELECT id,content_hash FROM cases WHERE '+scope+
+        " AND coalesce(json_extract(case_json,'$.targetDataset'),'regression')!='calibration' ORDER BY rowid",...params)
+        .map(row => [row.id,row.content_hash]),
+    });
+  }
   const releases = createReleaseControl({ db, rollout, platform, transaction, jobs: evaluationJobs });
   const core = createCore({ db, authenticate, body, platform, releases, rollout, jobs:evaluationJobs, provider,
     baseUrl:()=>appBaseUrl, demo:allowDemoAccounts, triagePolicy:policy, liveRunner });
@@ -231,7 +247,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   }
   function allowedProposalWorkflows(task = null) {
     const descriptor = variantDescriptor(task?.agent_variant);
-    return new Set(['write-spec', platform.agentId, descriptor?.workflow?.id, provider.workflow?.id].filter(Boolean));
+    return new Set([platform.agentId, descriptor?.workflow?.id ?? provider.workflow?.id].filter(Boolean));
   }
   function requiredSkillsFor(task) {
     const descriptor = variantDescriptor(task?.agent_variant);
@@ -531,7 +547,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const file=await previews.read(url.pathname.slice('/preview/'.length));
       res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store','content-security-policy':"default-src 'none'; sandbox; frame-ancestors 'self'"});return res.end(file.content);
     }
-    if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: '0.2.0', sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true } });
+    if (route === 'GET /health') return send(res, 200, { status: 'ok', mode: providerMode, version: pkg.version, sandbox: provider.sandbox || 'directory-isolated', evidenceMode: provider.evidenceMode || 'protocol-fixture', authMode: allowDemoAccounts ? 'demo' : 'preprovisioned', availableVariants: provider.availableVariants || [], capabilities: { isolatedTrials: true, regressionExample: !!provider.scenario?.regressionExample } });
     if (route === 'GET /demo-scenario') return send(res, 200, provider.scenario || { prompt: '', revision: '', attachments: [] });
     if (await serveConsole(req,res,url)) return;
     if (route === 'POST /auth/login') {
@@ -842,7 +858,8 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       const comparisonContext = item.source_bucket === 'comparison_review' ? getComparisonTriageContext(db, item) : null;
       const capturedInput = sourceTurnResult.input || (task ? { text: task.prompt, revision: task.revision, attachments: parse(task.attachments_json, []) } : { text: comparisonContext?.prompt || comparisonContext?.caseTitle || item.task_id, revision: '', attachments: [] });
       const createdAt = Date.now();
-      const reviewedCase = { id: `${targetDataset}-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
+      const agentId = sourceTurnResult.agentId || comparisonContext?.candidateRun?.agentId || platform.agentId;
+      const reviewedCase = { agentId, id: `${targetDataset}-${randomUUID()}`, sourceQueueId: item.id, threadId: item.session_id, taskId: item.task_id, stepIndex: item.step_index,
         sourceBucket: item.source_bucket, ...(item.sampling_json ? { sampling: parse(item.sampling_json) } : {}),
         candidateOutput: sourceTurnResult.reply || sourceTurnResult.rejectedOutput || comparisonContext?.candidateOutput || comparisonContext?.baselineOutput || '',reviewReceipt:{source:'authenticated-annotation',reviewerId:user.id,reviewedAt:new Date(createdAt).toISOString()},verdict: input.verdict, openNote, correctedOutput, assertionSpec,...review, ...slices,
         ...(reviewMode === 'convergent' ? { addedNewCategory, modifiedCategoryBoundary } : {}),

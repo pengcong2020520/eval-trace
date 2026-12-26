@@ -126,7 +126,7 @@ Use `--repeats 2` with `eval:calibrate` to test repeatability on fresh binary ju
 | `--agent-dir` | `app/agents/` | Built-in catalogue or custom pack root |
 | `--baseline`, `--candidate` | Variant selectors | Selects baseline and candidate variants |
 | `--single` | Off | Evaluates only the selected baseline variant and writes a single `eval-run` snapshot |
-| `--dataset` | `app/eval/golden-dataset/core-l1.json` | JSON or JSONL dataset |
+| `--dataset` | Selected pack’s `l1Suite`, or the built-in suite for the default replay | JSON or JSONL. Supply a dataset when the selected pack has no suite. |
 | `--repeat` | `3` | Trial count `k` |
 | `--provider` | `replay` (default), `native`, `external` | Execution provider |
 | `--calibration` | Optional | Applies Rogan–Gladen L2 correction |
@@ -148,4 +148,5 @@ The 4D Pareto calculation follows the same rules for all providers. See the [sho
 
 - `node scripts/prepare-observability.mjs` verifies the optional external queue.
 - `node --env-file=.env scripts/langfuse-v4-smoke.mjs --resume` resumes a synthetic Langfuse acceptance run from its sanitized checkpoint. `--resume` belongs to this script. Its remote endpoint must be configured independently.
-- `node --env-file=.env app/scripts/eval-security.mjs --mode live --timeout-ms 480000` is the opt-in live security example. It exercises generated attack cases rather than reviewed business gold.
+- The live security command also accepts `--plan`. Select a trusted JSON file with `--plan plan.json` or [`EVAL_SECURITY_PLAN`](env-and-config.md). Include the target task in `prompt` and the fields shown in the [template](../../app/eval/fixtures/redteam.json). The CLI flag takes precedence. Missing plans stop before any request.
+- `--plan example` explicitly selects the bundled document task. The report identifies it as `bundled-example` and reports the generated case count. The local boundary check uses a disposable application.

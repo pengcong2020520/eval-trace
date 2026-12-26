@@ -1,3 +1,4 @@
+import demoUsers from '../../../app/eval/fixtures/demo-accounts.json';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, ChevronRight, ClipboardCheck, Database, FlaskConical, Gauge, Languages,
   LogOut, Menu, PanelLeftClose, PanelLeftOpen, Route as RouteIcon, Settings2, SquareTerminal, X } from 'lucide-react';
@@ -101,7 +102,7 @@ export default function AppShell() {
           <span className="mode"><i className="dot"/>{health.mode==='replay'?t('回放环境','Replay'):health.mode==='native'?t('模型环境','Native'):t('外部接入','External')}</span>
           {demo && <button className="switch" onClick={()=>void switchDemo().catch(onError)}
             title={t('切换演示账号','Switch demo account')} aria-label={t('切换演示账号','Switch demo account')}>
-            <ArrowLeftRight size={14}/><span>{user.role==='admin'?'alice':'admin'}</span>
+            <ArrowLeftRight size={14}/><span>{user.role==='admin'?demoUsers.developer:demoUsers.admin}</span>
           </button>}
           <button className="switch" title={t('English','简体中文')} aria-label={t('English','简体中文')}
             onClick={()=>setLang(lang==='zh'?'en':'zh')}><Languages size={16}/><span>{t('EN','中')}</span></button>
