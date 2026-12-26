@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { decode, hash, json, paging, reject } from './contracts.mjs';
 import { transaction } from './sql.mjs';
 import { inspectCase, message } from './badcase-analysis.mjs';
+import {initIssues,issueFilter,issueKey} from './issues.mjs';
 import { initChecks,applyChecks,coverageTarget,deliveredAnswer,detectionRoute,screen } from './independent-checks.mjs';
 import { snapshot, view } from './review-material.mjs';
 import { syncRegression, compareIncoming, readRuns, reviewChanged } from './badcase-runs.mjs';
@@ -46,6 +47,7 @@ export function initializeCases(db,rate) {
         trace_id IN (SELECT source_id FROM badcase_runs WHERE candidate_id=old.trace_id);
     END;`);
     initChecks(db);
+    initIssues(db);
     const missing=db.prepare(`SELECT r.trace_id FROM trace_requests r LEFT JOIN badcase_index b USING(trace_id)
       WHERE b.trace_id IS NULL ORDER BY r.rowid`).all();
     for(const row of missing) observeCases(db,[row.trace_id],rate);
@@ -226,7 +228,7 @@ export function syncRecurrences(db) {
 }
 
 const listFrom=` FROM badcase_index b JOIN traces t USING(trace_id) JOIN trace_requests r USING(trace_id) `;
-const columns=`b.trace_id,b.state,b.priority,b.tier,b.group_key,b.queue_id,b.regression_id,
+const columns=`${issueKey} issue_id,b.trace_id,b.state,b.priority,b.tier,b.group_key,b.queue_id,b.regression_id,
    t.agent_version,t.agent_id,t.session_id,r.position,r.case_id,r.trial,r.cohort,
    json_extract(r.result_json,'$.repeat') repeat,
    json_extract(t.metadata_json,'$.requestTrace.evaluation.topic') topic,
@@ -242,6 +244,8 @@ function list(db,params) {
     const value=params.get(name);
     if(value){filters.push(column+'=?');args.push(value);}
   }
+  const issue=params.get('issue');
+  if(issue){filters.push(issueFilter);args.push(issue);}
   const flag=params.get('flag');
   if(flag){filters.push("EXISTS(SELECT 1 FROM json_each(b.report_json,'$.flags') WHERE value=?)");args.push(flag);}
   const where=listFrom+' WHERE '+filters.join(' AND ');

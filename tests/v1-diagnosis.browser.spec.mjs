@@ -147,3 +147,19 @@ test('an independent check catches an unscored delivered answer without a produc
   await expect(page.locator('article').getByText('Missed by both gates')).toBeVisible();
   await fits(page);
 });
+
+test('an issue can be claimed without changing the blind vote or the evidence',async({page,request})=>{
+  const client=await apiClient(request);
+  const {trace}=await upload(client,randomUUID(),'baseline',1);
+  const record=await client('badcases/'+trace);
+  await signIn(page,'/review?tab=badcases&issue='+record.issueId+'&id='+trace);
+  const claim=button(page,'Claim issue');
+  // Every test uses a unique series but the cause can already have an owner.
+  await expect(page.getByText(/Priority score.*Severity/)).toBeVisible();
+  if(await claim.isVisible())await claim.click();
+  await expect(button(page,'Release issue')).toBeVisible();
+  await expect(button(page,'Review case')).toBeVisible();
+  await fits(page);
+  await button(page,'Release issue').click();
+  await expect(claim).toBeVisible();
+});

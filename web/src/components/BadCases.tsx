@@ -5,6 +5,7 @@ import { useLang } from '../lib/i18n';
 import { go, useQueryState } from '../lib/router';
 import { advice, name, states, type Case, type List } from '../lib/badcases';
 import { Badge, Busy, Pager, Problem } from './Shared';
+import {IssueBoard} from './IssueBoard';
 import {CheckSummary,CheckResults} from './IndependentChecks';
 import styles from './BadCases.module.css';
 
@@ -52,7 +53,7 @@ function Investigation({data:c}:{data:Case}) {
     </section>
     <section>
       <div className="row spread wrap"><h2>{t('分诊与根因','Triage and causes')}</h2>
-        <button className="link" onClick={()=>update({group:c.groupKey,offset:null,state:null,flag:null,tier:null,case:null})}>
+        <button className="link" onClick={()=>update({issue:null,group:c.groupKey,offset:null,state:null,flag:null,tier:null,case:null})}>
           {t('同类记录','Related cases')} · {c.frequency}</button></div>
       <div className="actions">{c.flags.map(k=><Badge key={k}>{k==='L1'||k==='L2'?k+t(' 未通过',' failed'):display(k)}</Badge>)}</div>
       <CheckResults trace={c}/>
@@ -108,7 +109,7 @@ function Investigation({data:c}:{data:Case}) {
 export default function BadCases(){
   const {t}=useLang(),{get,update}=useQueryState();
   const params=new URLSearchParams({limit:'16',offset:get('offset')||'0'});
-  for(const key of ['tier','state','flag','group','case'])if(get(key))params.set(key,get(key));
+  for(const key of ['tier','state','flag','group','case','issue'])if(get(key))params.set(key,get(key));
   const queue=useAbortableFetch<List>(path+'?'+params),list=queue.data;
   const id=get('id')||list?.items[0]?.traceId;
   const detail=useAbortableFetch<Case>(id?path+'/'+encodeURIComponent(id):null);
@@ -118,6 +119,7 @@ export default function BadCases(){
       'missing_assessment','independent_failure','recurrence','negative','execution','citation_gap','L1','L2']]] as const;
   const counts=list?.counts??{};
   return <>
+    <IssueBoard traceId={detail.data?.traceId} reload={()=>{queue.retry();detail.retry();}}/>
     <CheckSummary trace={detail.data} reload={()=>{queue.retry();detail.retry();}}/>
     <div className={styles.metrics}>
       {['pending','second_review','disputed','waiting','reopened','verified'].map(s=>

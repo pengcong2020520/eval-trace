@@ -35,7 +35,7 @@ export function CheckSummary({trace,reload}:{trace?:Case;reload:()=>void}){
     <div className="row spread wrap">
       <b>{t('评测覆盖','Assessment coverage')}</b>
       <span>{t('已封存请求','Sealed requests')} {d.requests}</span>
-      <button className="link" onClick={()=>update({tier:null,offset:null,id:null,state:null,flag:'missing_assessment',case:null,group:null})}>
+      <button className="link" onClick={()=>update({issue:null,tier:null,offset:null,id:null,state:null,flag:'missing_assessment',case:null,group:null})}>
         {t('缺少业务评测','Missing assessment')} {d.gaps}</button>
       <span>{t('已独立检查','Independently checked')} {d.checked}</span>
       <span>{t('独立检查失败','Independent failures')} {d.failed}</span>

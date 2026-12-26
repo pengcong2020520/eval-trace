@@ -21,6 +21,7 @@
     "revisionThreshold": 2,
     "editDistanceThreshold": 0.3,
     "positiveSampleRate": 0.1,
+    "issues": { "maxSpread": 24, "recurrence": 15, "growth": 10 },
     "priority": {
       "sample": 0,
       "other": 35,
