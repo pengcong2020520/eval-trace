@@ -125,7 +125,7 @@ export default function BadCases(){
   const filters=[['tier',t('全部来源','All sources'),['anomaly','sample','engineering','coverage']],
     ['state',t('全部状态','All states'),states],
     ['flag',t('全部信号','All signals'),['safety','escaped','failure','unresolved_check','judge_disagreement','unverified_quote',
-      'missing_assessment','independent_failure','recurrence','negative','execution','citation_gap','L1','L2']]] as const;
+      'missing_assessment','panel_failure','panel_dispute','independent_failure','recurrence','negative','execution','citation_gap','L1','L2']]] as const;
   const counts=list?.counts??{};
   const [revision,invalidate]=useState(0);
   const refresh=()=>{queue.retry();detail.retry();invalidate(n=>n+1);};

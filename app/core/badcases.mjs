@@ -8,6 +8,7 @@ import {initIterations} from './iterations.mjs';
 import {initRepairs,autoRepair} from './repair-runner.mjs';
 import {initStudies,autoStudy} from './cause-studies.mjs';
 import {explainTrace,stabilityEvidence} from './cause-evidence.mjs';
+import {flagPanel} from './panel-replay.mjs';
 import {initIssues,issueFilter,issueKey} from './issues.mjs';
 import { initChecks,applyChecks,coverageTarget,deliveredAnswer,detectionRoute,screen } from './independent-checks.mjs';
 import { snapshot, view } from './review-material.mjs';
@@ -137,7 +138,10 @@ export function queueCase(db,id,priority) {
 function assess(db,t,history,rate) {
   const result=inspectCase(t,history,rate), scores=screen(db,t);
   applyChecks(result,scores,coverageTarget(db,t.traceId)===t.traceId);
+  flagPanel(db,t.traceId,result);
   const rank=defaults.triage.priority;
+  if(result.report.panel?.status==='flagged')result.priority=Math.max(result.priority,rank.failure);
+  if(result.report.panel?.status==='split')result.priority=Math.max(result.priority,rank.other);
   if(result.report.flags.includes('independent_failure'))
     result.priority=Math.max(result.priority,result.report.flags.includes('escaped')?rank.urgent:rank.failure);
   if(result.tier==='coverage')result.priority=rank.other;

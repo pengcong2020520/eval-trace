@@ -1,3 +1,4 @@
+import {initPanels,savePanel,panelSummary} from './panel-replay.mjs';
 import {randomUUID} from 'node:crypto';
 import {decode,hash,isObject,json,reject,requireValue,textField} from './contracts.mjs';
 import {transaction} from './sql.mjs';
@@ -5,6 +6,7 @@ import {syncQueue} from './review-material.mjs';
 import {message} from './badcase-analysis.mjs';
 
 export function initChecks(db) {
+  initPanels(db);
   db.exec(`CREATE TABLE IF NOT EXISTS triage_scopes(
     trace_id TEXT PRIMARY KEY REFERENCES traces ON DELETE CASCADE,example TEXT NOT NULL,topic TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS ix_scope_example ON triage_scopes(example);
@@ -112,13 +114,13 @@ function dashboard(db,evaluators,params) {
     ' ORDER BY t.start_ms DESC LIMIT 20 OFFSET ?').all(offset).map(decode);
   const total=db.prepare('SELECT count(DISTINCT t.trace_id) n'+from).get().n;
   const rules=db.prepare('SELECT id,label,kind,scope FROM triage_rules WHERE enabled=1 ORDER BY created_ms DESC').all();
-  return {...totals,total,external,rules,judge:evaluators.state().available};
+  return {...totals,panels:panelSummary(db),total,external,rules,judge:evaluators.state().available};
 }
 
 export async function detectionRoute(context,evaluators,{refresh,material,requestReview}) {
   const {db,user,route,read,redactor,platform,url}=context;
   if(route==='GET /api/v1/detection')return transaction(db,()=>dashboard(db,evaluators,url.searchParams));
-  const match=/^POST \/api\/v1\/detection\/([\w.:@-]+)\/(rules|retire|judge|review)$/.exec(route);
+  const match=/^POST \/api\/v1\/detection\/([\w.:@-]+)\/(rules|retire|judge|review|panel)$/.exec(route);
   if(!match)reject(404,'ROUTE_NOT_FOUND');
   const [,id,action]=match,body=redactor.object(await read());
   requireValue(isObject(body));
@@ -130,6 +132,7 @@ export async function detectionRoute(context,evaluators,{refresh,material,reques
   const row=decode(db.prepare(`SELECT t.*,s.topic,s.example FROM triage_scopes s JOIN traces t USING(trace_id)
     WHERE trace_id=?`).get(id));
   if(!row)reject(404,'CASE_NOT_FOUND');
+  if(action==='panel')return transaction(db,()=>savePanel(context,row,body,refresh));
   if(action==='review')return transaction(db,()=>requestReview(id));
   if(action==='rules')return transaction(db,()=>{
     const {kind,scope}=body,label=textField(body.label,128),phrase=textField(body.phrase,256);
