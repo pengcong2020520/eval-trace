@@ -46,7 +46,7 @@ export function useReviewDraft(item:Question) {
   }
   const [preview,setPreview]=useState<{fields:Fields;tdd?:RedGreen;error?:unknown}>();
   const needsCheck=!item.independent&&item.kind==='single'&&fields.verdict==='fail';
-  const canCheck=needsCheck&&!!fields.phrase.trim()&&!!fields.correctedOutput.trim();
+  const canCheck=needsCheck&&(fields.check==='reference'||!!fields.phrase.trim())&&!!fields.correctedOutput.trim();
   useEffect(()=>{
     if(!canCheck)return;
     const controller=new AbortController();

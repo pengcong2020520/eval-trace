@@ -85,21 +85,23 @@ export default function ReviewEditor({item,categories,onSave,onDraft,locked,ref}
             <select aria-label={t('断言类型','Assertion')} value={fields.check} onChange={e=>edit({check:e.target.value as Fields['check']})}>
               <option value="include">{t('必须包含','Must include')}</option>
               <option value="exclude">{t('不能包含','Must exclude')}</option>
+              <option value="reference">{t('按参考回答复核','Review against reference')}</option>
               <option value="once">{t('至多一次','At most once')}</option>
             </select>
-            <input aria-label={t('检查短语','Check phrase')} maxLength={2000} placeholder={t('检查短语','Check phrase')}
-              value={fields.phrase} onChange={e=>edit({phrase:e.target.value})}/>
+            {fields.check!=='reference'&&<input aria-label={t('检查短语','Check phrase')} maxLength={2000} placeholder={t('检查短语','Check phrase')}
+              value={fields.phrase} onChange={e=>edit({phrase:e.target.value})}/>}
           </div>
-          {fields.quote&&!fields.phrase&&fields.check!=='include'&&fields.quote.length<=2000&&
+          {fields.check==='reference'&&<p className="quiet small">{t('适合需要判断语义的问题。原样复发会被拦截，其他表达须另行复核。','For semantic questions. Repeating the error fails. Different wording requires independent review.')}</p>}
+          {fields.check!=='reference'&&fields.quote&&!fields.phrase&&fields.check!=='include'&&fields.quote.length<=2000&&
             <button type="button" className="link" onClick={()=>edit({phrase:fields.quote})}>{t('用引用的原文检查','Use selected quote')}</button>}
           <label className="field">{t('修正后的回答','Corrected response')}
             <textarea rows={3} maxLength={16000} value={fields.correctedOutput} onChange={e=>edit({correctedOutput:e.target.value})}/>
           </label>
-          {!canCheck?<p className="small quiet">{t('填入短语和修正回答，检查规则能否拦住原回答。','Enter a phrase and a correction to test the rule.')}</p>:
+          {!canCheck?<p className="small quiet">{fields.check==='reference'?t('请填写一条可接受的回答。','Enter an acceptable response.'):t('填入短语和修正回答，检查规则能否拦住原回答。','Enter a phrase and a correction to test the rule.')}</p>:
             preview?.error?<Problem error={preview.error}/>:preview?.tdd?<RedGreenResult result={preview.tdd}/>:
               <p className="quiet small">{t('验证中…','Checking…')}</p>}
         </div>}
-        {!pair&&!item.independent&&<p className="quiet small">{needsCheck?t('提交后自动加入回归集。','The verified correction becomes a regression case.'):
+        {!pair&&!item.independent&&<p className="quiet small">{needsCheck?t('异常用例经两名审核者确认后自动启用回归。','A bad case activates after both reviewers agree.'):
           item.noReply[0]?t('未回复样本不参与裁判校准。','No-reply samples are excluded from calibration.'):
           t('独立复核时会隐藏你的判断和备注。','Your decision and notes stay hidden during independent review.')}</p>}
         <Problem error={error||failure}/>

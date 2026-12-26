@@ -12,7 +12,7 @@ export interface Taxonomy {items:Category[];saturation:Saturation}
 export type Kind='single'|'pairwise';
 export type Verdict='pass'|'fail'|'A'|'B'|'tie';
 export interface Fields {
-  verdict:Verdict|null;note:string;quote:string;failureId:string;check:'include'|'exclude'|'once';phrase:string;correctedOutput:string;
+  verdict:Verdict|null;note:string;quote:string;failureId:string;check:'include'|'exclude'|'once'|'reference';phrase:string;correctedOutput:string;
 }
 export const emptyFields:Fields={verdict:null,note:'',quote:'',failureId:'',check:'include',phrase:'',correctedOutput:''};
 export function verdictName(v:Verdict,t:Translate) {

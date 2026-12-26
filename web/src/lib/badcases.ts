@@ -41,7 +41,7 @@ const names:Record<string,[string,string]>={
   profile_gap:['画像可能遗漏用户信息','Possible profile omission'],
   profile:['画像','Profile'],context:['上下文','Context'],generate:['生成','Generation'],record:['记录','Record'],
   assemble:['组装','Assembly'],delivery:['送达','Delivery'],mustInclude:['必须保留','Must include'],
-  mustExclude:['不得包含','Must exclude'],atMostOnce:['至多出现一次','At most once'],
+  expectedReplies:['参考回答','Reference answer'],mustExclude:['不得包含','Must exclude'],atMostOnce:['至多出现一次','At most once'],
   evidence:['缺少可信回执或样本不可比','Unverified receipt or ineligible sample'],assertion:['回归规则失败','Rule failed'],
   quality:['另有质量异常','Other quality failure'],human:['人工判定失败','Failed review'],
   gates:['缺少完整门禁或业务结论','Missing gate or business evidence'],matched:['规则和质量检查通过','Rule and quality checks passed'],

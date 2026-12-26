@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { agentRules, evaluateAgentRules } from './agent-assertions.mjs';
 import { validateDocChecks, evaluateDocChecks } from './doc-checks.mjs';
 
-const RULES = new Set(['layer', 'expectedStatus', 'mustReadSkill', 'minOutputFiles', 'mustInclude', 'mustExclude', 'atMostOnce', 'maxElapsedMs', 'checks', ...agentRules]);
+const RULES = new Set(['layer', 'expectedStatus', 'mustReadSkill', 'minOutputFiles', 'mustInclude', 'mustExclude', 'atMostOnce', 'expectedReplies', 'maxElapsedMs', 'checks', ...agentRules]);
 
 export function evaluateL1Assertions(assertions, { job, artifacts = [], allTools = [], replyText = '', attachments = [], prompt = '', output, usage } = {}) {
   const failures = [];
@@ -10,12 +10,12 @@ export function evaluateL1Assertions(assertions, { job, artifacts = [], allTools
     return { pass: false, failures: ['assertionSpec must contain an executable assertion'], checks: [] };
   }
   if (!assertions.expectedStatus && !assertions.mustReadSkill && !assertions.minOutputFiles && !assertions.maxElapsedMs
-      && !assertions.mustInclude?.length && !assertions.atMostOnce?.length && !assertions.mustExclude?.length && !assertions.checks?.length
+      && !assertions.expectedReplies?.length && !assertions.mustInclude?.length && !assertions.atMostOnce?.length && !assertions.mustExclude?.length && !assertions.checks?.length
       && !agentRules.some(key => assertions[key] !== undefined)) {
     failures.push('assertionSpec must contain an executable assertion');
   }
   if (Object.keys(assertions).some((k) => !RULES.has(k)) || (assertions.layer && assertions.layer !== 'L1')) failures.push('unsupported assertion rule');
-  for (const key of ['mustInclude', 'mustExclude', 'atMostOnce']) {
+  for (const key of ['mustInclude', 'mustExclude', 'atMostOnce', 'expectedReplies']) {
     if (assertions[key] !== undefined && (!Array.isArray(assertions[key]) || assertions[key].some((x) => typeof x !== 'string' || !x.trim()))) failures.push(`invalid ${key}`);
   }
   if (assertions.expectedStatus !== undefined && !['completed', 'failed', 'cancelled', 'waiting'].includes(assertions.expectedStatus)) failures.push('invalid expectedStatus');
@@ -36,6 +36,12 @@ export function evaluateL1Assertions(assertions, { job, artifacts = [], allTools
   if (assertions.mustReadSkill && !allTools.some((t) => t?.name === 'skill_read' && t.skillName === assertions.mustReadSkill && t.status === 'completed')) failures.push(`missing exact successful skill_read(${assertions.mustReadSkill})`);
   if (assertions.minOutputFiles && artifacts.length < assertions.minOutputFiles) failures.push(`artifacts count ${artifacts.length} < ${assertions.minOutputFiles}`);
   const content = artifacts.map((a) => a.content).join('\n') + '\n' + replyText;
+  if (assertions.expectedReplies !== undefined) {
+    const answer = replyText || (artifacts.length===1 ? artifacts[0].content : '');
+    if (!Array.isArray(assertions.expectedReplies) || !assertions.expectedReplies.length) failures.push('invalid expectedReplies');
+    else if (typeof answer!=='string' || !assertions.expectedReplies.some(v=>typeof v==='string' && answer.trim()===v.trim()))
+      failures.push('response differs from reference');
+  }
   for (const value of assertions.mustInclude || []) if (!content.includes(value)) failures.push(`missing required text: ${value}`);
   for (const value of assertions.mustExclude || []) if (content.includes(value)) failures.push(`contains forbidden text: ${value}`);
   for (const value of assertions.atMostOnce || []) {
