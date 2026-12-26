@@ -79,7 +79,7 @@ Existing annotations never replace real calibration or a live baseline. L2/L3 ad
 Execution verifies the real native runtime and both variants first, then runs baseline and candidate afresh. The prior baseline file only establishes admission, and its outputs are never reused as the comparison. Each case is judged in both orders with exact quoted evidence and unique revision-bound request IDs.
 
 - L2 runs one trial per arm.
-- L3 runs three fresh trial accounts, workspaces, sessions and native executions per arm, combining L1 and calibrated semantic verdicts before calculating `passHatK`.
+- L3 uses the [configured trial count](env-and-config.md) for each arm. Each trial gets a fresh account, workspace, session and native execution. The gate combines L1 with calibrated semantic verdicts before calculating `passHatK`.
 - `qualityGate` reports semantic accuracy corrected by the admitted judge's TPR/TNR, joint validity and L3 stability.
 - `releaseGate` additionally requires comparable economic cost and the regression/Pareto decision. A quality pass never turns missing cost into a release pass.
 - Native cost per valid result tracks serving efficiency. Full evaluation cost separately includes both native arms and every judge request.

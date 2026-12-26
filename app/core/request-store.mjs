@@ -1,6 +1,10 @@
 import { decode, hash, isObject, json, parse, reject, requireValue } from './contracts.mjs';
 import { diagnoseRequest } from './trace-diagnosis.mjs';
 import { generationKey, linkRepeatedInputs } from './trace-contrasts.mjs';
+import { completeTrials, plannedRepeat, validRepeat } from '../eval/stability.mjs';
+import defaults from '../eval/defaults.json' with { type: 'json' };
+
+const { relatedLimit, investigationLimit } = defaults.traces;
 
 // Secondary index for sealed requests only. Ordinary incremental OTLP batches
 // keep their existing upsert semantics. Removing a trace removes its index.
@@ -26,6 +30,7 @@ function validate(root, steps) {
     (request.receiptRequired == null || typeof request.receiptRequired === 'boolean'), 'INVALID_REQUEST_METADATA');
   if (ev != null) {
     requireValue(positive(request.total) && isObject(ev) && [ev.series,ev.cohort,ev.caseId].every(id) && positive(ev.trial) &&
+      (ev.repeat === undefined || validRepeat(ev.repeat) && ev.trial <= ev.repeat) &&
       label(ev.topic) && (ev.channel == null || label(ev.channel)) && (ev.eligible == null || typeof ev.eligible==='boolean') &&
       (ev.origin == null || ['reconstructed','observed'].includes(ev.origin)), 'INVALID_EVALUATION_IDENTITY');
   }
@@ -85,8 +90,18 @@ export function prepareRequest(db, batch, {ownerId,source}, count) {
     'AND cohort=? AND case_id=? AND trial=? AND session_id<>? LIMIT 1')
     .get(ownerId,source,ev.series,ev.cohort,ev.caseId,ev.trial,root.sessionId)) reject(409,'DUPLICATE_EVALUATION_TRIAL');
   checkLinks(db,root,request,ownerId,source);
+  // Bind every trial in a cohort to the plan recorded on first ingestion.
+  // Older uploads need not include a plan. Do not infer one from max(trial).
+  const previousPlan = ev && db.prepare("SELECT json_extract(result_json,'$.repeat') repeat, " +
+    "json_extract(result_json,'$.declaredRepeat') declared FROM trace_requests " +
+    'WHERE owner_id=? AND source=? AND series=? AND cohort=? AND case_id=? LIMIT 1')
+    .get(ownerId,source,ev.series,ev.cohort,ev.caseId);
+  const repeat = ev ? plannedRepeat(ev.repeat ?? previousPlan?.repeat ?? undefined) : undefined;
+  if (previousPlan && (previousPlan.repeat ?? plannedRepeat()) !== repeat) reject(409,'EVALUATION_PLAN_CONFLICT');
+  const declaredRepeat = ev && (ev.repeat !== undefined || !!previousPlan?.declared);
+  if (declaredRepeat && ev.trial > repeat) reject(409,'EVALUATION_PLAN_CONFLICT');
   const diagnosis = diagnoseRequest([root,...steps]);
-  const result = { business:diagnosis.business, impact:diagnosis.impact, execution:diagnosis.execution,
+  const result = { repeat, declaredRepeat, business:diagnosis.business, impact:diagnosis.impact, execution:diagnosis.execution,
     incomplete:diagnosis.incomplete, checks:diagnosis.checks.length,
     generation:generationKey(steps),
     contrasts:diagnosis.contrasts.map(({spanId,outcome,before,after})=>({spanId,outcome,before:before?.status,after:after?.status})),
@@ -102,16 +117,16 @@ export function relatedRequests(db, trace) {
   const values = [trace.ownerId,trace.source,trace.sessionId];
   const base = 'SELECT r.trace_id,r.business_task_id,r.trigger,r.position,r.session_id,r.result_json,t.name,t.start_ms,t.elapsed_ms '+
     'FROM trace_requests r JOIN traces t ON t.trace_id=r.trace_id WHERE r.owner_id=? AND r.source=? ';
-  const session = db.prepare(base+'AND r.session_id=? ORDER BY r.position LIMIT 501').all(...values);
-  const task = db.prepare(base+'AND r.session_id<>? AND r.business_task_id=? ORDER BY t.start_ms LIMIT 501')
-    .all(...values,trace.metadata.requestTrace.businessTaskId);
+  const session = db.prepare(base+'AND r.session_id=? ORDER BY r.position LIMIT ?').all(...values,relatedLimit+1);
+  const task = db.prepare(base+'AND r.session_id<>? AND r.business_task_id=? ORDER BY t.start_ms LIMIT ?')
+    .all(...values,trace.metadata.requestTrace.businessTaskId,relatedLimit+1);
   const reference=row=>{
     const item=decode(row);
     if (item.result) delete item.result.generation;
     return item;
   };
-  return { session:session.slice(0,500).map(reference), task:task.slice(0,500).map(reference),
-    partial:session.length>500 || task.length>500 };
+  return { session:session.slice(0,relatedLimit).map(reference), task:task.slice(0,relatedLimit).map(reference),
+    limit:relatedLimit, partial:session.length>relatedLimit || task.length>relatedLimit };
 }
 
 // Group within a producer namespace. Two API clients using the same case IDs
@@ -140,20 +155,20 @@ export function investigation(db,user,params) {
   if (!directory.length) return {datasets:[],sessions:[],partial:false};
   const {owner_id,source,series} = directory[index];
   const rows = db.prepare(`SELECT r.trace_id,r.session_id,r.position,r.business_task_id,r.trigger,r.result_json,t.status,
-    t.metadata_json,t.input_preview,t.output_preview,t.start_ms,t.elapsed_ms,t.agent_version,t.agent_hash
+    t.metadata_json,t.input_preview,t.output_preview,t.start_ms,t.elapsed_ms,t.agent_id,t.agent_version,t.agent_hash
     FROM trace_requests r JOIN traces t ON t.trace_id=r.trace_id
     WHERE r.owner_id=? AND r.source=? AND r.series=?
-    ORDER BY r.case_id,r.cohort,r.trial,r.position LIMIT 5001`).all(owner_id,source,series);
+    ORDER BY r.case_id,r.cohort,r.trial,r.position LIMIT ?`).all(owner_id,source,series,investigationLimit+1);
   // A partial sample cannot become the denominator of a comparison.
-  if (rows.length > 5000) reject(413,'INVESTIGATION_TOO_LARGE');
+  if (rows.length > investigationLimit) reject(413,'INVESTIGATION_TOO_LARGE');
   const grouped = new Map();
   for (const r of rows) {
     const m = parse(r.metadata_json);
     const {evaluation:ev,total} = m.requestTrace;
     if (!grouped.has(r.session_id)) grouped.set(r.session_id,{
       ...Object.fromEntries(['caseId','series','cohort','topic','channel','trial','origin'].map(k=>[k,ev[k]])),
-      eligible:ev.eligible!==false, total, sessionId:r.session_id,
-      agentVersion:r.agent_version, agentHash:r.agent_hash, requests:[],
+      repeat:parse(r.result_json).repeat ?? plannedRepeat(), eligible:ev.eligible!==false, total, sessionId:r.session_id,
+      agentId:r.agent_id, agentVersion:r.agent_version, agentHash:r.agent_hash, requests:[],
     });
     const trace = grouped.get(r.session_id);
     trace.requests.push({ traceId:r.trace_id, position:r.position, taskId:r.business_task_id, trigger:r.trigger,
@@ -172,6 +187,20 @@ export function investigation(db,user,params) {
       s.requests.find(r=>r.findings.some(f=>f.kind==='control')) ??
       s.requests.find(r=>r.findings.length) ?? s.requests[0]).traceId;
   }
+  // Compute completeness once on the server. Filters in the browser must
+  // not be able to turn a mixed revision or a partial panel into a pass.
+  const panels = new Map();
+  for (const s of sessions) {
+    const key=json([s.cohort,s.caseId]);
+    if(!panels.has(key))panels.set(key,[]);
+    panels.get(key).push(s);
+  }
+  for(const panel of panels.values()) {
+    const repeat=panel[0].repeat;
+    const complete=completeTrials(panel,repeat)&&new Set(panel.map(s=>json([
+      s.repeat,s.agentId,s.agentVersion,s.agentHash,s.channel,s.topic]))).size===1;
+    for(const s of panel)s.panelComplete=complete;
+  }
   linkRepeatedInputs(sessions);
   return { datasets, selected:datasets[index].id, sessions, partial:directory.length>200 };
 }
@@ -183,7 +212,7 @@ export function runtimeRequests(db,trace) {
   const rows = db.prepare(`SELECT t.trace_id,t.session_id,t.name,t.start_ms,t.elapsed_ms,
     u.task_id AS business_task_id, CASE WHEN u.previous_trace_id IS NULL THEN 'user' ELSE 'system' END AS trigger
     FROM traces t JOIN turns u ON u.trace_id=t.trace_id AND u.owner_id=t.owner_id
-    WHERE t.owner_id=? AND t.session_id=? AND t.source='runtime' ORDER BY u.created_ms,u.rowid LIMIT 501`)
-    .all(trace.ownerId,trace.sessionId);
-  return { session:rows.slice(0,500).map((row,i)=>({...decode(row),position:i+1})),task:[],partial:rows.length>500 };
+    WHERE t.owner_id=? AND t.session_id=? AND t.source='runtime' ORDER BY u.created_ms,u.rowid LIMIT ?`)
+    .all(trace.ownerId,trace.sessionId,relatedLimit+1);
+  return { session:rows.slice(0,relatedLimit).map((row,i)=>({...decode(row),position:i+1})),task:[],limit:relatedLimit,partial:rows.length>relatedLimit };
 }

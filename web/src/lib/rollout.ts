@@ -1,3 +1,4 @@
+import defaults from '../../../app/eval/defaults.json';
 import type { Translate } from './i18n';
 import { message } from './api';
 
@@ -58,11 +59,11 @@ const reasons:Record<string,[string,string]>={
   CANDIDATE_BLOCKED:['这个构建已回滚，请绑定新构建。','Bind a new build after rollback.'],
   L1_REQUIRED:['L1 规则检查未通过。','L1 rule evidence is missing.'],
   L2_REQUIRED:['缺少匹配这两个版本的 L2 校准裁判结果。','L2 needs a calibrated judge for this version pair.'],
-  L3_REQUIRED:['L3 需要三轮多轮保持率验证。','L3 needs three complete multi-turn trials.'],
+  L3_REQUIRED:['L3 需要完成计划中的所有多轮保持率验证。','L3 needs all planned multi-turn trials.'],
   security_REQUIRED:['应用安全检查未通过。','Application safety checks are pending.'],
   OBSERVE_24H:['当前阶段需观察满 24 小时。','Observe this step for at least 24 hours.'],
   SHADOW_FAILED:['影子请求有失败记录。','Shadow requests failed.'],
-  SHADOW_SAMPLE_SHORT:['至少需要 50 条真实影子样本。','At least 50 live shadow samples are required.'],
+  SHADOW_SAMPLE_SHORT:['至少需要 '+defaults.shadowSamples+' 条真实影子样本。','At least '+defaults.shadowSamples+' live shadow samples are required.'],
   SAFETY_NOT_GREEN:['护栏证据不足或已越线。','Safety evidence is missing or breached.'],
   NO_ACTIVE_ROLLOUT:['尚无放量数据。','No rollout traffic yet.'],
   EXPERIMENT_WINDOW_NOT_FROZEN:['实验观察窗口仍在进行。','The experiment window is still open.'],

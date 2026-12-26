@@ -179,3 +179,16 @@ test('per-request recorder closes both sync and async spans and does not capture
   assert(!JSON.stringify(doc).includes('confidential')&&!JSON.stringify(doc).includes('sensitive'));
   assert.throws(()=>r.finish(),/ALREADY_CLOSED/);
 });
+
+test('a rating receipt can use its own dimensions and scale without implying a successful gate',()=>{
+  const r=begin();
+  r.record('delivery',{output:{status:'sent',text:'OK'}});
+  const vote={quote:'OK',why:'Answered',dimensions:['coverage'],scale:{min:0,max:100},
+    ratings:[{id:'coverage',label:'Coverage',score:94.5}]};
+  for(const output of [vote,{...vote,dimensions:['coverage','completeness']},
+    {...vote,scale:{min:0,max:5}},{...vote,quote:'missing'},{...vote,ratings:[...vote.ratings,...vote.ratings]}])
+    r.record('judge',{output});
+  const result=diagnoseRequest(r.finish({output:'OK'}).spans);
+  assert.deepEqual(result.ratings.map(r=>[r.scored,r.quoted]),[[true,true],[false,true],[false,true],[true,false],[false,true]]);
+  assert.equal(result.business,'unknown');
+});

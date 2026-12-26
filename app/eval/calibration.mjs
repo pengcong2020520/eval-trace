@@ -1,3 +1,4 @@
+import defaults from './defaults.json' with { type: 'json' };
 import { digest, nonempty, finite, sha256, timestamp, fail } from './validation.mjs';
 import { revisionContext, validateRevisionEvidence } from './revision-evidence.mjs';
 
@@ -29,7 +30,7 @@ export function calibrateJudge(records, options = {}) {
   if (!['fixture', 'live'].includes(mode)) fail('EVAL_MODE_INVALID');
   const context = options.revisionContext || revisionContext(options);
   const fingerprint = judgeFingerprint({ rubric, model, modelRevision, revisionPolicy });
-  if (!Array.isArray(records) || records.length < 50) fail('CALIBRATION_SAMPLE_TOO_SMALL');
+  if (!Array.isArray(records) || records.length < defaults.calibration.samples) fail('CALIBRATION_SAMPLE_TOO_SMALL');
   const ids = new Set(), examples = new Set(), requestReceipts = new Set(), reviewManifest = [];
   let tp = 0, fn = 0, tn = 0, fp = 0;
   for (const r of records) {
@@ -58,9 +59,9 @@ export function calibrateJudge(records, options = {}) {
       orderEvidenceSha256: digest(r.judgment.judgments || []) });
     if (mode === 'live') reviewManifest.at(-1).revisionEvidence = r.judgment.revisionEvidence;
   }
-  if (tp + fn < 20 || tn + fp < 20) fail('CALIBRATION_CLASS_TOO_SMALL');
+  if (tp + fn < defaults.calibration.perClass || tn + fp < defaults.calibration.perClass) fail('CALIBRATION_CLASS_TOO_SMALL');
   const tpr = tp / (tp + fn), tnr = tn / (tn + fp);
-  if (tpr < 0.9 || tnr < 0.9) fail('CALIBRATION_THRESHOLD_NOT_MET');
+  if (tpr < defaults.calibration.minimumRate || tnr < defaults.calibration.minimumRate) fail('CALIBRATION_THRESHOLD_NOT_MET');
   const artifact = {
     schemaVersion: 1, kind: 'judge-calibration', source: mode === 'live' ? 'live-model' : 'fixture',
     eligibleForLive: mode === 'live', rubric: validateRubric(rubric), model, modelRevision, revisionPolicy, revisionContext: context, judgeFingerprint: fingerprint,
@@ -78,9 +79,9 @@ export function validateCalibrationArtifact(artifact, options = {}) {
   if (artifact.revisionPolicy !== revisionPolicy || digest(artifact.revisionContext) !== digest(context)) fail('CALIBRATION_PROVENANCE_MISMATCH');
   if (!['fixture', 'live-model'].includes(artifact.source) || artifact.eligibleForLive !== (artifact.source === 'live-model') || (requireLive && artifact.source !== 'live-model')) fail('CALIBRATION_LIVE_EVIDENCE_REQUIRED');
   for (const key of ['tp', 'tn', 'fp', 'fn']) finite(artifact[key], key, { integer: true });
-  finite(artifact.total, 'total', { min: 50, integer: true });
-  if (artifact.tp + artifact.fn + artifact.tn + artifact.fp !== artifact.total || artifact.tp + artifact.fn < 20 || artifact.tn + artifact.fp < 20) fail('CALIBRATION_COUNTS_INVALID');
-  finite(artifact.tpr, 'tpr', { min: 0.9, max: 1 }); finite(artifact.tnr, 'tnr', { min: 0.9, max: 1 });
+  finite(artifact.total, 'total', { min: defaults.calibration.samples, integer: true });
+  if (artifact.tp + artifact.fn + artifact.tn + artifact.fp !== artifact.total || artifact.tp + artifact.fn < defaults.calibration.perClass || artifact.tn + artifact.fp < defaults.calibration.perClass) fail('CALIBRATION_COUNTS_INVALID');
+  finite(artifact.tpr, 'tpr', { min: defaults.calibration.minimumRate, max: 1 }); finite(artifact.tnr, 'tnr', { min: defaults.calibration.minimumRate, max: 1 });
   if (artifact.tpr !== artifact.tp / (artifact.tp + artifact.fn) || artifact.tnr !== artifact.tn / (artifact.tn + artifact.fp)) fail('CALIBRATION_COUNTS_INVALID');
   if ('cohenKappa' in artifact && artifact.cohenKappa!==agreementStats(artifact).cohenKappa) fail('CALIBRATION_COUNTS_INVALID');
   sha256(artifact.recordsSha256, 'recordsSha256');

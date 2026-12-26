@@ -1,3 +1,4 @@
+import defaults from '../eval/defaults.json' with { type: 'json' };
 import { randomUUID } from 'node:crypto';
 import { agreementStats, validateCalibrationArtifact, validateRubric } from '../eval/calibration.mjs';
 import { digest } from '../eval/validation.mjs';
@@ -121,9 +122,9 @@ export function summarizeLabels(rows) {
   });
   const matrix=agreementStats(counts);
   const reasons=[];
-  if (matrix.total<50) reasons.push('CALIBRATION_SAMPLE_TOO_SMALL');
-  if (counts.tp+counts.fn<20 || counts.tn+counts.fp<20) reasons.push('CALIBRATION_CLASS_TOO_SMALL');
-  if (matrix.tpr<0.9 || matrix.tnr<0.9) reasons.push('CALIBRATION_THRESHOLD_NOT_MET');
+  if (matrix.total<defaults.calibration.samples) reasons.push('CALIBRATION_SAMPLE_TOO_SMALL');
+  if (counts.tp+counts.fn<defaults.calibration.perClass || counts.tn+counts.fp<defaults.calibration.perClass) reasons.push('CALIBRATION_CLASS_TOO_SMALL');
+  if (matrix.tpr<defaults.calibration.minimumRate || matrix.tnr<defaults.calibration.minimumRate) reasons.push('CALIBRATION_THRESHOLD_NOT_MET');
   return {cases,matrix,reasons};
 }
 

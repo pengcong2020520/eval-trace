@@ -763,3 +763,11 @@ test('Sample clean completions once, preserve provenance and reclassify later an
   assert.deepEqual(summary.policy, policy);
   assert.equal(summary.queue.byBucket.stratified_positive_sample, 0);
 });
+
+test('unconfigured business signals have the same weight regardless of spelling or inherited keys', () => {
+  const signals = ['handoff-acknowledged', 'stopped-status-consistent', 'unknown-signal', 'toString', '__proto__'];
+  const rows = rankUnlabelledQueue(signals.map((reason) => ({ id: reason, reasons: [reason] })));
+  assert.equal(rows.length, signals.length);
+  assert.ok(rows.every((row) => Number.isFinite(row.priorityScore)));
+  assert.equal(new Set(rows.map((row) => row.priorityScore)).size, 1);
+});

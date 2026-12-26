@@ -42,7 +42,7 @@ function make(version='1.0.0',text='noon',opts={}) {
   r.record('assessment',{output:{checks:[{id:'facts',label:'Keep location',dimension:'facts',
     passed:opts.judges?null:true,...(rule?{rule:{kind:'retain',value:'River'}}:{})}]}});
   const evaluation={series:'stores',caseId:'S1',topic:'opening',channel:opts.channel??'chat',
-    cohort:'v'+version,trial,origin:opts.origin??'observed'};
+    cohort:opts.cohort??'v'+version,trial,repeat:opts.repeat,origin:opts.origin??'observed'};
   return r.finish({output:opts.output??text,metadata:{gates:opts.gates??gates},total:opts.total??(previous?2:1),evaluation});
 }
 
@@ -179,4 +179,42 @@ test('removing the human rule invalidates the previously verified comparison',()
   assert.equal(invalidated.state,'inconclusive');
   assert.equal(invalidated.attempts.length,0);
   assert.equal(invalidated.regressionId,null);
+}));
+
+test('a declared panel size governs diagnostics and regression without relying on cohort names',()=>run(async(db,admin,bob)=>{
+  const t=Date.now()-8000,original=make('1.0.0','noon',{start:t,repeat:2,cohort:'alpha'});
+  const detail='/badcases/'+original.traceId;
+  await admin('/traces',original);
+  const path=queue+'/'+(await admin(detail)).queueId;
+  await review(admin,path,failure);expire(db);
+  await review(bob,path,{verdict:'fail',note:'missing location'});expire(db);
+  const send=(trial,repeat,cohort='violet',status=200)=>admin('/traces',make('2.0.0','River at noon',
+    {trial,repeat,cohort,start:t+100+trial}),status);
+  await send(2,2);
+  assert.equal((await admin('/diagnostics')).sessions.every(s=>!s.panelComplete),true);
+  assert.equal((await admin(detail)).state,'waiting');
+  await send(1,4,'violet',409);
+  await send(3,undefined,'violet',409);
+  await send(1,2);
+  const violet=(await admin('/diagnostics')).sessions.filter(s=>s.cohort==='violet');
+  assert.equal(violet.length,2);
+  assert.ok(violet.every(s=>s.panelComplete&&s.repeat===2));
+  assert.equal((await admin(detail)).state,'verified');
+  await send(1,1,'amber');
+  assert.equal((await admin(detail)).state,'inconclusive');
+  for (const repeat of [0,false,1.5,'2',101])await send(1,repeat,'wrong',400);
+  await send(4,2,'wrong',400);
+}));
+
+test('user-defined criteria, scalar scores and rubric validation stay independent of the example',()=>run(async(db,admin)=>{
+  const doc=make('2.0.0','River at noon',{rule:false});
+  const check=doc.spans.find(n=>n.attributes?.stage==='assessment').output.checks[0];
+  Object.assign(check,{id:'address',dimension:'路线覆盖率',category:'safety',passed:false});
+  await admin('/traces',doc);
+  const result=await admin('/badcases/'+doc.traceId);
+  assert.ok(result.flags.includes('safety')&&result.urgent);
+  assert.equal(result.report.causes[0].dimension,'路线覆盖率');
+  const invalid=make('3.0.0');
+  Object.assign(invalid.spans.at(-1).output.checks[0],{dimension:'safety',category:'quality'});
+  await admin('/traces',invalid,400);
 }));

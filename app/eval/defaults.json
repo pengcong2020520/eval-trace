@@ -1,0 +1,81 @@
+{
+  "stabilityTrials": 3,
+  "conversation": {
+    "prerequisite": { "id": "prerequisite", "label": "前置规则" },
+    "completion": { "id": "completed", "label": "完成交付", "category": "delivery" }
+  },
+  "calibration": {
+    "samples": 50,
+    "perClass": 20,
+    "minimumRate": 0.9
+  },
+  "shadowSamples": 50,
+  "cliMinimumStability": 0.85,
+  "live": {
+    "minAccuracy": 0.9,
+    "maxAccuracyDrop": 0.01,
+    "maxCostIncrease": 0.1,
+    "minPassHatK": 0.9
+  },
+  "triage": {
+    "revisionThreshold": 2,
+    "editDistanceThreshold": 0.3,
+    "positiveSampleRate": 0.1,
+    "priority": {
+      "sample": 0,
+      "other": 35,
+      "failure": 60,
+      "execution": 75,
+      "urgent": 90,
+      "recurrence": 99,
+      "maxSignalBoost": 9
+    },
+    "contextBloatBytes": 16384,
+    "saturation": {
+      "minBase": 30,
+      "windowSize": 18
+    },
+    "audit": {
+      "count": 5,
+      "max": 20
+    },
+    "ranking": {
+      "defaultSignal": 1.5,
+      "additionalSignal": 2,
+      "signatureNovelty": 1.5,
+      "rareSignal": 1,
+      "uncertainty": 3,
+      "signals": {
+        "cross_judge_disagreement": 2.0,
+        "judge_disagreement": 2.0,
+        "diagnostic_unavailable": 1.0,
+        "explicit_negative_feedback": 3.0,
+        "high_edit_distance": 2.5,
+        "user_cancelled": 2.0,
+        "revise_gte_2": 2.0,
+        "high_revision_count": 2.0,
+        "task_failed": 3.0,
+        "task_unconfirmed": 3.0,
+        "stratified_positive_sample": 0.5,
+        "length_truncated": 1.8,
+        "context_bloat": 1.5,
+        "green_baseline_audit": 0.5
+      }
+    }
+  },
+  "slices": {
+    "tiers": [
+      "simple",
+      "medium",
+      "complex"
+    ],
+    "caseTypes": [
+      "requirement_acceptance",
+      "redline"
+    ]
+  },
+  "traces": {
+    "relatedLimit": 500,
+    "investigationLimit": 5000
+  }
+}

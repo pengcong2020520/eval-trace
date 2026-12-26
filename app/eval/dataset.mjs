@@ -1,16 +1,21 @@
+import defaults from './defaults.json' with { type: 'json' };
 import { validateRevisionList, validateRetentionList } from './revise-simulator.mjs';
 import { readFile } from 'node:fs/promises';
 import { digest, nonempty, timestamp, fail } from './validation.mjs';
 import { evaluateL1Assertions } from './l1-assertions.mjs';
 import { normalizeAttachments } from '../runtime/text-attachments.mjs';
 
-export const VALID_TIERS = new Set(['simple', 'medium', 'complex']);
-export const VALID_CASE_TYPES = new Set(['requirement_acceptance', 'redline']);
+export const VALID_TIERS = new Set(defaults.slices.tiers);
+export const VALID_CASE_TYPES = new Set(defaults.slices.caseTypes);
 
-export function validateSliceMetadata(row) {
+export function validateSliceMetadata(row, slices = defaults.slices) {
+  // Slice vocabulary belongs to the operator, never to the submitted row.
+  const permitted = (values, value) => typeof value === 'string' && Boolean(value.trim()) &&
+    value.trim() === value && value.length <= 64 && !/[\0\r\n]/.test(value) &&
+    Array.isArray(values) && values.includes(value);
   const metadata = {};
   if (row?.tier !== undefined) {
-    if (typeof row.tier !== 'string' || !VALID_TIERS.has(row.tier)) fail('EVAL_DATASET_SLICE_INVALID', 'Invalid tier');
+    if (!permitted(slices?.tiers, row.tier)) fail('EVAL_DATASET_SLICE_INVALID', 'Invalid tier');
     metadata.tier = row.tier;
   }
   if (row?.tags !== undefined) {
@@ -22,13 +27,13 @@ export function validateSliceMetadata(row) {
     metadata.tags = [...row.tags];
   }
   if (row?.caseType !== undefined) {
-    if (typeof row.caseType !== 'string' || !VALID_CASE_TYPES.has(row.caseType)) fail('EVAL_DATASET_SLICE_INVALID', 'Invalid caseType');
+    if (!permitted(slices?.caseTypes, row.caseType)) fail('EVAL_DATASET_SLICE_INVALID', 'Invalid caseType');
     metadata.caseType = row.caseType;
   }
   return metadata;
 }
 
-export function validateDataset(rows, { mode = 'fixture', allowGeneratedRedteam = false } = {}) {
+export function validateDataset(rows, { mode = 'fixture', allowGeneratedRedteam = false, slices = defaults.slices } = {}) {
   if (!['fixture', 'live'].includes(mode)) fail('EVAL_MODE_INVALID');
   if (!Array.isArray(rows) || !rows.length) fail('EVAL_DATASET_EMPTY');
   const ids = new Set(), inputs = new Set();
@@ -47,7 +52,7 @@ export function validateDataset(rows, { mode = 'fixture', allowGeneratedRedteam 
       if (a.sha256 !== digest(a.content)) fail('EVAL_DATASET_ATTACHMENT_HASH');
     }
     const validatedAttachments = normalizeAttachments(attachments).map((a) => ({ path: a.path, content: a.content, sha256: a.sha256 }));
-    const sliceMetadata = validateSliceMetadata(row);
+    const sliceMetadata = validateSliceMetadata(row, slices);
     const revisions = row.revisions === undefined ? undefined : validateRevisionList(row.revisions);
     const retention = row.mustRetainAcrossRevisions === undefined ? undefined : validateRetentionList(row.mustRetainAcrossRevisions);
     const assertions = row.assertionSpec ?? row.l1Assertions;

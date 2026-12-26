@@ -42,7 +42,9 @@ function Metrics({sessions,cohorts,topic,filter}:{sessions:Session[];cohorts:str
           {b.unknown>0&&<span>{t('其中待核验','unverified')} {b.unknown}</span>}</div>
         <div className={styles.rates}>
           <div><span>{t('问题定位到节点','Located failures')}</span><b>{located.length} / {failed.length}</b></div>
-          <div><span>{t('三次全对','3/3 correct')}</span><b>{consistent.passed} / {consistent.total}</b></div>
+          <div><span>{consistent.total&&new Set(all.map(s=>s.repeat)).size===1
+            ?t(all[0].repeat+' 次全对',all[0].repeat+'/'+all[0].repeat+' correct')
+            :t('全部轮次答对','All trials correct')}</span><b>{consistent.passed} / {consistent.total}</b></div>
           <div><span>{t('执行异常','Execution errors')}</span><b>{all.filter(s=>s.execution==='error').length}</b></div>
         </div>
         <div className={styles.gates}>
@@ -63,7 +65,7 @@ function Metrics({sessions,cohorts,topic,filter}:{sessions:Session[];cohorts:str
     <details className={styles.topics}>
       <summary>{t('分题型看答对率和统计口径','Correctness by topic and metric definitions')}</summary>
       <p>{t('每场按该题的全部业务条件判断。分母含执行失败和待核验，排除无关请求。定位仅计算有直接观测或局部复现的业务问题，不含假设和检索信号。','A session must pass all answer checks. Errors and unknowns stay in the denominator. Out-of-scope sessions are excluded. Located failures require observed or locally reproduced business evidence.')}</p>
-      <p>{t('L1、L2 覆盖当前题型的全部会话。L3 统计同一案例三次均同时通过 L1 和 L2 的数量。三次全对单看业务条件。仅作诊断，不用于放行。','L1 and L2 cover all sessions in scope of the topic filter. L3 counts cases passing both layers in trials 1–3. 3/3 correct uses answer checks alone. Diagnostic only.')}</p>
+      <p>{t('L1、L2 覆盖当前题型的全部会话。L3 按每个案例的计划轮次统计，要求同一版本每轮同时通过 L1 和 L2。全部轮次答对只看业务条件。缺轮或混用版本的组不计入这两项。结果仅供诊断。','L3 requires both gates on every scheduled trial of one revision. All trials correct counts business checks separately. Incomplete and mixed revisions are excluded from both repeat metrics. Diagnostic only.')}</p>
       {topics.map(k=><button key={k} onClick={()=>filter(k)} aria-pressed={topic===k}>
         <strong>{k}</strong>
         {cohorts.map(name=>{
@@ -162,11 +164,11 @@ export default function DiagnosisPage() {
   const entry=visible.find(([k])=>k===get('case'))??visible[0];
   const chosen=entry?.[1]??[];
   const trials=[...new Set(chosen.map(s=>s.trial))].sort((a,b)=>a-b);
-  const preferred=chosen.filter(matches).sort((a,b)=>Number(b.cohort==='candidate')-Number(a.cohort==='candidate'));
+  const preferred=chosen.filter(matches).sort((a,b)=>a.trial-b.trial||(b.requests[0]?.startMs??0)-(a.requests[0]?.startMs??0));
   const trial=trials.includes(Number(get('trial')))?Number(get('trial')):
     (code?preferred[0]?.trial:preferred.find(s=>s.business==='failed')?.trial)??trials[0];
   const pair=chosen.filter(s=>s.trial===trial);
-  const arm=pair.find(s=>s.cohort===get('cohort'))??pair.find(s=>matches(s)&&s.cohort==='candidate')??pair.find(matches)??pair[0];
+  const arm=pair.find(s=>s.cohort===get('cohort'))??preferred.find(s=>s.trial===trial)??pair.find(matches)??pair[0];
   const active=pair.flatMap(s=>s.requests).find(r=>r.traceId===get('request'))?.traceId??
     arm?.requests.find(matchesTurn)?.traceId??arm?.focus;
   const selected=pair.find(s=>s.requests.some(r=>r.traceId===active));

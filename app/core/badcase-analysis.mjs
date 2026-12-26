@@ -1,4 +1,5 @@
 import { detectImplicitSignals, isKnownL1Error, positiveSampleDecision } from '../server/triage.mjs';
+import defaults from '../eval/defaults.json' with { type: 'json' };
 import { diagnoseRequest } from './trace-diagnosis.mjs';
 import { replaySpan } from './trace-replay.mjs';
 import { hash, json } from './contracts.mjs';
@@ -39,14 +40,14 @@ function localize(check,steps,analysis,input) {
     }
   }
   const finding=analysis.findings.find(f=>f.checkId===check.id && f.refs.includes(check.spanId));
-  const receipt=last('delivery');
   const votes=[];
   for(const s of steps.filter(n=>stage(n)==='judge'&&safe(n))){
     const rating=list(s.output?.ratings).find(r=>r?.id===check.id);
     if(!Number.isFinite(rating?.score))continue;
     const {quote,why}=s.output;
-    const supported=safe(receipt)&&receipt.output?.status==='sent'&&typeof quote==='string'&&
-      !!quote.trim()&&!quote.includes('[REDACTED]')&&includes(receipt.output,quote);
+    const evidence=analysis.ratings.find(v=>v.spanId===s.spanId);
+    if(!evidence?.scored)continue;
+    const supported=evidence.quoted;
     votes.push({spanId:s.spanId,score:rating.score,quote:supported?quote.slice(0,512):null,
       reason:supported&&typeof why==='string'?why.slice(0,512):null});
   }
@@ -137,7 +138,7 @@ export function inspectCase(trace,history,policy) {
     }
     if(failed.length&&['L1','L2'].every(k=>gates.some(g=>g.layer===k&&['pass','passed'].includes(g.status))))flags.add('escaped');
   }
-  if(failed.some(c=>['safety','consent'].includes(c.dimension)))flags.add('safety');
+  if(failed.some(c=>['safety','consent'].includes(c.category)))flags.add('safety');
   for(const f of analysis.findings){
     if(f.kind!=='business'||f.checkId)continue;
     flags.add(f.code);
@@ -158,7 +159,10 @@ export function inspectCase(trace,history,policy) {
   if(sampled)flags.add('sample');
   const tier=known&&!flags.has('safety')?'engineering':sampled?'sample':flags.size?'anomaly':'clear';
   const urgent=flags.has('safety')||flags.has('escaped')||flags.has('delivery_mismatch');
-  const priority=(tier==='clear'||sampled?0:urgent?90:error||blocked?75:failed.length?60:35)+Math.min(9,Math.max(0,flags.size-1));
+  const rank=defaults.triage.priority;
+  const base=tier==='clear'||sampled?rank.sample:urgent?rank.urgent:error||blocked?rank.execution:
+    failed.length?rank.failure:rank.other;
+  const priority=base+Math.min(rank.maxSignalBoost,Math.max(0,flags.size-1));
   const primary=causes[0];
   const assertions={};
   for(const c of failed)if(c.rule&&!c.rule.value.includes('[REDACTED]')){

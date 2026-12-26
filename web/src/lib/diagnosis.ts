@@ -22,6 +22,7 @@ export interface Contrast {
   outcome:'improved'|'regressed'|'both'|'neither'|'unverified';
 }
 export interface Analysis {
+  ratings?:{spanId:string;quoted:boolean;scored:boolean}[];
   contrasts?:Contrast[];
   impact:Impact; business:Verdict; incomplete:boolean; execution:'error'|'ok';
   checks:{id:string;label:string;dimension:string;passed:boolean|null;rule?:{kind:string;value:string};spanId:string}[];
@@ -32,8 +33,9 @@ interface Reference {
   traceId:string; position:number; trigger:Trigger; startMs:number;
   businessTaskId:string; sessionId:string; name:string;
 }
-export interface Related {session:Reference[];task:Reference[];partial:boolean}
+export interface Related {session:Reference[];task:Reference[];limit?:number;partial:boolean}
 export interface Turn {
+  startMs:number|null;
   traceId:string; position:number; trigger:Trigger; taskId:string; input:string; output:string;
   elapsedMs:number|null; impact:Impact; l1:Verdict; l2:Verdict; execution:string;
   business:Verdict; checks:number; findings:Finding[]; incomplete:boolean;
@@ -41,7 +43,7 @@ export interface Turn {
   contrasts?:{spanId:string;outcome:string;before?:string;after?:string}[];
 }
 export interface Session {
-  caseId:string; series:string; trial:number; cohort:string; topic:string; channel?:string;
+  caseId:string; series:string; trial:number; repeat:number; panelComplete:boolean; cohort:string; topic:string; channel?:string;
   origin?:'reconstructed'|'observed'; eligible:boolean; total:number;
   sessionId:string; agentVersion:string|null; focus:string; requests:Turn[]; complete:boolean;
   l1:Verdict; l2:Verdict; joint:Verdict; business:Verdict; execution:string;
@@ -99,8 +101,8 @@ export function repeated(sessions:Session[],field:'joint'|'business') {
     if (!groups.has(s.caseId)) groups.set(s.caseId,[]);
     groups.get(s.caseId)!.push(s);
   }
-  const groupsWithThree = [...groups.values()].filter(g=>g.length===3&&[1,2,3].every(i=>g.some(s=>s.trial===i)));
-  return {total:groupsWithThree.length,passed:groupsWithThree.filter(g=>g.every(s=>s[field]==='passed')).length};
+  const full = [...groups.values()].filter(g=>g.length===g[0].repeat&&g.every(s=>s.panelComplete));
+  return {total:full.length,passed:full.filter(g=>g.every(s=>s[field]==='passed')).length};
 }
 export function rate(rows:Session[], field:'business'|'l1'|'l2'='business') {
   const passed=rows.filter(s=>s[field]==='passed').length;

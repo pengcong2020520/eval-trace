@@ -1,3 +1,4 @@
+import { liveEvaluationConfig } from '../app/server/live-evaluation-config.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
@@ -201,4 +202,24 @@ test('L3 accounts for actual multi-turn revisions in each arm and rejects a subs
   baseline.report.results[0].trials[0].revisionHistory.reverse();
   await writeFile(config.baselinePath, JSON.stringify(baseline));
   assert.deepEqual(runner.preflight('L3').reasonCodes, ['LIVE_REVISION_HISTORY_MISMATCH']);
+});
+
+test('live stability runs bind the exact planned repeat count to the config digest and actual trials',async t=>{
+  const dataset=[{...cases[0],revisions:['first revision','second revision'],mustRetainAcrossRevisions:['synthetic answer']}];
+  const {config,http}=await configuration(t,syntheticHttp({multiTurn:true}),dataset);
+  const runner=createLiveEvaluationRunner({config,fetchImpl:http.fetchImpl});
+  const old=runner.preflight('L3');
+  assert.equal(liveEvaluationConfig({env:{}}).stabilityTrials,undefined);
+  config.stabilityTrials=liveEvaluationConfig({env:{APP_EVAL_STABILITY_TRIALS:'4'}}).stabilityTrials;
+  const plan=runner.preflight('L3');
+  assert.equal(plan.repeat,4);
+  assert.notEqual(plan.configDigest,old.configDigest);
+  await assert.rejects(runner.execute('L3',{expectedConfigDigest:old.configDigest}),{code:'LIVE_EVALUATION_CONFIG_CHANGED'});
+  const report=await runner.execute('L3',{expectedConfigDigest:plan.configDigest});
+  assert.equal(report.repeat,4);
+  assert.equal(report.k,4);
+  assert.equal(report.multiTurn.trials,4);
+  assert.equal(report.multiTurn.retained,4);
+  config.stabilityTrials=liveEvaluationConfig({env:{APP_EVAL_STABILITY_TRIALS:'-1'}}).stabilityTrials;
+  assert.equal(runner.preflight('L3').available,false);
 });

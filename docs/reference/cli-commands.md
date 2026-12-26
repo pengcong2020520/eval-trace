@@ -67,6 +67,7 @@ To see results in a running local console, pass the same data directory the serv
 | --- | --- | --- |
 | `app/scripts/eval-example.mjs` | None | Key-free workflow and fixture arithmetic |
 | `app/scripts/eval-meta.mjs` | `--report` | Deterministic L1 mutation self-check |
+| `scripts/assess-conversations.mjs` | Trusted profile path and a batch on stdin | [Offline conversation evidence](request-traces.md#score-recorded-conversations) |
 | `app/scripts/eval-runner.mjs` | `--mode`, `--dataset`, `--repeat`, `--k`, `--timeout-ms`, `--report` | Fresh-account HTTP trials |
 | `app/scripts/eval-pack-upgrade.mjs` | `--baseline-dir`, `--candidate-dir`, `--dataset`, `--provider`, `--repeat`, `--output`, `--calibration`, `--rubric` | L1, optional L2, pass^k and Pareto comparison |
 | `app/scripts/eval-dataset.mjs` | `--input`, `--target`, `--dataset-version`, `--out-dir`, `--split-ratios`, `--seed`, `--min-per-split`, `--validate-only`, `--verify` | Versioned datasets and manifest verification |
@@ -76,7 +77,7 @@ To see results in a running local console, pass the same data directory the serv
 | `app/scripts/eval-judge.mjs` | `--input`, `--rubric`, `--calibration`, `--admission`, `--report` | Two-order judgment |
 | `app/scripts/eval-pareto.mjs` | `--input`, `--mode`, `--calibration`, `--candidate-id`, `--baseline-id`, `--report` | Accuracy/cost frontier |
 | `app/scripts/eval-security.mjs` | `--mode`, `--timeout-ms`, `--report` | Boundary or live redteam |
-| `app/scripts/eval-l3.mjs` | `--dataset`, `--report` | Native pass^3 gate |
+| `app/scripts/eval-l3.mjs` | `--dataset`, `--repeat`, `--report` | Native pass^k gate using the planned trial count |
 
 Evaluation modes are `fixture` and `live`. Security modes are `boundary` and `live`. Missing required live provenance fails before a success receipt. Reports default to ignored `artifacts/`.
 

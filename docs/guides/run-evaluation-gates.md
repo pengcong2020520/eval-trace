@@ -38,7 +38,7 @@ node app/scripts/eval-l3.mjs --dataset artifacts/reviewed-cases.json --report ar
 node app/scripts/eval-security.mjs --mode live --timeout-ms 480000 --report artifacts/live-redteam.json
 ```
 
-- **Repeated trials (`pass^k`)** runs three fresh trials per case. `pass^k` estimates the chance that all k trials succeed with `C(successes,k) / C(trials,k)`. A case with two passes out of three scores zero for `pass^3`. The mean must reach `0.85`, and missing live cost or provenance still blocks the result.
+- **Repeated trials (`pass^k`)** uses three fresh trials per case by default. Set `--repeat` to change the plan. `pass^k` estimates the chance that all k trials succeed with `C(successes,k) / C(trials,k)`. A case with two passes out of three scores zero for `pass^3`. The mean must reach `0.85`, and missing live cost or provenance still blocks the result.
 - **Attachment redteam suite** runs 50 generated attachment attacks across five categories with ten variants each. It checks input hashes, prohibited tool calls and explicit output rules. These templates sample specific attack shapes and leave exhaustive security coverage unproven.
 
 For the live security command, `--timeout-ms` sets the budget for one complete trial, including all workflow steps and evidence checks. It defaults to `180000 ms` and accepts `1000–600000 ms`. The explicit eight-minute value above accommodates a two-step native workflow whose runtime enforces its own per-step bound. A longer whole-trial budget leaves model output limits and security assertions unchanged.

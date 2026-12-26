@@ -28,6 +28,7 @@ import {
   recordSaturationAudit,
   formatTriageItem,
   rankUnlabelledQueue,
+  DEFAULT_GREEN_AUDIT_COUNT,
   sampleGreenBaseline,
   summarizeTriage,
 } from './triage.mjs';
@@ -926,7 +927,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     if (route === 'POST /admin/triage/sample-green') {
       requireAdmin(user);
       const input = await body(req, false, MAX_BODY, true);
-      const count = input.count === undefined ? 5 : input.count;
+      const count = input.count === undefined ? DEFAULT_GREEN_AUDIT_COUNT : input.count;
       if (!Number.isSafeInteger(count) || count < 1 || count > MAX_GREEN_AUDIT_SAMPLE_COUNT) {
         fail(400, 'INVALID_REQUEST', `count must be an integer between 1 and ${MAX_GREEN_AUDIT_SAMPLE_COUNT}.`);
       }

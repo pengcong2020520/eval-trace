@@ -1,8 +1,9 @@
 import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
 import { decode, hash, json } from './contracts.mjs';
 import { message } from './badcase-analysis.mjs';
+import { completeTrials, plannedRepeat } from '../eval/stability.mjs';
 
-const select=`SELECT b.*,r.cohort,r.trial,t.agent_version,t.output_json,q.status review_status,d.verdict,
+const select=`SELECT b.*,r.cohort,r.trial,json_extract(r.result_json,'$.repeat') repeat,t.agent_version,t.output_json,q.status review_status,d.verdict,
   json_extract(d.data_json,'$.regressionId') item_id
   FROM badcase_index b JOIN traces t USING(trace_id) JOIN trace_requests r USING(trace_id) LEFT JOIN review_queue q ON b.queue_id=q.id
   LEFT JOIN review_decisions d ON d.queue_id=q.id AND d.role='primary' AND d.status='confirmed' `;
@@ -10,6 +11,8 @@ const get=(db,id)=>decode(db.prepare(select+' WHERE b.trace_id=?').get(id));
 const accepts=(rules,text)=>evaluateL1Assertions(rules,{job:{status:'completed'},replyText:text}).pass;
 const green=g=>['passed','pass'].includes(g);
 function judge(source,candidate) {
+  if(source.trial!=null&&plannedRepeat(source.repeat??undefined)!==plannedRepeat(candidate.repeat??undefined))
+    return ['unknown','plan_mismatch'];
   if(!candidate.trusted||!candidate.eligible||!source.trusted||!source.eligible)
     return ['unknown','evidence'];
   const reply=message(candidate.output);
@@ -45,14 +48,14 @@ export function readRuns(db,id) {
 }
 // Match the existing L3 panel. Single unnumbered production requests have
 // no trial contract. Never pool numbered attempts from different cohorts.
-function fullPanel(current) {
+function fullPanel(current,source) {
   const groups=new Map();
   for(const r of current) {
     if(r.trial==null)continue;
     if(!groups.has(r.cohort))groups.set(r.cohort,[]);
-    groups.get(r.cohort).push(r.trial);
+    groups.get(r.cohort).push(r);
   }
-  return [...groups.values()].every(ids=>ids.length===3&&[1,2,3].every(i=>ids.includes(i)));
+  return [...groups.values()].every(rows=>completeTrials(rows,plannedRepeat(source.repeat??undefined)));
 }
 function summarize(db,source) {
   let state=source.reviewStatus||source.state;
@@ -64,7 +67,7 @@ function summarize(db,source) {
       const current=runs.filter(r=>r.revision===runs[0].revision);
       if(current.some(r=>r.status==='failed'))state='reopened';
       else if(current.some(r=>r.status!=='passed'))state='inconclusive';
-      else state=current.length&&fullPanel(current)?'verified':'waiting';
+      else state=current.length&&fullPanel(current,source)?'verified':'waiting';
     }
   }
   db.prepare('UPDATE badcase_index SET state=? WHERE trace_id=?').run(state,source.traceId);

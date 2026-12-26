@@ -91,6 +91,7 @@ The [calibration API](evaluation-api.md) uses the three explicit server settings
 | `APP_LIVE_DATASET_FILE` | None | Human-reviewed release dataset, separate from calibration |
 | `APP_BASELINE_FILE` | None | Bound prior baseline receipt used for admission |
 | `APP_EVAL_TRIAL_TIMEOUT_MS` | `480000` | Whole live trial timeout |
+| `APP_EVAL_STABILITY_TRIALS` | `3` | Planned L3 trials per case and arm, an integer from 1 to 100. A change requires a fresh run. |
 | `EVAL_TRIAL_TIMEOUT_MS` | `180000` for `eval:compare` | Whole `eval:compare` trial timeout, including all workflow steps; accepts 1,000–3,600,000 ms |
 
 `JUDGE_BASE_URL`, `JUDGE_API_KEY`, `JUDGE_MODEL`, `JUDGE_MODEL_REVISION`, and `JUDGE_REVISION_POLICY` are accepted aliases in the calibration and comparison clients. Prefer the `EVAL_JUDGE_*` names for a single consistent deployment contract.

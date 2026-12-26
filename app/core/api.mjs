@@ -16,9 +16,10 @@ import { createEvaluators } from './evaluators.mjs';
 import { httpBatch, normalize, otlpBatch } from './telemetry.mjs';
 import { pruneTraces, storeSpans, traceDetail, traceList } from './trace-store.mjs';
 
+import defaults from '../eval/defaults.json' with { type: 'json' };
 import { initializeCases, observeCases, badcaseRoute } from './badcases.mjs';
 
-export function createCore({ db, triagePolicy={positiveSampleRate:0.1}, authenticate, body, platform, releases, rollout, jobs, provider, baseUrl, demo, liveRunner, env = process.env }) {
+export function createCore({ db, triagePolicy=defaults.triage, authenticate, body, platform, releases, rollout, jobs, provider, baseUrl, demo, liveRunner, env = process.env }) {
   const config = traceConfig(env);
   const local = createRedactor({ secrets: [env.EVAL_TRACE_INGEST_KEY, env.EVAL_JUDGE_API_KEY, env.AGENT_GATEWAY_KEY].filter(Boolean) });
   const redactor = {

@@ -384,3 +384,14 @@ test('POST /admin/annotations accepts valid assertionSpec.checks and rejects mal
   assert.equal(accepted.status, 201);
   assert.deepEqual(accepted.data.case.assertionSpec.checks, [{ id: 'has-limit', type: 'regexInclude', pattern: '500' }]);
 });
+
+test('operators can choose slice vocabulary without accepting overrides inside a submitted case', () => {
+  const slices = { tiers: ['cross-store'], caseTypes: ['pickup'] };
+  const row = { ...exampleCases[0], tier: 'cross-store', caseType: 'pickup', slices };
+  assert.throws(() => validateDataset([row]), { code: 'EVAL_DATASET_SLICE_INVALID' });
+  const [validated] = validateDataset([row], { slices });
+  assert.equal(validated.tier, row.tier);
+  assert.equal(validated.caseType, row.caseType);
+  assert.equal(Object.hasOwn(validated, 'slices'), false);
+  assert.throws(() => validateDataset([{ ...row, tier: 'simple' }], { slices }), { code: 'EVAL_DATASET_SLICE_INVALID' });
+});

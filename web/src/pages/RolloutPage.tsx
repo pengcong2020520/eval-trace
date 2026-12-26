@@ -1,3 +1,4 @@
+import defaults from '../../../app/eval/defaults.json';
 import { useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, History, RefreshCw, RotateCcw } from 'lucide-react';
 import { api, ApiError, message } from '../lib/api';
@@ -117,7 +118,7 @@ function Release({data,refresh,loading}:{data:Overview;refresh:()=>void;loading:
             {step.startedAt&&<span className="small quiet">{t('本阶段开始','Started')} · {dateTime(step.startedAt)}</span>}
           </div>
           {step.current==='shadow'&&<div className="row wrap small">
-            <b>{t('真实影子样本','Live shadow samples')} {shadow.live} / 50</b>
+            <b>{t('真实影子样本','Live shadow samples')} {shadow.live} / {defaults.shadowSamples}</b>
             <span>{t('完成','Completed')} {shadow.completed}</span>
             <span className={shadow.failed?'danger':'quiet'}>{t('失败','Failed')} {shadow.failed} {shadow.lastErrorCode}</span>
           </div>}

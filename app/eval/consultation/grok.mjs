@@ -1,10 +1,11 @@
+import service from '../../../examples/consultation/service.json' with {type:'json'};
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 const run=promisify(execFile);
 const digest=x=>createHash('sha256').update(x).digest('hex');
-export async function grok({model='grok-4.7',system,input,cwd,signal,timeout=100000}) {
-  if(!['grok-4.6','grok-4.7','grok-4.7-build-fast'].includes(model)||!cwd)throw Error('INVALID_GROK_OPTIONS');
+export async function grok({model=service.provider.model,system,input,cwd,signal,timeout=100000}) {
+  if(typeof model!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(model)||!cwd)throw Error('INVALID_GROK_OPTIONS');
   const start=performance.now();
   let result;
   try {

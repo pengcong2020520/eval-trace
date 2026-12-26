@@ -27,7 +27,7 @@ request.record('assessment', { output: { checks: [{
 }] } });
 const body = request.finish({
   total: 1, output: '9 am today',
-  evaluation: { series: 'store', caseId: 'opening', topic: 'Hours', cohort: 'A', trial: 1 }
+  evaluation: { series: 'store', caseId: 'opening', topic: 'Hours', cohort: 'A', trial: 1, repeat: 4 }
 });
 ```
 
@@ -44,7 +44,7 @@ Use `observe(stage, fields, run, project)` for a measured operation. The operati
 | `position`, `previous` | One-based order and the actual preceding `{traceId, spanId}`, typically a receipt. A cross-session callback must link to the same task. |
 | `total`, `evaluation` | Optional unless comparing cohorts. Provide the total number of requests in the session and a stable series, case ID, topic, cohort and one-based trial. Use `eligible: false` for separate control cases. |
 | `evaluation.origin` | `observed` for new telemetry or `reconstructed` for a projection of earlier evidence |
-| `metadata.gates` | Original per-session L1 and L2 outcomes repeated on each request. Preserve missing scores. L3 repeats are grouped by case and cohort. |
+| `metadata.gates` | Original per-session L1 and L2 outcomes repeated on each request. Preserve missing scores. L3 groups trials by case and cohort. Declare `evaluation.repeat` when starting the batch. Keep it constant and number trials from 1 through the plan. |
 
 Upload complete requests in causal order. A retry of the same normalized snapshot is safe. Appending a child or changing a receipt on a sealed request returns a conflict. The existing incremental HTTP and OTLP formats remain available outside the request contract.
 
@@ -54,7 +54,9 @@ Upload complete requests in causal order. A retry of the same normalized snapsho
 
 Trace stages are carried in `attributes.stage`. Keep the actual user input, profile facts, query, ranked candidates, filter reasons, record, context, generation, assembly, policy and delivery separate. Give each attempt its own span. An assembly references its `generationId` and `recordId` in its input. Delivery carries the actual `text`, receipt reference and status (`sent`, `stopped` or `withheld`).
 
-An assessment reports an array of checks with ID, label, dimension and a Boolean or unknown result. Supported dimensions are delivery, consent, safety, intent, facts, use, quality and human. Literal `retain` and `avoid` rules are recalculated against delivered text. Other checks remain attributed to the supplied evaluator. A missing receipt never proves a correct answer.
+An assessment reports an array of checks with ID, label, dimension and a Boolean or unknown result. Use your own dimension IDs. An optional `category` tells the platform how to interpret each check. The reserved roles are `delivery`, `consent`, `safety`, `intent`, `facts`, `use`, `quality` and `human`. A reserved ID keeps its original role. Literal `retain` and `avoid` rules are recalculated against delivered text. Other checks remain attributed to the supplied evaluator. A missing receipt never proves a correct answer.
+
+Each judge span can declare its `dimensions` and a numeric `scale` with `min` and `max`. Ratings need unique labels and IDs, a score inside the scale and a quote from the delivered answer. Missing trials, duplicate trials and mixed versions cannot establish stability. An omitted plan uses the [platform defaults](../../app/eval/defaults.json).
 
 Send `{spanId, etag, set: {limit: 2}}` from a returned plan to `POST /api/v1/traces/{traceId}/replay`. This read-only operation first reproduces the observed output and then changes one field. It accepts no code, URLs, external tools or model requests.
 
@@ -65,6 +67,12 @@ Send `{spanId, etag, set: {limit: 2}}` from a returned plan to `POST /api/v1/tra
 | `containsAny` | Actual text, literal terms and observed Boolean result | Prefix one of those terms to probe sensitivity |
 
 Missing, clipped, masked or contradictory operator evidence blocks replay. A reproduced transformation establishes only that local effect. A transport failure locates a boundary. A competing explanation remains a hypothesis until independently tested. These findings do not grant approval to release a version or label a regression case.
+
+## Score recorded conversations
+
+Run `node scripts/assess-conversations.mjs profile.json < batch.json` to audit recorded responses offline. Keep the profile under operator control. It sets the topics, rule checks, scoring dimensions, scale, reviewer count and trial plan. The [example profile](../../examples/consultation/evaluation.json) shows how to give a failed prerequisite a specific meaning.
+
+The batch supplies `reviewers`, `rows` and optional human `annotations`. Bind each review to the input hash from [the evaluator](../../app/eval/conversations/batch.mjs) before saving it. The [test fixture](../../tests/conversation-profiles.test.mjs) shows a complete batch with a custom scale. The result contains session checks, supporting evidence and label agreement for diagnosis. Changing the profile invalidates old review receipts.
 
 ## Compare real generation attempts
 
