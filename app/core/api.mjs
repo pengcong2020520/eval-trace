@@ -17,7 +17,7 @@ import { httpBatch, normalize, otlpBatch } from './telemetry.mjs';
 import { pruneTraces, storeSpans, traceDetail, traceList } from './trace-store.mjs';
 
 import defaults from '../eval/defaults.json' with { type: 'json' };
-import { initializeCases, observeCases, badcaseRoute } from './badcases.mjs';
+import { initializeCases, observeCases, badcaseRoute, handleDetection } from './badcases.mjs';
 
 export function createCore({ db, triagePolicy=defaults.triage, authenticate, body, platform, releases, rollout, jobs, provider, baseUrl, demo, liveRunner, env = process.env }) {
   const config = traceConfig(env);
@@ -107,6 +107,7 @@ export function createCore({ db, triagePolicy=defaults.triage, authenticate, bod
     if (url.pathname.startsWith('/api/v1/datasets') && ['admin','key'].includes(user.role)) return datasetRoute(context);
     if (url.pathname.startsWith('/api/v1/experiments') && ['admin','key'].includes(user.role)) return experiments.handle(context);
     if (user.role !== 'admin') reject(403,'ADMIN_REQUIRED');
+    if (url.pathname.startsWith('/api/v1/detection')) return handleDetection(context,evaluators,triagePolicy);
     if (url.pathname.startsWith('/api/v1/badcases')) return badcaseRoute(context);
     if (url.pathname.startsWith('/api/v1/evaluators')) return evaluators.handle(context);
     if (url.pathname.startsWith('/api/v1/rollout/')) return rolloutRoute({ ...context, releases, rollout });

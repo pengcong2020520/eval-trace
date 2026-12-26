@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { make } from './iteration-support.mjs';
 import { withJudgeFixture } from './judge-protocol.mjs';
 import { independentReview } from '../app/core/review-material.mjs';
 import { decode } from '../app/core/contracts.mjs';
@@ -112,6 +113,21 @@ test('bounded server judging binds independent labels to immutable versions and 
     assert.equal(summary.cohenKappa,1);assert.equal(summary.passed,1);
     const cleared=await admin(path+'/publish',{revision:1,calibrationId:summary.id});
     assert.equal(cleared.available,true);
+    // Remove every producer business label. Only the local protocol double
+    // knows the expected semantics, and a failed control must never qualify.
+    const doc=make('1.0.0','rejected answer');
+    doc.spans.pop();
+    await admin('/traces',doc);
+    const check='/detection/'+doc.traceId+'/judge';
+    await admin(check,{reference:'rejected control'},409);
+    assert.equal((await admin('/badcases/'+doc.traceId)).report.independent.length,0);
+    const verdict=await admin(check,{reference:'accepted control'});
+    assert.equal(verdict.passed,false);
+    assert.deepEqual(verdict.quotes,['rejected answer']);
+    assert.equal(new Set(verdict.receipts).size,2);
+    assert.equal(verdict.calibrationId,summary.id);
+    assert.ok((await admin('/badcases/'+doc.traceId)).flags.includes('escaped'));
+    assert.ok(!JSON.stringify(verdict).includes(env.EVAL_JUDGE_API_KEY));
     const gates=await admin('/experiments/gates');
     assert.equal(gates.calibration.available,true);
     assert.equal(gates.capabilities.L2.available,false);
