@@ -15,7 +15,7 @@ function run(command, args, cwd) {
 }
 try {
   for (const name of ['app','scripts','package.json','package-lock.json','README.md','README.zh-CN.md',
-    'docs','assets/readme','CONTRIBUTING.md','SECURITY.md','LICENSE']) {
+    'docs','examples/consultation','assets/readme','CONTRIBUTING.md','SECURITY.md','LICENSE']) {
     await cp(name,join(directory,name),{recursive:true});
   }
   // Ship the existing JSON Schema validator and its locked runtime closure.

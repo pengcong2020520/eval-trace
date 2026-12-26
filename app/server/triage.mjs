@@ -1,11 +1,12 @@
 import defaults from '../eval/defaults.json' with { type: 'json' };
 import { createHash, randomUUID } from 'node:crypto';
 
-export const CONTEXT_BLOAT_BYTE_THRESHOLD = 16384;
+export const CONTEXT_BLOAT_BYTE_THRESHOLD = defaults.triage.contextBloatBytes;
 export const HIGH_EDIT_DISTANCE_THRESHOLD = defaults.triage.editDistanceThreshold;
-export const DEFAULT_SATURATION_MIN_BASE = 30;
-export const DEFAULT_SATURATION_WINDOW_SIZE = 18;
-export const MAX_GREEN_AUDIT_SAMPLE_COUNT = 20;
+export const DEFAULT_SATURATION_MIN_BASE = defaults.triage.saturation.minBase;
+export const DEFAULT_SATURATION_WINDOW_SIZE = defaults.triage.saturation.windowSize;
+export const MAX_GREEN_AUDIT_SAMPLE_COUNT = defaults.triage.audit.max;
+export const DEFAULT_GREEN_AUDIT_COUNT = defaults.triage.audit.count;
 
 export const KNOWN_L1_ERROR_CODES = new Set([
   'REPLAY_TAPE_MISSING',
@@ -56,24 +57,8 @@ export const KNOWN_L1_ERROR_CODES = new Set([
   'RUNTIME_FAILED',
 ]);
 
-const SIGNAL_WEIGHTS = {
-  'handoff-acknowledged': 3,
-  'stopped-status-consistent': 3,
-  cross_judge_disagreement: 2,
-  judge_disagreement: 2,
-  diagnostic_unavailable: 1,
-  explicit_negative_feedback: 3.0,
-  high_edit_distance: 2.5,
-  user_cancelled: 2.0,
-  revise_gte_2: 2.0,
-  high_revision_count: 2.0,
-  task_failed: 3.0,
-  task_unconfirmed: 3.0,
-  stratified_positive_sample: 0.5,
-  length_truncated: 1.8,
-  context_bloat: 1.5,
-  green_baseline_audit: 0.5,
-};
+const ranking = defaults.triage.ranking;
+const SIGNAL_WEIGHTS = ranking.signals;
 
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
@@ -246,13 +231,14 @@ export function rankUnlabelledQueue(items = []) {
   });
 
   const scored = prepared.map(({ item, reasons, signature }) => {
-    const signalWeight = reasons.reduce((sum, reason) => sum + (SIGNAL_WEIGHTS[reason] ?? 1.5), 0);
-    const multiSignalBonus = reasons.length > 1 ? (reasons.length - 1) * 2.0 : 0;
+    const signalWeight = reasons.reduce((sum, reason) => sum +
+      (Object.hasOwn(SIGNAL_WEIGHTS, reason) ? SIGNAL_WEIGHTS[reason] : ranking.defaultSignal), 0);
+    const multiSignalBonus = reasons.length > 1 ? (reasons.length - 1) * ranking.additionalSignal : 0;
     const sigFreq = signatureCounts.get(signature) || 1;
     const rarestReasonFreq = reasons.length
       ? Math.min(...reasons.map((reason) => reasonCounts.get(reason) || 1))
       : sigFreq;
-    const noveltyBonus = 1.5 / Math.sqrt(sigFreq) + 1.0 / Math.sqrt(rarestReasonFreq);
+    const noveltyBonus = ranking.signatureNovelty / Math.sqrt(sigFreq) + ranking.rareSignal / Math.sqrt(rarestReasonFreq);
 
     let uncertainty = 0;
     if (typeof item.uncertainty === 'number' && Number.isFinite(item.uncertainty)) {
@@ -264,7 +250,7 @@ export function rankUnlabelledQueue(items = []) {
       const clamped = Math.max(0, Math.min(1, item.judgeProbability));
       uncertainty = 1 - Math.abs(2 * clamped - 1);
     }
-    const uncertaintyBonus = uncertainty * 3.0;
+    const uncertaintyBonus = uncertainty * ranking.uncertainty;
     const priorityScore = Math.round((signalWeight + multiSignalBonus + noveltyBonus + uncertaintyBonus) * 10000) / 10000;
 
     return {
@@ -342,7 +328,7 @@ export function checkTheoreticalSaturation(
 }
 
 /** Deterministically select up to `count` clean candidates using a seeded SHA-256 order. */
-export function selectGreenAuditSample(candidates = [], { count = 5, seed = 0 } = {}) {
+export function selectGreenAuditSample(candidates = [], { count = DEFAULT_GREEN_AUDIT_COUNT, seed = 0 } = {}) {
   if (!Array.isArray(candidates) || count <= 0) return [];
   const seedKey = String(seed);
   return [...candidates]
@@ -572,7 +558,7 @@ export function sampleCompletedTask(db, task, policy) {
  * Tier 3 Anti-Goodhart green baseline audit: deterministically sample clean,
  * completed, zero-error, unqueued tasks into `triage` with `weekly_green_audit`.
  */
-export function sampleGreenBaseline(db, { count = 5, seed = 0, now = Date.now() } = {}) {
+export function sampleGreenBaseline(db, { count = DEFAULT_GREEN_AUDIT_COUNT, seed = 0, now = Date.now() } = {}) {
   const seedKey = String(seed);
   const candidates = cleanCandidates(db, { seedKey });
   const selected = selectGreenAuditSample(candidates, { count, seed: seedKey });

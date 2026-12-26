@@ -194,6 +194,7 @@ test('a declared panel size governs diagnostics and regression without relying o
   assert.equal((await admin('/diagnostics')).sessions.every(s=>!s.panelComplete),true);
   assert.equal((await admin(detail)).state,'waiting');
   await send(1,4,'violet',409);
+  await send(3,undefined,'violet',409);
   await send(1,2);
   const violet=(await admin('/diagnostics')).sessions.filter(s=>s.cohort==='violet');
   assert.equal(violet.length,2);

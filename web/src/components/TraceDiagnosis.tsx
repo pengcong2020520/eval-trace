@@ -253,7 +253,7 @@ export default function TraceDiagnosis({trace,select}:{trace:Trace;select:Select
         title={r.traceId} aria-current={trace.traceId===r.traceId?'step':undefined}>
         {r.sessionId===trace.sessionId?'#'+r.position:t('关联任务','Linked task')} {r.trigger?label(r.trigger,t):r.name}
       </a>)}
-      {related?.partial&&<span>{t('仅展示前 500 条','First 500 only')}</span>}
+      {related?.partial&&<span>{related.limit ? t(`每组最多展示 ${related.limit} 条`,`Up to ${related.limit} per group`) : t('仅展示部分记录','Partial results')}</span>}
     </div>}
     <details className={styles.block}>
       <summary>{t('会话、任务与节点 ID','Session, task and span IDs')}</summary>

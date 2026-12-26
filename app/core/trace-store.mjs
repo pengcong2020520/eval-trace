@@ -1,3 +1,4 @@
+import defaults from '../eval/defaults.json' with { type: 'json' };
 import { decode, hash, json, paging, parse, reject, requireValue } from './contracts.mjs';
 import { prepareRequest } from './request-store.mjs';
 import { normalize } from './telemetry.mjs';
@@ -82,7 +83,7 @@ export function storeSpans(db, records, { ownerId, source, provenance, now = Dat
         meta.queueWaitMs ?? previous.queue_wait_ms,
         savedRoot?.ttft_ms ?? (a.first_token_at==null ? null : a.first_token_at-a.started),
         a.input_tokens, a.cached_input_tokens, a.output_tokens, a.reasoning_tokens, a.currencies > 1 ? null : a.cost_amount,
-        a.currencies === 1 ? a.currency : null, a.currencies === 1 ? a.pricing : null, a.n, Number(a.bytes > 16384), a.clipped, traceId);
+        a.currencies === 1 ? a.currency : null, a.currencies === 1 ? a.pricing : null, a.n, Number(a.bytes > defaults.triage.contextBloatBytes), a.clipped, traceId);
     sealed?.save();
   }
   return { traceIds: [...groups.keys()], received: records.length };

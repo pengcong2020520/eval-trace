@@ -1,3 +1,4 @@
+import { liveEvaluationConfig } from '../app/server/live-evaluation-config.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
@@ -208,7 +209,8 @@ test('live stability runs bind the exact planned repeat count to the config dige
   const {config,http}=await configuration(t,syntheticHttp({multiTurn:true}),dataset);
   const runner=createLiveEvaluationRunner({config,fetchImpl:http.fetchImpl});
   const old=runner.preflight('L3');
-  config.stabilityTrials=4;
+  assert.equal(liveEvaluationConfig({env:{}}).stabilityTrials,undefined);
+  config.stabilityTrials=liveEvaluationConfig({env:{APP_EVAL_STABILITY_TRIALS:'4'}}).stabilityTrials;
   const plan=runner.preflight('L3');
   assert.equal(plan.repeat,4);
   assert.notEqual(plan.configDigest,old.configDigest);
@@ -218,6 +220,6 @@ test('live stability runs bind the exact planned repeat count to the config dige
   assert.equal(report.k,4);
   assert.equal(report.multiTurn.trials,4);
   assert.equal(report.multiTurn.retained,4);
-  config.stabilityTrials=-1;
+  config.stabilityTrials=liveEvaluationConfig({env:{APP_EVAL_STABILITY_TRIALS:'-1'}}).stabilityTrials;
   assert.equal(runner.preflight('L3').available,false);
 });

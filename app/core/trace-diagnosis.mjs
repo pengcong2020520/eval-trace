@@ -1,3 +1,4 @@
+import { assessmentLimit, compatibleCategory } from './check-dimensions.mjs';
 import { isObject, requireValue } from './contracts.mjs';
 import { replayPlan, replaySpan } from './trace-replay.mjs';
 import { contrastEvidence } from './trace-contrasts.mjs';
@@ -8,21 +9,17 @@ const contains = (v, phrase) => Boolean(phrase) && text(v).includes(phrase);
 const distinct = ids => [...new Set(ids.filter(Boolean))];
 const ref = spans => distinct(spans.map(s => s?.spanId));
 const known = s => s && !s.truncated && s.status !== 'ERROR';
-// Dimension names belong to the producer. Only a semantic role opts a
-// custom dimension into specialized diagnosis and escalation rules.
-const semanticRoles = new Set(['delivery','consent','safety','intent','facts','use','quality','human']);
 
 function readChecks(spans) {
   const checks = [];
   for (const s of spans.filter(node => stage(node) === 'assessment' && known(node))) {
     const rows = s.output?.checks;
-    requireValue(Array.isArray(rows) && rows.length <= 64,'INVALID_ASSESSMENT');
+    requireValue(Array.isArray(rows) && rows.length <= assessmentLimit,'INVALID_ASSESSMENT');
     for (const row of rows) {
       requireValue(isObject(row) && typeof row.id === 'string' && row.id.length > 0 && row.id.length <= 96 &&
         typeof row.label === 'string' && row.label.length <= 512 && typeof row.dimension==='string' &&
         row.dimension.trim().length>0 && row.dimension.length<=96 &&
-        (row.category===undefined || semanticRoles.has(row.category)) &&
-        (!semanticRoles.has(row.dimension) || row.category===undefined || row.category===row.dimension) &&
+        compatibleCategory(row.dimension,row.category) &&
         [true,false,null].includes(row.passed) && checks.length < 128, 'INVALID_ASSESSMENT');
       const rule = row.rule;
       let passed = row.passed;

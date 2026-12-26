@@ -12,6 +12,7 @@ export function liveEvaluationConfig({ env = process.env, catalogue = null } = {
     calibrationPath: env.APP_CALIBRATION_FILE, rubricPath: env.APP_RUBRIC_FILE,
     datasetPath: env.APP_LIVE_DATASET_FILE, baselinePath: env.APP_BASELINE_FILE,
     timeoutMs: Number(env.APP_EVAL_TRIAL_TIMEOUT_MS || 480000),
+    stabilityTrials: env.APP_EVAL_STABILITY_TRIALS === undefined ? undefined : Number(env.APP_EVAL_STABILITY_TRIALS),
     baselineVariant: env.EVAL_BASELINE_VARIANT || catalogue?.stable,
     candidateVariant: env.EVAL_CANDIDATE_VARIANT || catalogue?.candidate,
   };

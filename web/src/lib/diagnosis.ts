@@ -33,7 +33,7 @@ interface Reference {
   traceId:string; position:number; trigger:Trigger; startMs:number;
   businessTaskId:string; sessionId:string; name:string;
 }
-export interface Related {session:Reference[];task:Reference[];partial:boolean}
+export interface Related {session:Reference[];task:Reference[];limit?:number;partial:boolean}
 export interface Turn {
   startMs:number|null;
   traceId:string; position:number; trigger:Trigger; taskId:string; input:string; output:string;
