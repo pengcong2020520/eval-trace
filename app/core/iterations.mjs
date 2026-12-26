@@ -92,7 +92,7 @@ export function issueRepairs(db,rows){
     for(const t of current.job.output.trials){
       const {operator,component,field,from,to}=t.patch;
       changes.add(hash(json([trace.agentId,trace.agentHash,trace.agentVersion,trace.series,trace.cohort,
-        trace.metadata.requestTrace.evaluation?.channel,trace.position,operator,component,field,from,to])));
+        trace.metadata.requestTrace.evaluation?.channel,trace.position,operator,component,field,from,to,t.patch.fixedSetting])));
       for(const r of t.rows){
         if(r.before===false&&r.after===true){
           recovered.add(r.traceId);

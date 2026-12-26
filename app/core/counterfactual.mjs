@@ -149,12 +149,13 @@ export function importedStudies(study) {
   const {path,analysis}=study;
   return analysis.contrasts.map(c=>{
     const bound=c.writerId===path.writer?.spanId&&path.delivered;
-    const valid=bound&&c.outcome!=='unverified';
+    const comparable=bound&&!!c.reported;
+    const valid=comparable&&c.outcome!=='unverified'&&c.before?.text===message(path.writer.output);
     const overlap=analysis.checks.filter(k=>k.passed===false&&c.criteria?.includes(k.id)).map(k=>k.id);
     return {kind:'paired_generation',admission:'diagnostic_only',externalCalls:0,spanId:c.spanId,
-      field:c.field,writerId:c.writerId,status:valid?c.outcome:'unverified',
+      field:c.field,writerId:c.writerId,reported:c.reported,status:valid?c.outcome:'unverified',
       reason:!valid?c.reason??'missing_link':undefined,criteria:c.criteria,overlap,
-      before:valid?c.before:undefined,after:valid?c.after:undefined,
+      before:comparable?c.before:undefined,after:comparable?c.after:undefined,
       baselineMatches:!!(valid&&c.before?.text===message(path.writer.output))};
   });
 }

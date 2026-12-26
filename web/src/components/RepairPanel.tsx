@@ -10,8 +10,9 @@ import styles from './BadCases.module.css';
 
 type Score={passed:number;failed:number;unknown:number;total:number};
 type Member={traceId:string;role:string;caseId?:string;trial?:number;before:boolean|null;after:boolean|null;
-  variant?:string;reason?:string;concerns?:string[];regressions?:string[];fixed?:string[]};
+  controlState?:string;variant?:string;reason?:string;concerns?:string[];regressions?:string[];fixed?:string[]};
 export type Trial={id:string;status:string;patch:{operator:string;field:string;spanId:string;from:string|number;to:string|number};
+  preference?:string;controlAudit:{total:number;unchanged:number;unverified:number;duplicate:number;exposed:number};
   blockers:string[];before:Score;after:Score;controls:number;omitted:number;fixed:number;regressed:number;rows:Member[]};
 type Batch={available:boolean;approved:boolean;stale:boolean;binding:string;history:number;trials?:Trial[];
   request?:{reason:string;stage?:string;spanId?:string};automatic:boolean};
@@ -22,6 +23,11 @@ const messages:Record<string,[string,string]>={
   no_transform:['缺少可验证的变更节点，需补充处理步骤和输入输出。','Supply a reproducible transform and its inputs and outputs.'],
   no_rule:['缺少可执行断言。请在盲审中标注错误、预期和修正。','A reviewer must supply a testable expectation and correction.'],
   needs_review:['还有待确认的异常','Unconfirmed failures'],unsettled_review:['评审未结束','Review unfinished'],
+  preference_unresolved:['盲评暂未支持候选答复','Blind review has not favored the variant'],
+  variant:['两人均倾向候选答复','Both preferred the variant'],delivered:['两人均倾向原答复','Both preferred the original'],
+  tie:['两人均认为相当','Both voted tie'],split:['两人评审结论不同','Reviewers disagree'],pending:['等待双人盲评确认','Awaiting two independent reviews'],
+  duplicate:['重复输入','Duplicate input'],exposed:['答复发生变化','Changed reply'],unchanged:['答复未变','Unchanged reply'],
+  unverified:['证据不足或检查不可比','Insufficient or incompatible evidence'],
   needs_control:['缺少独立正常对照','Missing independent control'],regression:['新增失败','New failure'],
   not_fixed:['未复现失败变通过','Red to green not proven'],different_answer:['与人工修正不同，仍需独立复评','Variant differs from the reviewed correction'],
   remaining_failures:['同类样本仍有失败','Remaining failures'],different_transform:['步骤或参数不一致','Transform differs'],
@@ -35,7 +41,7 @@ const messages:Record<string,[string,string]>={
 };
 const label=(k:string,t:Translate)=>Object.hasOwn(messages,k)?t(...messages[k]):name(k,t);
 
-function Comparison({trial:r,trace:c}:{trial:Trial;trace:Case}){
+function Comparison({trial:r,trace:c,request,busy}:{trial:Trial;trace:Case;request:()=>void;busy:boolean}){
   const {t}=useLang(),{update}=useQueryState();
   const patch=r.patch;
   const show=(b:boolean|null)=>b===null?t('未定','Unknown'):b?t('通过','Pass'):t('失败','Fail');
@@ -44,11 +50,15 @@ function Comparison({trial:r,trace:c}:{trial:Trial;trace:Case}){
     <div className="actions">
       <Badge tone={r.status==='regressed'?'bad':r.status==='ready_for_review'?'info':'warn'}>{label(r.status,t)}</Badge>
       <button className="link" onClick={()=>go('traces',{trace:c.traceId,span:patch.spanId})}>
-        {name(patch.operator,t)}　{name(String(patch.from),t)} → {name(String(patch.to),t)}</button>
+        {patch.field==='limit'&&patch.operator==='select'?t('选择上限','Selection limit'):name(patch.operator,t)}　{name(String(patch.from),t)} → {name(String(patch.to),t)}</button>
     </div>
     <div className={styles.compare}><div><b>{t('原规则通过数','Before · rule passes')}</b><p>{score(r.before)}</p></div>
       <div><b>{t('实验规则通过数','After · rule passes')}</b><p>{score(r.after)}</p></div></div>
     <span>{t('有效正常对照','Eligible controls')} {r.controls}　{t('失败转通过','Fixed locally')} {r.fixed}　{t('出现新增失败','Regressions')} {r.regressed}</span>
+    <small>{t('同组正常记录','Normal records')} {r.controlAudit.total} · {label('unchanged',t)} {r.controlAudit.unchanged} · {label('duplicate',t)} {r.controlAudit.duplicate} · {label('unverified',t)} {r.controlAudit.unverified}</small>
+    {r.preference==='available'?<div><button className="button" disabled={busy} onClick={request}>
+      {t('发起候选答复双人盲评','Request blind comparison')}</button></div>:
+      r.preference&&<p role="status">{label(r.preference,t)} · {t('只比较答复，仍须通过回归与发布检查。','Preference only. Regression and release checks still apply.')}</p>}
     {!!r.blockers.length&&<span>{r.blockers.map(k=>label(k,t)).join(' · ')}</span>}
     <details><summary>{t('核对答复与每条结果','Compare answers and inspect rows')}</summary>
       {r.rows[0]?.variant&&<div className={styles.compare}>
@@ -60,6 +70,7 @@ function Comparison({trial:r,trace:c}:{trial:Trial;trace:Case}){
             {label(m.role,t)} · {m.caseId||m.traceId} {m.trial&&'#'+m.trial}</button>
           <span>{show(m.before)} → {show(m.after)}</span>
         </div>
+        {m.controlState&&<small>{label(m.controlState,t)}</small>}
         {m.reason&&<span>{label(m.reason,t)}</span>}
         {!!m.concerns?.length&&<small>{m.concerns.map(k=>label(k,t)).join(' · ')}</small>}
         {!!m.fixed?.length&&<small>{t('恢复','Recovered')} · {m.fixed.join(', ')}</small>}
@@ -76,9 +87,9 @@ export function RepairPanel({trace:c,refresh:reload}:{trace:Case;refresh:()=>voi
   const path='/api/v1/repairs/'+encodeURIComponent(c.traceId);
   const {data:b,error,retry}=useAbortableFetch<Batch>(c.active||c.report.business==='failed'?path:null);
   if(!error&&!b?.available&&!b?.request)return null;
-  async function refresh(){
+  async function refresh(compare?:string){
     setBusy(true);
-    try{await api(path,{body:{binding:b?.binding}});reload();}
+    try{await api(path,{body:{binding:b?.binding,compare}});reload();}
     catch(e){toast({text:message(e,t),error:true});}
     finally{retry();setBusy(false);}
   }
@@ -92,7 +103,7 @@ export function RepairPanel({trace:c,refresh:reload}:{trace:Case;refresh:()=>voi
       <p>{b.approved?t('已关联双人确认的回归用例。','Linked to a double-reviewed regression.'):
         t('只作预检，未写入正式回归集。','Preview only. No approved case added.')}
         {t('同版本、同批次、同题型与渠道，按相同轮次的请求计算。未定项计入分母。','Same build, cohort, topic, channel and turn. Unknown requests stay in the denominator.')}</p>
-      {b.trials.map(trial=><Comparison key={trial.id} trial={trial} trace={c}/>)}
+      {b.trials.map(trial=><Comparison key={trial.id} trial={trial} trace={c} busy={busy} request={()=>void refresh(trial.id)}/>)}
       <small>{b.automatic?t('自动调度','Automatically scheduled'):t('手动复测','Manual retest')} · {t('只统计离线规则。未调用模型或改变上线配置。','Offline rules only. No model call or rollout change.')}</small>
     </>}
   </section>;

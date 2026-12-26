@@ -51,9 +51,14 @@ export function autoStudy(db,id) {
   db.prepare('INSERT OR REPLACE INTO study_inputs VALUES(?,?)').run(id,s.binding);
 }
 export function studyResults(db,study) {
+  // Recheck older imports against the sealed spans instead of trusting cached outcomes.
+  const pairs=new Map(importedStudies(study).map(r=>[r.spanId,r]));
   return db.prepare('SELECT * FROM cause_studies WHERE trace_id=? AND binding=? ORDER BY created_ms,id')
     .all(study.trace.traceId,study.binding).map(row=>({id:row.id,createdMs:row.created_ms,automatic:row.actor==='system',
-      ...JSON.parse(row.result_json)}));
+      ...JSON.parse(row.result_json)})).map(r=>{
+        if(r.kind!=='paired_generation')return r;
+        return {...r,...(pairs.get(r.spanId)??{status:'unverified',reason:'missing_link',baselineMatches:false})};
+      });
 }
 
 export function studies(db,id) {

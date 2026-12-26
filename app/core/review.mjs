@@ -75,6 +75,7 @@ function promote(db,row,material,fields,id,verified) {
 }
 
 function scoreDecision(db,id,row,material,verdict,role,now) {
+  if(material.repairPair)return; // An unsent comparison never scores a production trace.
   const score=db.prepare(`INSERT INTO scores(id,target_type,target_id,trace_id,name,value,label,evidence_json,source,created_ms)
     VALUES(?,'trace',?,?,?,?,?,?,'human',?)`);
   if (row.kind==='single') {

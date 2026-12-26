@@ -44,8 +44,17 @@ function readPair(probe,steps,receipts) {
   const before=outcome(output.control,original),after=outcome(output.variant,altered);
   if (!before||!after) return failed('unmatched_pair');
   const from=before.status==='passed',to=after.status==='passed';
+  const reported=from?(to?'both':'regressed'):to?'improved':'neither';
+  const sent=steps.findLast(s=>stage(s)==='delivery');
+  const assembly=steps.findLast(s=>stage(s)==='assemble'&&s.attributes.sequence<sent?.attributes.sequence);
+  const bound=known(sent)&&known(assembly)&&sent.output?.status==='sent'&&
+    assembly.input?.generationId===writer.spanId&&assembly.attributes.sequence>writer.attributes.sequence&&
+    (!sent.input?.assemblyId||sent.input.assemblyId===assembly.spanId)&&
+    text(assembly.output?.text,32768)&&sent.output.text===assembly.output.text;
+  const exact=text(before.text,4096)&&before.text===writer.output?.text;
+  const reason=!bound?'missing_link':!exact?'baseline_mismatch':undefined;
   return {...base,writerId:writer.spanId,field,original:request[field],replacement,criteria,before,after,
-    outcome:from?(to?'both':'regressed'):to?'improved':'neither'};
+    reported,reason,outcome:reason?'unverified':reported};
 }
 export function contrastEvidence(steps) {
   const probes=steps.filter(s=>stage(s)==='contrast' && s.attributes.operator==='paired_generation');

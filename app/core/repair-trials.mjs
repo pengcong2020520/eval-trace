@@ -1,7 +1,7 @@
 import {hash,json} from './contracts.mjs';
 import {message} from './badcase-analysis.mjs';
 import {intervene,scoreText} from './counterfactual.mjs';
-import {replayPlan} from './trace-replay.mjs';
+import {fixedSetting,replayPlan} from './trace-replay.mjs';
 
 // Templates change a verified transform, never the oracle, the answer or
 // the user's text. A plan can be applied only to the same role and setting.
@@ -27,7 +27,18 @@ export function candidates(source){
       const needed=Math.max(p.suggested,...distances);
       if(needed>p.suggested)changes.add(needed);
     }
-    for(const value of changes)plans.push({spanId:p.spanId,operator,component,field:p.field,from:p.original,to:value});
+    const propose=(field,to)=>plans.push({spanId:p.spanId,operator,component,field,
+      from:node.input[field],to,fixedSetting:fixedSetting(node,field)});
+    for(const value of changes)propose(p.field,value);
+    if(operator==='select'){
+      // Keep deduplication fixed. Find the smallest larger window admitting
+      // a new eligible item, without consulting the expected answer.
+      const {limit,items,existing,deduplicate}=node.input;
+      const next=deduplicate==='first'?limit+1:items.findIndex((x,i)=>i>=limit&&!existing.includes(x.key))+1;
+      if(next>limit&&next<=items.length&&
+        (deduplicate==='last'||items.filter(i=>!existing.includes(i.key)).length>=next))
+        propose('limit',next);
+    }
   }
   return plans;
 }
@@ -37,12 +48,13 @@ function execute(study,patch){
   if(!study.trace.trusted||!study.path.delivered)return {reason:'missing_evidence'};
   if(!node||node.attributes.operator!==patch.operator||fieldOf(node)!==patch.component)return {reason:'different_transform'};
   const p=replayPlan(node);
-  if(!p||node.input?.[patch.field]!==patch.from)return {reason:'different_transform'};
+  if(!p||node.input?.[patch.field]!==patch.from||fixedSetting(node,patch.field)!==patch.fixedSetting)return {reason:'different_transform'};
   if(p.reason==='nothing_dropped'&&patch.to>patch.from)return {same:true};
   if(p.reason)return {reason:p.reason};
   // A larger window than the entire record is equivalent to retaining it all.
-  const value=patch.operator==='tail'?Math.min(patch.to,node.input.items.length):patch.to;
-  const result=intervene(study,{spanId:node.spanId,etag:p.etag,set:{[p.field]:value}});
+  if(patch.field==='limit'&&node.input.items.length<=patch.from)return {same:true};
+  const value=patch.field==='limit'?Math.min(patch.to,node.input.items.length):patch.to;
+  const result=intervene(study,{spanId:node.spanId,etag:p.etag,set:{[patch.field]:value}});
   if(result.reason)return {reason:result.reason};
   if(result.status==='unchanged')return {same:true};
   return result;
@@ -98,13 +110,27 @@ export function comparePatch(batch,patch,binding,total,approved){
     if(r.regressions?.length)blockers.add('regression');
     if(r.after===false&&r.role!=='source')blockers.add('remaining_failures');
   }
-  const controls=new Set(rows.filter(r=>r.role==='control'&&r.before===true&&r.input&&r.input!==target.input&&!r.concerns?.length)
-    .map(r=>r.input)).size;
+  const counts={total:0,unchanged:0,unverified:0,duplicate:0,exposed:0};
+  const seen=new Set([target.input]);
+  const contract=item=>json([item.study.trace.metadata.requestTrace.evaluation?.rubricDigest,
+    item.study.analysis.checks.map(c=>[c.id,c.dimension]),item.study.path.steps
+      .filter(s=>s.attributes.stage==='assessment').map(s=>s.attributes.version)]);
+  const required=contract(assessed[0]);
+  for(const [i,r] of rows.entries()){
+    if(r.role!=='control')continue;
+    counts.total++;
+    const rejected=r.before!==true||!r.input||r.concerns?.length||!target.input||
+      contract(assessed[i])!==required;
+    r.controlState=rejected?'unverified':seen.has(r.input)?'duplicate':!r.changed?'unchanged':'exposed';
+    counts[r.controlState]++;
+    if(r.controlState==='exposed')seen.add(r.input);
+  }
+  const controls=counts.exposed;
   if(!controls)blockers.add('needs_control');
   const stats=key=>({passed:count(rows,r=>r[key]===true),failed:count(rows,r=>r[key]===false),
     unknown:count(rows,r=>r[key]==null)+omitted,total});
   const status=blockers.has('regression')?'regressed':!approved?'preview':
     blockers.size?'blocked':'ready_for_review';
-  return {id,patch,status,blockers:[...blockers],controls,omitted,before:stats('before'),after:stats('after'),
+  return {id,patch,status,blockers:[...blockers],controls,controlAudit:counts,omitted,before:stats('before'),after:stats('after'),
     fixed:count(rows,r=>r.before===false&&r.after===true),regressed:count(rows,r=>!!r.regressions?.length),rows};
 }

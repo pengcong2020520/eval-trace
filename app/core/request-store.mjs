@@ -1,11 +1,13 @@
 import {validateLineage} from '../observability/lineage.mjs';
 import { decode, hash, isObject, json, parse, reject, requireValue } from './contracts.mjs';
 import { diagnoseRequest } from './trace-diagnosis.mjs';
-import { generationKey, linkRepeatedInputs } from './trace-contrasts.mjs';
+import { contrastEvidence, generationKey, linkRepeatedInputs } from './trace-contrasts.mjs';
 import { completeTrials, plannedRepeat, validRepeat } from '../eval/stability.mjs';
 import defaults from '../eval/defaults.json' with { type: 'json' };
 
 const { relatedLimit, investigationLimit } = defaults.traces;
+const summaries=contrasts=>contrasts.map(({spanId,outcome,before,after})=>({
+  spanId,outcome,before:before?.status,after:after?.status,baselineChecked:true}));
 
 // Secondary index for sealed requests only. Ordinary incremental OTLP batches
 // keep their existing upsert semantics. Removing a trace removes its index.
@@ -106,7 +108,7 @@ export function prepareRequest(db, batch, {ownerId,source}, count) {
   const result = { repeat, declaredRepeat, business:diagnosis.business, impact:diagnosis.impact, execution:diagnosis.execution,
     incomplete:diagnosis.incomplete, checks:diagnosis.checks.length,
     generation:generationKey(steps),
-    contrasts:diagnosis.contrasts.map(({spanId,outcome,before,after})=>({spanId,outcome,before:before?.status,after:after?.status})),
+    contrasts:summaries(diagnosis.contrasts),
     findings:diagnosis.findings.map(({code,level,kind,spanId})=>({code,level,kind,spanId})) };
   return { save() {
     db.prepare('INSERT INTO trace_requests VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
@@ -164,7 +166,11 @@ export function investigation(db,user,params) {
   // A partial sample cannot become the denominator of a comparison.
   if (rows.length > investigationLimit) reject(413,'INVESTIGATION_TOO_LARGE');
   const grouped = new Map();
+  const spans=db.prepare('SELECT * FROM spans WHERE trace_id=? ORDER BY rowid');
   for (const r of rows) {
+    const result=parse(r.result_json);
+    if(result.contrasts?.some(c=>!c.baselineChecked))
+      result.contrasts=summaries(contrastEvidence(spans.all(r.trace_id).map(decode)));
     const m = parse(r.metadata_json);
     const {evaluation:ev,total} = m.requestTrace;
     if (!grouped.has(r.session_id)) grouped.set(r.session_id,{
@@ -175,7 +181,7 @@ export function investigation(db,user,params) {
     const trace = grouped.get(r.session_id);
     trace.requests.push({ traceId:r.trace_id, position:r.position, taskId:r.business_task_id, trigger:r.trigger,
       input:r.input_preview, output:r.output_preview, startMs:r.start_ms, elapsedMs:r.elapsed_ms,
-      l1:gate(m,'L1'), l2:gate(m,'L2'), ...parse(r.result_json) });
+      l1:gate(m,'L1'), l2:gate(m,'L2'), ...result });
   }
   const sessions = [...grouped.values()];
   for (const s of sessions) {

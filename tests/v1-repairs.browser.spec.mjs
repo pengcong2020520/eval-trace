@@ -15,6 +15,9 @@ test('a control regression blocks a patch and the review supports a reference wi
   await expect(panel.getByText('Proposed reply · unsent')).toBeVisible();
   await expect(panel.getByText('Pass → Fail',{exact:true})).toBeVisible();
   await fits(page);
+  await button(panel,'Request blind comparison').click();
+  await expect(panel.getByRole('status').filter({hasText:'Awaiting two independent reviews'})).toBeVisible();
+  await fits(page);
   await button(page,'Review case').click();
   await expect(page.getByText('Regression caught',{exact:true})).toHaveCount(0);
   await button(page,'Fail').click();

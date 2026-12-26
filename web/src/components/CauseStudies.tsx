@@ -14,7 +14,7 @@ type Answer={text?:string;status?:string;checks?:{id:string;label?:string;passed
 interface Result {
   id:string;automatic:boolean;kind:string;spanId:string;operator?:string;field?:string;original?:Value;value?:Value;
   status:string;reason?:string;before?:Answer;after?:Answer;fixed?:string[];regressions?:string[];pending?:string[];
-  skipped?:string[];frozenWriter?:boolean;baselineMatches?:boolean;overlap?:string[];
+  reported?:string;skipped?:string[];frozenWriter?:boolean;baselineMatches?:boolean;overlap?:string[];
   steps?:{spanId:string;stage:string;changed:boolean}[];added?:string[];removed?:string[];
 }
 interface Studies {binding:string;plans:Plan[];results:Result[]}
@@ -41,6 +41,7 @@ function Decision({r,traceId}:{r:Result;traceId:string}){
       {' · '}{r.operator?display(r.operator,t):r.field}
       {r.value!=null&&r.field!=='prefix'&&' '+name(String(r.original),t)+' → '+name(String(r.value),t)}</summary>
     {r.reason&&<p>{display(r.reason,t)}</p>}
+    {paired&&r.reported&&r.status==='unverified'&&<p>{t('原实验上报','Reported by the experiment')} · {display(r.reported,t)}</p>}
     {paired&&<p>{r.baselineMatches?t('对照文本与原生成一致','Control matches the original generation'):
       t('未复现原生成，不能据此确认根因。','Original generation not reproduced. Cause remains open.')}</p>}
     {r.frozenWriter&&<p>{t('保留原生成内容，只重算本地拼接。','The generated text was held fixed during assembly.')}</p>}
