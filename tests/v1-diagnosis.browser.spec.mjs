@@ -118,6 +118,8 @@ test('triage opens a replayable finding and the exact blind item on both layouts
   const {trace,span}=await upload(client,randomUUID(),'baseline',1);
   const item=await client('badcases/'+trace);
   await signIn(page,'/review?tab=badcases&id='+trace);
+  await expect(page.getByText('What the gates detected')).toBeVisible();
+  await expect(page.getByRole('button',{name:/First observed divergence/})).toBeVisible();
   await expect(page.locator('article strong').filter({hasText:'Local replay · Record limit 1 → 2'})).toBeVisible();
   await expect(page.locator('article').getByText('Record limit dropped a known fact')).toBeVisible();
   await fits(page);

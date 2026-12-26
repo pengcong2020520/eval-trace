@@ -13,6 +13,7 @@ interface Cause {
   votes?:{spanId:string;score:number;quote?:string;reason?:string}[];
 }
 export interface Case extends Row {
+  diagnosis:import('../components/CauseEvidence').Explanation;
   messages:{role:string;content:string}[];output:string;reviewable:boolean;parents:string[];
   active:Record<string,string[]>|null;
   evidence?:{note:string;correction:string;failureId:string;datasetId:string};
