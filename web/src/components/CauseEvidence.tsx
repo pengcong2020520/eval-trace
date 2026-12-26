@@ -8,6 +8,9 @@ import styles from './BadCases.module.css';
 type Point={spanId:string;stage:string;sequence:number;status?:string;level?:string};
 export interface Explanation {
   traceId:string;sessionId:string;taskId:string;generationAttempts:number;receiptId?:string;
+  knowledge?:{spanId?:string;state:string;selected?:number;provided?:number}|null;
+  quoteSources?:{state:string;spanId?:string}[];
+  guidance?:{spanId:string;digest:string}|null;
   first:Point|null;alternatives:{code:string;spanId:string}[];checkpoints:Point[];
   targets:{id:string;spanId:string;label:string;linked:string[];unbound:boolean}[];
   missing:{stage:string;spanId:string;field:string}[];
@@ -18,6 +21,10 @@ export interface Explanation {
 }
 
 const names:Record<string,[string,string]>={
+  explicit:['有明确来源 ID','Explicit source ID'],broken:['来源 ID 无效','Invalid source ID'],
+  conflict:['模型输入与上下文不一致','Context and model input differ'],unverified:['未复现选择结果','Selection not reproducible'],
+  ambiguous:['来源不唯一','Ambiguous source'],unbound:['缺少可核对的来源','No verifiable source'],
+  content_match:['仅内容匹配，未记录来源 ID','Content match only · missing source ID'],
   opposite_verdict:['同一指标被判通过','Same check passed'],
   aggregation_gap:['子项失败，总结果却通过','A failed check was aggregated as a pass'],
   no_breakdown:['只有总分，缺少检查明细','Missing breakdown'],
@@ -44,6 +51,16 @@ export function CauseEvidence({data:a}:{data:Explanation}){
     {!!a.alternatives.length&&<span>{t('待验证的假设','Hypotheses')} · {[...new Set(a.alternatives.map(c=>label(c.code,t)))].join(' · ')}</span>}
     <div className="actions">{a.checkpoints.map(n=><button className={styles.signal} key={n.spanId}
       onClick={()=>open(n.spanId)}>{n.sequence} {label(n.stage,t)} {n.status==='ERROR'?'×':''}</button>)}</div>
+    {a.knowledge&&<p>{t('知识选择到模型输入','Selection to model input')} · {label(a.knowledge.state,t)}
+      {a.knowledge.spanId&&<button className="link" onClick={()=>open(a.knowledge!.spanId)}>{a.knowledge.spanId}</button>}
+    </p>}
+    {!!a.quoteSources?.length&&<div className="actions">
+      {t('双评引文来自以下节点，尚不能证明根因','Quote sources only · causality unconfirmed')}
+      {a.quoteSources.map((q,i)=>q.spanId?<button key={i} className="link" onClick={()=>open(q.spanId)}>
+        #{i+1} {label(q.state,t)} · {q.spanId}</button>:<span key={i}>{label(q.state,t)}</span>)}
+    </div>}
+    {a.guidance&&<button className="link" onClick={()=>open(a.guidance!.spanId)}>
+      {t('上下文指令摘要','Context instruction digest')} · {a.guidance.digest.slice(0,12)}</button>}
     {!!r?.omitted?.length&&<button className="link" onClick={()=>open(r.contextId)}>{t('选中但未传入的片段','Selected but not supplied')} · {r.omitted.join(', ')}</button>}
     {!!r?.unsupported?.length&&<button className="link" onClick={()=>open(r.writerId)}>{t('找不到依据的引用','Unsupported citations')} · {r.unsupported.join(', ')}</button>}
     <details><summary>{t('核对调用证据','Inspect evidence')} · {a.generationAttempts} {t('次生成','generations')}</summary>

@@ -1,3 +1,4 @@
+import {validateLineage} from '../observability/lineage.mjs';
 import { decode, hash, isObject, json, parse, reject, requireValue } from './contracts.mjs';
 import { diagnoseRequest } from './trace-diagnosis.mjs';
 import { generationKey, linkRepeatedInputs } from './trace-contrasts.mjs';
@@ -41,6 +42,7 @@ function validate(root, steps) {
       id(s.attributes.stage) && s.metadata.requestTrace == null,'INVALID_REQUEST_TREE');
     seen.add(s.spanId);
   }
+  if(request.lineage!=null)requireValue(request.lineage==='strict'&&validateLineage(steps,root.output),'INVALID_LINEAGE');
   return request;
 }
 

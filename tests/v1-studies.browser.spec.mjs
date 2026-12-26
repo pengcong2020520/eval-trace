@@ -1,6 +1,24 @@
 import {randomUUID} from 'node:crypto';
 import {test,expect,apiClient,button,signIn,fits} from './v1-browser.mjs';
-import {note} from './study-support.mjs';
+import {note,selection} from './study-support.mjs';
+
+for(const legacy of [false,true]){
+  test(legacy?'historical match shows missing source ID':'explicit selection displays source ID',async({page,request})=>{
+    const client=await apiClient(request);
+    const d=selection();
+    if(legacy){
+      delete d.spans[0].metadata.requestTrace.lineage;
+      delete d.spans[2].input.selectionId;
+      d.spans[3].input.evidence=['y'];
+    }
+    await client('traces',d);
+    await signIn(page,'/review?tab=badcases&id='+d.traceId);
+    const line=page.locator('p').filter({hasText:'Selection to model input'});
+    await expect(line).toContainText(legacy?'Content match only':'Explicit source ID');
+    await expect(line).toContainText(d.spans[1].spanId);
+    await fits(page);
+  });
+}
 
 test('inspect downstream variant and repeat one edit without changing the delivered trace',async({page,request})=>{
   const client=await apiClient(request);

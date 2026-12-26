@@ -6,7 +6,7 @@ import { transaction } from './sql.mjs';
 import { inspectCase, message } from './badcase-analysis.mjs';
 import {initIterations} from './iterations.mjs';
 import {initRepairs,autoRepair} from './repair-runner.mjs';
-import {initStudies,autoStudy} from './cause-studies.mjs';
+import {initStudies,autoStudy,studies} from './cause-studies.mjs';
 import {explainTrace,stabilityEvidence} from './cause-evidence.mjs';
 import {flagPanel} from './panel-replay.mjs';
 import {initIssues,issueFilter,issueKey} from './issues.mjs';
@@ -284,7 +284,8 @@ function detail(db,id,user) {
   const history=conversation(db,t);
   const receipt=receiptFor(db,id);
   t.spans=db.prepare('SELECT * FROM spans WHERE trace_id=? ORDER BY rowid').all(id).map(decode);
-  const diagnosis={...explainTrace(t,row.report),stability:stabilityEvidence(db,t)};
+  const replay=row.report.independent?.some(v=>v.source==='rule'&&!v.passed)?studies(db,id).results:[];
+  const diagnosis={...explainTrace(t,row.report,replay),stability:stabilityEvidence(db,t)};
   const reviewable=!!row.queueId&&['pending','second_review'].includes(row.state)&&!db.prepare(`SELECT 1
     FROM review_decisions WHERE queue_id=? AND status='confirmed' AND (reviewer_id=? OR updated_ms>?)`)
     .get(row.queueId,user.id,Date.now()-5000);

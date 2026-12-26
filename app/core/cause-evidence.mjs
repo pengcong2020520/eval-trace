@@ -1,3 +1,4 @@
+import {knowledgeLink,quoteSources,reproducedFinding,contextSignal} from './path-signals.mjs';
 import {decode,json} from './contracts.mjs';
 import {completeTrials,plannedRepeat} from '../eval/stability.mjs';
 import {diagnoseRequest} from './trace-diagnosis.mjs';
@@ -28,7 +29,11 @@ export function evidencePath(spans) {
   };
   const delivery=last('delivery'),sent=usable(delivery)&&delivery.output?.status==='sent'&&visible(message(delivery.output));
   const assemblies=steps.filter(s=>stage(s)==='assemble'&&s.attributes.sequence<delivery?.attributes.sequence);
-  const assembly=delivery?.input?.assemblyId?link(delivery,'assemblyId','assemble'):assemblies.at(-1);
+  const candidates=assemblies.filter(n=>usable(n)&&message(n.output)===message(delivery.output));
+  const assembly=delivery?.input?.assemblyId!=null?link(delivery,'assemblyId','assemble'):
+    candidates.length===1?candidates[0]:assemblies.length===1?assemblies[0]:undefined;
+  if(candidates.length>1&&delivery.input?.assemblyId==null)
+    missing.push({stage:'assemble',spanId:delivery.spanId,field:'assemblyId'});
   const delivered=!!(sent&&usable(assembly)&&message(assembly.output)===message(delivery.output));
   if(sent&&!delivered)missing.push({stage:'assemble',spanId:delivery.spanId,field:'delivered_text'});
   const writer=link(assembly,'generationId','generate'),record=link(assembly,'recordId','record');
@@ -92,14 +97,15 @@ function earliest(path,report,retrieved) {
   return findings.sort((a,b)=>a.sequence-b.sequence)[0]??null;
 }
 
-export function explainTrace(trace,report) {
+export function explainTrace(trace,report,results=[]) {
   const path=evidencePath(trace.spans);
   const {steps,delivery,writer,context,record,assembly}=path;
   const analysis=diagnoseRequest(trace.spans,trace.metadata);
   const failed=analysis.checks.filter(c=>c.passed===false);
   for(const c of report.independent??[])if(!c.passed)failed.push(c);
   const retrieved=retrieval(path);
-  const first=earliest(path,report,retrieved);
+  const first=[earliest(path,report,retrieved),reproducedFinding(path,report,results)]
+    .filter(Boolean).sort((a,b)=>a.sequence-b.sequence)[0]??null;
   const alternatives=report.causes.filter(c=>c.level==='hypothesis').map(c=>({
     code:c.code,spanId:c.spanId,checkId:c.checkId,level:c.level
   }));
@@ -118,6 +124,7 @@ export function explainTrace(trace,report) {
       usable(s)&&(s.spanId===ref||s.output?.eventId===ref)))};
   });
   return {traceId:trace.traceId,sessionId:trace.sessionId,taskId:trace.metadata.requestTrace.businessTaskId,
+    knowledge:knowledgeLink(path),quoteSources:quoteSources(path,report.panel),guidance:contextSignal(path),
     impact:report.impact,targets,first,alternatives,checkpoints,missing:path.missing,retrieved,
     generationAttempts:byStage('generate').length,controls,receiptId:delivery?.spanId,
     contrasts:analysis.contrasts.map(p=>({spanId:p.spanId,field:p.field,outcome:p.outcome,reason:p.reason})),
