@@ -1,3 +1,4 @@
+import defaults from '../eval/defaults.json' with { type: 'json' };
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -202,7 +203,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
         ? { available: false, reasonCodes: ['EVALUATION_DRIVER_CLOSED'] }
         : liveRunner
           ? liveRunner.preflight('L2')
-          : { available: false, reasonCodes: ['HUMAN_CALIBRATION_REQUIRED', 'LIVE_BASELINE_REQUIRED'], minimumHumanGoldSamples: 50 },
+          : { available: false, reasonCodes: ['HUMAN_CALIBRATION_REQUIRED', 'LIVE_BASELINE_REQUIRED'], minimumHumanGoldSamples: defaults.calibration.samples },
       L3: closing
         ? { available: false, reasonCodes: ['EVALUATION_DRIVER_CLOSED'] }
         : liveRunner

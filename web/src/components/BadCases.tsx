@@ -85,7 +85,7 @@ function Investigation({data:c}:{data:Case}) {
       {Object.entries(c.active??{}).map(([k,v])=><div key={k}><b>{display(k)}</b>　{v.join(' · ')}</div>)}
       {c.active&&<div className="quiet">{t('按相同场景、渠道和历次用户输入匹配其他版本。需最新一组全部通过。','Matches the scenario, channel and user turns across revisions. All latest attempts must pass.')}</div>}
       {!!current.length&&<strong>{t('最新版本','Latest revision')} {current[0].version} · {passed} / {current.length} {t('通过','passed')}</strong>}
-      {current.some(r=>r.trial!=null)&&<p className="quiet">{t('同版各批次独立核对，第 1、2、3 次均通过才算修复。','Each cohort needs passing trials 1, 2 and 3 for this revision.')}</p>}
+      {c.repeat!=null&&<p className="quiet">{t('同一版本的每个批次必须完成计划的 '+c.repeat+' 次复测，并且全部通过。','Each cohort of this revision must pass all '+c.repeat+' scheduled trials.')}</p>}
       {c.attempts.map(a=><details key={a.candidateId}>
         <summary><Badge tone={a.status==='passed'?'good':a.status==='failed'?'bad':'warn'}>{display(a.status)}</Badge> {a.version} {a.trial&&display(a.cohort)+' #'+a.trial} · {a.reason==='unresolved'?display('unresolved_check'):display(a.reason)}</summary>
         <p>{a.reply}</p>{a.reason!=='expired'&&<button className="link" onClick={()=>go('traces',{trace:a.candidateId})}>{t('查看复测对话','Retest conversation')}</button>}
@@ -129,7 +129,7 @@ export default function BadCases(){
         <div className={styles.list}>
           {list?.items.map(r=><button key={r.traceId} aria-pressed={r.traceId===id} onClick={()=>update({id:r.traceId})}>
             <span className="row spread"><b>{r.caseId||r.agentId} {r.trial?' · #'+r.trial:''}</b>
-              <Badge tone={r.priority>=90?'bad':r.tier==='sample'?'teal':'neutral'}>{name(r.state,t)}</Badge></span>
+              <Badge tone={r.urgent?'bad':r.tier==='sample'?'teal':'neutral'}>{name(r.state,t)}</Badge></span>
             <span className="truncate">{r.inputPreview}</span>
             <span className="truncate quiet small">{name(r.cause||r.tier,t)} · {r.agentVersion}</span>
           </button>)}

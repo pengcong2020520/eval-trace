@@ -1,3 +1,5 @@
+import defaults from '../eval/defaults.json' with { type: 'json' };
+import { validRepeat } from '../eval/stability.mjs';
 import { randomUUID } from 'node:crypto';
 import { DAY, nextStep, stageOf } from '../eval/release-readiness.mjs';
 
@@ -14,8 +16,10 @@ function stageEvidence(jobs, policy) {
       && run.baselineVariant === policy.stableVersion && run.releaseGate?.passed === true
       && capabilities[stage]?.available && run.configurationSha256 && run.configurationSha256 === capabilities[stage].configDigest);
     const multiTurn = stage === 'L3' ? run?.multiTurn ?? null : null;
+    const repeat=capabilities[stage]?.repeat ?? defaults.stabilityTrials;
     const complete = stage !== 'L3' || (multiTurn?.passed === true && multiTurn.scenarios > 0
-      && multiTurn.trials === 3 * multiTurn.scenarios && multiTurn.retained === multiTurn.trials);
+      && validRepeat(repeat) && (run.repeat===undefined||run.repeat===repeat)
+      && multiTurn.trials === repeat * multiTurn.scenarios && multiTurn.retained === multiTurn.trials);
     return { stage, runId: run?.id ?? null, status: run?.status || 'missing', updatedAt: run?.updatedAt || null,
       passed: run?.status === 'passed' && Boolean(matched) && complete && run.sampleCount > 0, multiTurn,
       reasons: run?.reasonCodes || capabilities[stage]?.reasonCodes || [],

@@ -1,7 +1,8 @@
+import defaults from '../eval/defaults.json' with { type: 'json' };
 import { createHash, randomUUID } from 'node:crypto';
 
 export const CONTEXT_BLOAT_BYTE_THRESHOLD = 16384;
-export const HIGH_EDIT_DISTANCE_THRESHOLD = 0.30;
+export const HIGH_EDIT_DISTANCE_THRESHOLD = defaults.triage.editDistanceThreshold;
 export const DEFAULT_SATURATION_MIN_BASE = 30;
 export const DEFAULT_SATURATION_WINDOW_SIZE = 18;
 export const MAX_GREEN_AUDIT_SAMPLE_COUNT = 20;
@@ -176,9 +177,9 @@ export function hasContextBloat(generated, thresholdBytes = CONTEXT_BLOAT_BYTE_T
 
 export function triagePolicy(options = {}, env = process.env) {
   const number = (value) => typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN;
-  const revisionThreshold = number(options.revisionThreshold ?? env.EVAL_TRIAGE_REVISION_THRESHOLD ?? 2);
+  const revisionThreshold = number(options.revisionThreshold ?? env.EVAL_TRIAGE_REVISION_THRESHOLD ?? defaults.triage.revisionThreshold);
   const editDistanceThreshold = number(options.editDistanceThreshold ?? env.EVAL_TRIAGE_EDIT_DISTANCE_THRESHOLD ?? HIGH_EDIT_DISTANCE_THRESHOLD);
-  const positiveSampleRate = number(options.positiveSampleRate ?? env.EVAL_POSITIVE_SAMPLE_RATE ?? 0.1);
+  const positiveSampleRate = number(options.positiveSampleRate ?? env.EVAL_POSITIVE_SAMPLE_RATE ?? defaults.triage.positiveSampleRate);
   if (!Number.isSafeInteger(revisionThreshold) || revisionThreshold < 1 || revisionThreshold > 10)
     throw new TypeError('EVAL_TRIAGE_REVISION_THRESHOLD must be an integer from 1 to 10');
   if (!(editDistanceThreshold > 0 && editDistanceThreshold <= 1))
@@ -189,7 +190,7 @@ export function triagePolicy(options = {}, env = process.env) {
 }
 
 /** Detect Tier 2 implicit gray-zone anomaly signals from generation or adoption facts. */
-export function detectImplicitSignals(generated = null, { editDistance = null, reviseCount = null, cancelled = false, revisionThreshold = 2, editDistanceThreshold = HIGH_EDIT_DISTANCE_THRESHOLD } = {}) {
+export function detectImplicitSignals(generated = null, { editDistance = null, reviseCount = null, cancelled = false, revisionThreshold = defaults.triage.revisionThreshold, editDistanceThreshold = HIGH_EDIT_DISTANCE_THRESHOLD } = {}) {
   const reasons = [];
   if (typeof reviseCount === 'number' && Number.isFinite(reviseCount) && reviseCount >= revisionThreshold) {
     reasons.push(revisionThreshold === 2 ? 'revise_gte_2' : 'high_revision_count');

@@ -2,7 +2,7 @@ import type {Translate} from './i18n';
 import {label} from './diagnosis';
 
 export interface Row {
-  traceId:string;caseId:string;topic:string;trial:number;agentVersion:string;agentId:string;position:number;
+  traceId:string;caseId:string;topic:string;trial:number;agentVersion:string;agentId:string;position:number;repeat:number|null;urgent:boolean;
   groupKey:string;frequency:number;state:string;tier:string;cause:string;level:string;flags:string[];
   priority:number;inputPreview:string;queueId:string|null;regressionId:string|null;
 }
@@ -40,7 +40,7 @@ const names:Record<string,[string,string]>={
   evidence:['缺少可信回执或样本不可比','Unverified receipt or ineligible sample'],assertion:['回归规则失败','Rule failed'],
   quality:['另有质量异常','Other quality failure'],human:['人工判定失败','Failed review'],
   gates:['缺少完整门禁或业务结论','Missing gate or business evidence'],matched:['规则和质量检查通过','Rule and quality checks passed'],
-  expired:['原记录已过期','Trace expired']
+  plan_mismatch:['复测轮次计划不一致','Different trial plans'],expired:['原记录已过期','Trace expired']
 };
 export const name=(key:string,t:Translate)=>Object.hasOwn(names,key)?t(...names[key]):label(key,t);
 export function advice(code:string,t:Translate) {

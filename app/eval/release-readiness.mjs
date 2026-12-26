@@ -1,3 +1,4 @@
+import defaults from './defaults.json' with { type: 'json' };
 import { requiredUsersPerArm } from './ab-statistics.mjs';
 
 export const DAY = 86400000;
@@ -62,7 +63,7 @@ export function nextStep({ policy, managed, startedAt, now, stages, shadow, safe
     if (current !== 'ab_50_50' && now - startedAt < DAY) blockers.push('OBSERVE_24H');
     if (current === 'shadow') {
       if (shadow.failed > 0) blockers.push('SHADOW_FAILED');
-      if (shadow.live < 50) blockers.push('SHADOW_SAMPLE_SHORT');
+      if (shadow.live < defaults.shadowSamples) blockers.push('SHADOW_SAMPLE_SHORT');
     } else {
       if (safety.status !== 'measured' || safety.report.breached) blockers.push('SAFETY_NOT_GREEN');
       if (current === 'ab_50_50' && !ab.evidence?.canPromote) {

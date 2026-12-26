@@ -1,0 +1,26 @@
+{
+  "stabilityTrials": 3,
+  "calibration": { "samples": 50, "perClass": 20, "minimumRate": 0.9 },
+  "shadowSamples": 50,
+  "cliMinimumStability": 0.85,
+  "live": {
+    "minAccuracy": 0.9,
+    "maxAccuracyDrop": 0.01,
+    "maxCostIncrease": 0.1,
+    "minPassHatK": 0.9
+  },
+  "triage": {
+    "revisionThreshold": 2,
+    "editDistanceThreshold": 0.3,
+    "positiveSampleRate": 0.1,
+    "priority": {
+      "sample": 0,
+      "other": 35,
+      "failure": 60,
+      "execution": 75,
+      "urgent": 90,
+      "recurrence": 99,
+      "maxSignalBoost": 9
+    }
+  }
+}

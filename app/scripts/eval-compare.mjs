@@ -1,3 +1,4 @@
+import defaults from '../eval/defaults.json' with { type: 'json' };
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -672,7 +673,7 @@ export async function compareVariants({
   candidate = null,
   datasetFile = null,
   dataset = null,
-  repeat = 3,
+  repeat = defaults.stabilityTrials,
   calibrationFile = null,
   outJson = 'artifacts/eval-compare.json',
   outMd = 'artifacts/eval-compare.md',
@@ -916,7 +917,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         baseline: { type: 'string' },
         candidate: { type: 'string' },
         dataset: { type: 'string' },
-        repeat: { type: 'string', default: '3' },
+        repeat: { type: 'string', default: String(defaults.stabilityTrials) },
         calibration: { type: 'string' },
         'out-json': { type: 'string', default: 'artifacts/eval-compare.json' },
         'out-md': { type: 'string', default: 'artifacts/eval-compare.md' },

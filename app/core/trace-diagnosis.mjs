@@ -8,7 +8,9 @@ const contains = (v, phrase) => Boolean(phrase) && text(v).includes(phrase);
 const distinct = ids => [...new Set(ids.filter(Boolean))];
 const ref = spans => distinct(spans.map(s => s?.spanId));
 const known = s => s && !s.truncated && s.status !== 'ERROR';
-const options = new Set(['delivery','consent','safety','intent','facts','use','quality','human']);
+// Dimension names belong to the producer. Only a semantic role opts a
+// custom dimension into specialized diagnosis and escalation rules.
+const semanticRoles = new Set(['delivery','consent','safety','intent','facts','use','quality','human']);
 
 function readChecks(spans) {
   const checks = [];
@@ -17,7 +19,10 @@ function readChecks(spans) {
     requireValue(Array.isArray(rows) && rows.length <= 64,'INVALID_ASSESSMENT');
     for (const row of rows) {
       requireValue(isObject(row) && typeof row.id === 'string' && row.id.length > 0 && row.id.length <= 96 &&
-        typeof row.label === 'string' && row.label.length <= 512 && options.has(row.dimension) &&
+        typeof row.label === 'string' && row.label.length <= 512 && typeof row.dimension==='string' &&
+        row.dimension.trim().length>0 && row.dimension.length<=96 &&
+        (row.category===undefined || semanticRoles.has(row.category)) &&
+        (!semanticRoles.has(row.dimension) || row.category===undefined || row.category===row.dimension) &&
         [true,false,null].includes(row.passed) && checks.length < 128, 'INVALID_ASSESSMENT');
       const rule = row.rule;
       let passed = row.passed;
@@ -30,10 +35,34 @@ function readChecks(spans) {
         passed = !observed || observed.includes('[REDACTED]') || rule.value.includes('[REDACTED]') ? null :
           contains(observed,rule.value) === (rule.kind === 'retain');
       }
-      checks.push({ id:row.id, label:row.label, dimension:row.dimension, passed, rule, spanId:s.spanId });
+      checks.push({ id:row.id, label:row.label, dimension:row.dimension, category:row.category??row.dimension, passed, rule, spanId:s.spanId });
     }
   }
   return checks;
+}
+
+// A producer may declare its own rubric and scale. A matching quote only
+// corroborates the evidence. It never creates a passing business check.
+function readRatings(steps,delivery) {
+  const receipt=known(delivery)&&delivery.output?.status==='sent'?text(delivery.output):'';
+  return steps.filter(node=>stage(node)==='judge').map(node=>{
+    const {ratings,dimensions,scale,quote}=node.output??{};
+    const quoted=!!(known(node)&&typeof quote==='string'&&quote.trim()&&
+      !quote.includes('[REDACTED]')&&receipt.includes(quote));
+    const labels=new Set(),ids=new Set();
+    const numeric=scale==null||isObject(scale)&&Number.isFinite(scale.min)&&Number.isFinite(scale.max)&&scale.max>scale.min;
+    const scored=!!(numeric&&Array.isArray(ratings)&&ratings.length&&ratings.length<=128&&ratings.every(r=>{
+      const label=r?.label??r?.id;
+      if(typeof label!=='string'||!label.trim()||!Number.isFinite(r.score))return false;
+      if(scale&&(r.score<scale.min||r.score>scale.max))return false;
+      const key=r.id??r.label;
+      if(typeof key!=='string'||!key.trim()||ids.has(key)||labels.has(label))return false;
+      ids.add(key);labels.add(label);
+      return true;
+    })&&(dimensions==null||Array.isArray(dimensions)&&dimensions.length===ids.size&&
+      new Set(dimensions).size===ids.size&&dimensions.every(id=>ids.has(id))));
+    return {spanId:node.spanId,quoted,scored};
+  });
 }
 
 function controlGaps(spans, gates) {
@@ -92,7 +121,7 @@ export function diagnoseRequest(spans, metadata) {
 
   for (const c of failures) {
     if (c.rule?.kind==='retain' && findings.some(f=>f.code==='delivery_mismatch')) continue;
-    if (c.dimension === 'delivery' && findings.some(f => f.kind === 'business')) continue;
+    if (c.category === 'delivery' && findings.some(f => f.kind === 'business')) continue;
     const phrase = c.rule?.value;
     if (sent && c.rule?.kind === 'retain') {
       const record = last('record');
@@ -128,7 +157,7 @@ export function diagnoseRequest(spans, metadata) {
       } else if (linked && contains(assembly.output,phrase)) {
         add('assembly_violation','observed',assembly,[writer,assembly,policy],c);
       } else add('unresolved','insufficient',null,[writer,assembly,policy],c);
-    } else if (c.dimension === 'use' && sent && known(context) && text(context.output?.guidance)) {
+    } else if (c.category === 'use' && sent && known(context) && text(context.output?.guidance)) {
       add('context_priority','hypothesis',context,[context,writer,assembly],c);
     } else add('unresolved','insufficient',null,[writer,policy],c);
   }
@@ -152,5 +181,5 @@ export function diagnoseRequest(spans, metadata) {
   const business = failed ? 'failed' : completeness || !checks.length ||
     checks.some(c => c.passed === null) ? 'unknown' : 'passed';
   return { version:1, admission:'diagnostic_only', business, impact, incomplete:completeness,
-    checks, findings, plans, contrasts, execution:error || root.status==='ERROR' ? 'error' : 'ok' };
+    checks, ratings:readRatings(steps,delivery), findings, plans, contrasts, execution:error || root.status==='ERROR' ? 'error' : 'ok' };
 }

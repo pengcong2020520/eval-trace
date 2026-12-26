@@ -1,3 +1,5 @@
+import defaults from '../eval/defaults.json' with { type: 'json' };
+import { plannedRepeat } from '../eval/stability.mjs';
 import { openSync, readFileSync, fstatSync, closeSync, constants } from 'node:fs';
 import { runEvaluation, taskUsage, summarizeRuntimeEvidence } from '../eval/runner.mjs';
 import { validateDataset } from '../eval/dataset.mjs';
@@ -88,15 +90,16 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
     if (cases.some((sc) => sc.rubricIds.length && !sc.rubricIds.includes(rubric.id))) fail('LIVE_DATASET_RUBRIC_MISMATCH');
     const timeoutMs = finite(config.timeoutMs ?? 180000, 'trial timeout', { min: 1000, max: 600000, integer: true });
     const jobTimeoutMs = finite(config.jobTimeoutMs ?? 3600000, 'job timeout', { min: timeoutMs, max: 21600000, integer: true });
-    const thresholds = { minAccuracy: config.minAccuracy ?? 0.9, maxAccuracyDrop: config.maxAccuracyDrop ?? 0.01, maxCostIncrease: config.maxCostIncrease ?? 0.1, minPassHatK: config.minPassHatK ?? 0.9 };
+    const repeat = stage==='L3' ? plannedRepeat(config.stabilityTrials) : 1;
+    const thresholds = Object.fromEntries(Object.entries(defaults.live).map(([key,value])=>[key,config[key]??value]));
     for (const [key,value] of Object.entries(thresholds)) finite(value, key, { max: key === 'maxCostIncrease' ? Infinity : 1 });
-    const configDigest = digest({ stage, app: { baseUrl: app.baseUrl, credentialSha256: digest(app.adminPassword) },
+    const configDigest = digest({ stage, repeat, app: { baseUrl: app.baseUrl, credentialSha256: digest(app.adminPassword) },
       judge: { ...judge, apiKey: digest(judge.apiKey) }, rubric, calibration, baseline, dataset, baselineVariant, candidateVariant, timeoutMs, jobTimeoutMs, thresholds, judgePricing: config.judgePricing || null });
-    return { app, judge, rubric, calibration, dataset, cases, baseline, baselineVariant, candidateVariant, timeoutMs, jobTimeoutMs, thresholds, configDigest };
+    return { app, judge, rubric, calibration, dataset, cases, baseline, baselineVariant, candidateVariant, timeoutMs, jobTimeoutMs, thresholds, repeat, configDigest };
   }
   function preflight(stage) {
-    try { const data = snapshot(stage); return { available: true, reasonCodes: [], source: 'live-model', minimumHumanGoldSamples: 50, configDigest: data.configDigest, jobTimeoutMs: data.jobTimeoutMs }; }
-    catch (error) { return { available: false, reasonCodes: [codeOf(error)], source: 'live-model', minimumHumanGoldSamples: 50, modelApiCalls: 0 }; }
+    try { const data = snapshot(stage); return { available: true, reasonCodes: [], source: 'live-model', minimumHumanGoldSamples: defaults.calibration.samples, configDigest: data.configDigest, repeat:data.repeat, jobTimeoutMs: data.jobTimeoutMs }; }
+    catch (error) { return { available: false, reasonCodes: [codeOf(error)], source: 'live-model', minimumHumanGoldSamples: defaults.calibration.samples, modelApiCalls: 0 }; }
   }
   return {
     preflight,
@@ -111,7 +114,7 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
       const health = await readBoundedJson(healthResponse);
       if (health.mode !== 'native' || health.evidenceMode !== 'live-model' || health.capabilities?.isolatedTrials !== true) fail('EVAL_LIVE_RUNTIME_REQUIRED');
       if (![baselineVariant,candidateVariant].every((v) => health.availableVariants?.includes(v))) fail('LIVE_VARIANT_UNAVAILABLE');
-      const repeat = stage === 'L3' ? 3 : 1, k = repeat;
+      const {repeat} = data, k = repeat;
       let judgeApiCalls = 0;
       const judgeBilling = [], nativeReports = {}, judgments = [];
       const live = { source: 'live-model', layer: stage, sampleCount: cases.length * repeat, passed: 0, failed: null, baselineVariant, candidateVariant,

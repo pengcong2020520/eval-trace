@@ -1,3 +1,4 @@
+import defaults from '../../../app/eval/defaults.json';
 import { useState } from 'react';
 import { ArrowDownRight, CheckCircle2 } from 'lucide-react';
 import type { Cell, Observation, Report } from '../lib/review';
@@ -89,8 +90,8 @@ export default function CalibrationMatrix({report,stale,published}:{report:Repor
         <p className="small quiet">{t('点选矩阵中的数字查看每条判断。','Select a cell to inspect the individual decisions.')}</p>
         <hr/>
         <b>{t('发布条件','Publication checks')}</b>
-        <p className="small quiet">{t('独立复核的真实测试样本至少 50 条，两类各 20 条以上。TPR、TNR 均不低于 90%。',
-          'Use at least 50 independently reviewed live test samples, 20 per class. Both TPR and TNR must reach 90%.')}</p>
+        <p className="small quiet">{t('独立复核的真实测试样本至少 '+defaults.calibration.samples+' 条，两类各 '+defaults.calibration.perClass+' 条以上。TPR、TNR 均不低于 '+100*defaults.calibration.minimumRate+'%。',
+          'Use at least '+defaults.calibration.samples+' independently reviewed live test samples, '+defaults.calibration.perClass+' per class. Both TPR and TNR must reach '+100*defaults.calibration.minimumRate+'%.')}</p>
         {stale&&<span className="small danger">{t('评分标准已更新，请按新版重评。','Re-evaluate with the current rubric.')}</span>}
         {report.reasons.map(reason=><div key={reason} className={styles.reason}>{message(reason,t)}</div>)}
       </div>

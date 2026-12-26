@@ -125,27 +125,23 @@ function Provenance({spans,select}:{spans:Span[];select:Select}) {
   </details>;
 }
 
-function BlindReviews({spans,select}:{spans:Span[];select:Select}) {
+function BlindReviews({spans,select,ratings}:{spans:Span[];select:Select;ratings:Analysis['ratings']}) {
   const {t}=useLang();
-  const receipt=spans.findLast(s=>s.attributes.stage==='delivery');
-  const sent=object(receipt?.output);
   const items=spans.filter(s=>s.attributes.stage==='judge'&&s.attributes.operator==='blind_review');
   if(!items.length)return null;
   return <section className={styles.block} aria-label={t('盲评依据','Blind review evidence')}>
     <b>{t('盲评依据','Blind review evidence')}</b>
-    <p className="small quiet">{t('整场评分，以下引文出自这一轮。0 未达到，1 部分达到，2 达到。','Session grades with quotes from this turn. 0 missed, 1 partial, 2 met.')}</p>
+    <p className="small quiet">{t('展示裁判提交的原始分数及本轮可核对的引文。','Scores use the supplied rubric. Quotes are checked against this turn’s delivery.')}</p>
     {items.map(s=>{
       const result=object(s.output),quote=stringify(result.quote),why=stringify(result.why);
       const scores=rows(result.ratings);
-      const matched=sent.status==='sent'&&quote.trim().length>=5&&stringify(sent.text).includes(quote)&&
-        !quote.includes('[REDACTED]')&&s.status!=='ERROR'&&why.trim()&&scores.length===5&&
-        new Set(scores.map(r=>stringify(r.label))).size===5&&
-        scores.every(r=>stringify(r.label)&&typeof r.score==='number'&&[0,1,2].includes(r.score));
+      const evidence=ratings?.find(r=>r.spanId===s.spanId);
+      const matched=evidence?.scored&&evidence.quoted&&why.trim();
       return <div key={s.spanId} className={styles.layer}>
         <button className={styles.step} onClick={()=>select(s.spanId)}>{s.name}</button>
         {matched?<><p>“{quote}”</p>
-          <div className="row wrap">{scores.map((r,i)=><Badge key={i} tone={r.score===2?'good':r.score===0?'bad':'neutral'}>
-            {stringify(r.label)} {Number(r.score)}
+          <div className="row wrap">{scores.map((r,i)=><Badge key={i} tone={r.passed===true?'good':r.passed===false?'bad':'neutral'}>
+            {stringify(r.label??r.id)} {Number(r.score)}
           </Badge>)}</div>
           <p>{why}</p></>:<p className="danger">{t('引文或评分无法核实','Unverified quote or scores')}</p>}
       </div>;
@@ -224,7 +220,7 @@ export default function TraceDiagnosis({trace,select}:{trace:Trace;select:Select
           {optIn&&<Badge>{label(a.impact,t)}</Badge>}
         </div>
       </div>
-      <BlindReviews spans={spans} select={select}/>
+      <BlindReviews spans={spans} select={select} ratings={a?.ratings}/>
       {annotations.map(s=>{const mark=object(s.output);return <div key={s.spanId} className={styles.finding}>
         <div className="row wrap"><Badge tone="purple">{t('随链路导入的人工意见','Imported review note')}</Badge>
           <strong>{stringify(mark.dimension)} · {stringify(mark.verdict)}</strong></div>

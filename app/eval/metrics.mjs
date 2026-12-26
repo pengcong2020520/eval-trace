@@ -1,3 +1,4 @@
+import defaults from './defaults.json' with { type: 'json' };
 import { finite, nonempty, sha256, fail } from './validation.mjs';
 import { validateCalibrationArtifact } from './calibration.mjs';
 
@@ -58,7 +59,7 @@ export function paretoFrontier(candidates, options = {}) {
   });
 }
 
-export function checkRegression(candidate, baseline, { maxAccuracyDrop = 0.01, maxCostIncrease = 0.1, minAccuracy = 0.9, requireLive = false, calibration } = {}) {
+export function checkRegression(candidate, baseline, { maxAccuracyDrop = defaults.live.maxAccuracyDrop, maxCostIncrease = defaults.live.maxCostIncrease, minAccuracy = defaults.live.minAccuracy, requireLive = false, calibration } = {}) {
   validateCandidate(candidate, { requireLive });
   if (!baseline) fail('EVAL_BASELINE_REQUIRED');
   validateCandidate(baseline, { requireLive });

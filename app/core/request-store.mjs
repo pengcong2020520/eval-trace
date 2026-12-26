@@ -2,6 +2,8 @@ import { decode, hash, isObject, json, parse, reject, requireValue } from './con
 import { diagnoseRequest } from './trace-diagnosis.mjs';
 import { generationKey, linkRepeatedInputs } from './trace-contrasts.mjs';
 
+import { completeTrials, plannedRepeat, validRepeat } from '../eval/stability.mjs';
+
 // Secondary index for sealed requests only. Ordinary incremental OTLP batches
 // keep their existing upsert semantics. Removing a trace removes its index.
 export function installRequests(db) {
@@ -26,6 +28,7 @@ function validate(root, steps) {
     (request.receiptRequired == null || typeof request.receiptRequired === 'boolean'), 'INVALID_REQUEST_METADATA');
   if (ev != null) {
     requireValue(positive(request.total) && isObject(ev) && [ev.series,ev.cohort,ev.caseId].every(id) && positive(ev.trial) &&
+      (ev.repeat === undefined || validRepeat(ev.repeat) && ev.trial <= ev.repeat) &&
       label(ev.topic) && (ev.channel == null || label(ev.channel)) && (ev.eligible == null || typeof ev.eligible==='boolean') &&
       (ev.origin == null || ['reconstructed','observed'].includes(ev.origin)), 'INVALID_EVALUATION_IDENTITY');
   }
@@ -85,8 +88,15 @@ export function prepareRequest(db, batch, {ownerId,source}, count) {
     'AND cohort=? AND case_id=? AND trial=? AND session_id<>? LIMIT 1')
     .get(ownerId,source,ev.series,ev.cohort,ev.caseId,ev.trial,root.sessionId)) reject(409,'DUPLICATE_EVALUATION_TRIAL');
   checkLinks(db,root,request,ownerId,source);
+  // Bind every trial in a cohort to the plan recorded on first ingestion.
+  // Older uploads need not include a plan. Do not infer one from max(trial).
+  const previousPlan = ev && db.prepare("SELECT json_extract(result_json,'$.repeat') repeat FROM trace_requests " +
+    'WHERE owner_id=? AND source=? AND series=? AND cohort=? AND case_id=? LIMIT 1')
+    .get(ownerId,source,ev.series,ev.cohort,ev.caseId);
+  const repeat = ev ? plannedRepeat(ev.repeat ?? previousPlan?.repeat ?? undefined) : undefined;
+  if (previousPlan && (previousPlan.repeat ?? plannedRepeat()) !== repeat) reject(409,'EVALUATION_PLAN_CONFLICT');
   const diagnosis = diagnoseRequest([root,...steps]);
-  const result = { business:diagnosis.business, impact:diagnosis.impact, execution:diagnosis.execution,
+  const result = { repeat, business:diagnosis.business, impact:diagnosis.impact, execution:diagnosis.execution,
     incomplete:diagnosis.incomplete, checks:diagnosis.checks.length,
     generation:generationKey(steps),
     contrasts:diagnosis.contrasts.map(({spanId,outcome,before,after})=>({spanId,outcome,before:before?.status,after:after?.status})),
@@ -140,7 +150,7 @@ export function investigation(db,user,params) {
   if (!directory.length) return {datasets:[],sessions:[],partial:false};
   const {owner_id,source,series} = directory[index];
   const rows = db.prepare(`SELECT r.trace_id,r.session_id,r.position,r.business_task_id,r.trigger,r.result_json,t.status,
-    t.metadata_json,t.input_preview,t.output_preview,t.start_ms,t.elapsed_ms,t.agent_version,t.agent_hash
+    t.metadata_json,t.input_preview,t.output_preview,t.start_ms,t.elapsed_ms,t.agent_id,t.agent_version,t.agent_hash
     FROM trace_requests r JOIN traces t ON t.trace_id=r.trace_id
     WHERE r.owner_id=? AND r.source=? AND r.series=?
     ORDER BY r.case_id,r.cohort,r.trial,r.position LIMIT 5001`).all(owner_id,source,series);
@@ -152,8 +162,8 @@ export function investigation(db,user,params) {
     const {evaluation:ev,total} = m.requestTrace;
     if (!grouped.has(r.session_id)) grouped.set(r.session_id,{
       ...Object.fromEntries(['caseId','series','cohort','topic','channel','trial','origin'].map(k=>[k,ev[k]])),
-      eligible:ev.eligible!==false, total, sessionId:r.session_id,
-      agentVersion:r.agent_version, agentHash:r.agent_hash, requests:[],
+      repeat:parse(r.result_json).repeat ?? plannedRepeat(), eligible:ev.eligible!==false, total, sessionId:r.session_id,
+      agentId:r.agent_id, agentVersion:r.agent_version, agentHash:r.agent_hash, requests:[],
     });
     const trace = grouped.get(r.session_id);
     trace.requests.push({ traceId:r.trace_id, position:r.position, taskId:r.business_task_id, trigger:r.trigger,
@@ -171,6 +181,20 @@ export function investigation(db,user,params) {
     s.focus = (s.requests.find(r=>r.business==='failed') ??
       s.requests.find(r=>r.findings.some(f=>f.kind==='control')) ??
       s.requests.find(r=>r.findings.length) ?? s.requests[0]).traceId;
+  }
+  // Compute completeness once on the server. Filters in the browser must
+  // not be able to turn a mixed revision or a partial panel into a pass.
+  const panels = new Map();
+  for (const s of sessions) {
+    const key=json([s.cohort,s.caseId]);
+    if(!panels.has(key))panels.set(key,[]);
+    panels.get(key).push(s);
+  }
+  for(const panel of panels.values()) {
+    const repeat=panel[0].repeat;
+    const complete=completeTrials(panel,repeat)&&new Set(panel.map(s=>json([
+      s.repeat,s.agentId,s.agentVersion,s.agentHash,s.channel,s.topic]))).size===1;
+    for(const s of panel)s.panelComplete=complete;
   }
   linkRepeatedInputs(sessions);
   return { datasets, selected:datasets[index].id, sessions, partial:directory.length>200 };

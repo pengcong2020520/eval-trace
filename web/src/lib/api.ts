@@ -1,3 +1,4 @@
+import defaults from '../../../app/eval/defaults.json';
 import type { Translate } from './i18n';
 
 export const sessionKey = 'eval-trace-session-v1';
@@ -44,9 +45,9 @@ const reasons: Record<string, [string,string]> = {
   LIVE_EVALUATION_NOT_CONFIGURED: ['尚未配置线上评测。','Live evaluation has not been configured.'],
   HUMAN_REVIEWED_DATASET_REQUIRED: ['请选择经过人工审核的数据集。','Choose a human-reviewed dataset.'],
   HUMAN_REVIEW_REQUIRED: ['真实评测前，需先由另一位审核员独立复核。','Complete an independent review before a live run.'],
-  CALIBRATION_SAMPLE_TOO_SMALL: ['校准样本至少需要 50 条。','Calibration needs at least 50 labels.'],
-  CALIBRATION_CLASS_TOO_SMALL: ['通过和未通过各需要至少 20 条。','Each class needs at least 20 labels.'],
-  CALIBRATION_THRESHOLD_NOT_MET: ['TPR 和 TNR 均需达到 90%。','TPR and TNR must both reach 90%.'],
+  CALIBRATION_SAMPLE_TOO_SMALL: ['校准样本至少需要 '+defaults.calibration.samples+' 条。','Calibration needs at least '+defaults.calibration.samples+' labels.'],
+  CALIBRATION_CLASS_TOO_SMALL: ['通过和未通过各需要至少 '+defaults.calibration.perClass+' 条。','Each class needs at least '+defaults.calibration.perClass+' labels.'],
+  CALIBRATION_THRESHOLD_NOT_MET: ['TPR 和 TNR 均需达到 '+100*defaults.calibration.minimumRate+'%。','TPR and TNR must both reach '+100*defaults.calibration.minimumRate+'%.'],
   DEMO_ACCOUNTS: ['演示账号的标注仅供演练。','Demo labels are for rehearsal only.'],
   UNVERIFIED_IMPORT: ['外部报告仅供分析，无法直接放行。','Imported reports are diagnostic only.'],
   FIXTURE_ONLY: ['回放样本只用于验证流程。','Replay samples only validate the workflow.'],

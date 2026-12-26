@@ -1,3 +1,5 @@
+import defaults from '../eval/defaults.json' with { type: 'json' };
+import { plannedRepeat } from '../eval/stability.mjs';
 import { randomUUID } from 'node:crypto';
 import { decode, hash, json, paging, reject } from './contracts.mjs';
 import { transaction } from './sql.mjs';
@@ -146,9 +148,10 @@ export function syncRecurrences(db) {
     WHERE a.regression_id IS NOT NULL AND d.updated_ms<=? AND r.status='failed'
       AND b.tier IN ('clear','sample')`).all(Date.now()-5000);
   for(const row of rows) {
-    const id=row.trace_id,queue=queueCase(db,id,99);
-    db.prepare(`UPDATE badcase_index SET tier='anomaly',priority=99,queue_id=?,
-      report_json=json_insert(report_json,'$.flags[#]','recurrence') WHERE trace_id=?`).run(queue,id);
+    const priority=defaults.triage.priority.recurrence;
+    const id=row.trace_id,queue=queueCase(db,id,priority);
+    db.prepare(`UPDATE badcase_index SET tier='anomaly',priority=?,queue_id=?,
+      report_json=json_insert(report_json,'$.flags[#]','recurrence') WHERE trace_id=?`).run(priority,queue,id);
     if(queue)reviewChanged(db,queue);
   }
 }
@@ -156,6 +159,7 @@ export function syncRecurrences(db) {
 const listFrom=` FROM badcase_index b JOIN traces t USING(trace_id) JOIN trace_requests r USING(trace_id) `;
 const columns=`b.trace_id,b.state,b.priority,b.tier,b.group_key,b.queue_id,b.regression_id,
    t.agent_version,t.agent_id,t.session_id,r.position,r.case_id,r.trial,r.cohort,
+   json_extract(r.result_json,'$.repeat') repeat,
    json_extract(t.metadata_json,'$.requestTrace.evaluation.topic') topic,
    json_extract(b.report_json,'$.flags') flags_json,json_extract(b.report_json,'$.causes[0].code') cause,
    json_extract(b.report_json,'$.causes[0].level') level,t.input_preview,
@@ -177,6 +181,7 @@ function list(db,params) {
   const items=db.prepare('SELECT '+columns+where+` ORDER BY b.state IN ('verified','dismissed'),
     b.state='reopened' DESC,b.priority DESC,frequency DESC,b.started DESC,b.trace_id LIMIT ? OFFSET ?`)
     .all(...args,limit,offset).map(decode);
+  for(const row of items)row.urgent=row.priority>=defaults.triage.priority.urgent;
   return {total,items,limit,offset,counts:Object.fromEntries(counts.map(c=>[c.state,c.n]))};
 }
 
@@ -200,7 +205,7 @@ function detail(db,id,user) {
     reply:message(decode(reply.get(r.candidateId))?.output)}));
   const parents=db.prepare(`SELECT source_id FROM badcase_runs r JOIN badcase_index a ON a.trace_id=r.source_id
     WHERE candidate_id=? AND r.status='failed' AND a.regression_id IS NOT NULL`).all(id).map(v=>v.source_id);
-  return {...row,messages:history.messages,output:receipt?.status==='sent'?message(receipt):message(t.output),
+  return {...row,urgent:row.priority>=defaults.triage.priority.urgent,repeat:row.trial==null?null:plannedRepeat(row.repeat??undefined),messages:history.messages,output:receipt?.status==='sent'?message(receipt):message(t.output),
     reviewable,attempts,parents,
     evidence:['pending','second_review'].includes(row.state)?null:evidence};
 }
