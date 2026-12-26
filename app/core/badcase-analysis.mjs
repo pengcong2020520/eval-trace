@@ -1,5 +1,6 @@
 import { detectImplicitSignals, isKnownL1Error, positiveSampleDecision } from '../server/triage.mjs';
 import defaults from '../eval/defaults.json' with { type: 'json' };
+import { comparisonProof } from './regression-evidence.mjs';
 import { diagnoseRequest } from './trace-diagnosis.mjs';
 import { replaySpan } from './trace-replay.mjs';
 import { hash, json } from './contracts.mjs';
@@ -172,7 +173,7 @@ export function inspectCase(trace,history,policy) {
   const group=hash(json([trace.ownerId,trace.source,trace.agentId,trace.environment,ev?.topic,
     primary?.code,primary?.checkId,primary?.expected?.kind,primary?.expected?.value,
     primary?.code==='unresolved'?[...flags]:null,trace.errorCode]));
-  return {tier,priority,group,assertions,report:{flags:[...flags],causes,impact:analysis.impact,
+  return {tier,priority,group,assertions,report:{proof:comparisonProof(trace,history,analysis),flags:[...flags],causes,impact:analysis.impact,
     business:analysis.business,gate:gates.map(g=>[g.layer,g.status]),sample:sampled||null,
     retrieval,proposal:verifiedProposal(analysis,steps,causes),
     focus:steps.find(n=>n.spanId===primary?.spanId)?.attributes.stage??null}};

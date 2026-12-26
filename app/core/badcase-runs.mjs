@@ -1,22 +1,26 @@
 import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
 import { decode, hash, json } from './contracts.mjs';
 import { message } from './badcase-analysis.mjs';
+import { compareProof, compareVersions, completeSession, orderAttempts } from './regression-evidence.mjs';
 import { completeTrials, plannedRepeat } from '../eval/stability.mjs';
 
 const select=`SELECT b.*,r.cohort,r.trial,json_extract(r.result_json,'$.repeat') repeat,t.agent_version,t.output_json,q.status review_status,d.verdict,
-  json_extract(d.data_json,'$.regressionId') item_id
+  json_extract(d.data_json,'$.regressionId') item_id,
+  json_extract(d.data_json,'$.fields.correctedOutput') correction
   FROM badcase_index b JOIN traces t USING(trace_id) JOIN trace_requests r USING(trace_id) LEFT JOIN review_queue q ON b.queue_id=q.id
   LEFT JOIN review_decisions d ON d.queue_id=q.id AND d.role='primary' AND d.status='confirmed' `;
 const get=(db,id)=>decode(db.prepare(select+' WHERE b.trace_id=?').get(id));
 const accepts=(rules,text)=>evaluateL1Assertions(rules,{job:{status:'completed'},replyText:text}).pass;
 const green=g=>['passed','pass'].includes(g);
-function judge(source,candidate) {
+function judge(db,source,candidate) {
   if(source.trial!=null&&plannedRepeat(source.repeat??undefined)!==plannedRepeat(candidate.repeat??undefined))
     return ['unknown','plan_mismatch'];
   if(!candidate.trusted||!candidate.eligible||!source.trusted||!source.eligible)
     return ['unknown','evidence'];
   const reply=message(candidate.output);
   if(!reply.trim())return ['unknown','evidence'];
+  if(!completeSession(db,source.traceId)||!completeSession(db,candidate.traceId))return ['unknown','incomplete_session'];
+  if(!source.report.proof?.context||source.report.proof.context!==candidate.report.proof?.context)return ['unknown','context_changed'];
   if(!accepts(source.active,reply))return ['failed','assertion'];
   const {business,gate,flags}=candidate.report;
   if(candidate.reviewStatus==='confirmed'&&candidate.verdict==='fail')return ['failed','human'];
@@ -26,7 +30,8 @@ function judge(source,candidate) {
     return ['unknown','unresolved'];
   if(business!=='passed'||!['L1','L2'].every(k=>gate.some(([name])=>name===k))||gate.some(([,v])=>!green(v)))
     return ['unknown','gates'];
-  return ['passed','matched'];
+  const missing=compareProof(source,candidate,reply);
+  return missing?['unknown',missing]:['passed','matched'];
 }
 
 // A different cohort or a repeat of the same revision cannot fix a case.
@@ -34,17 +39,17 @@ function judge(source,candidate) {
 function compare(db,source,candidate) {
   if(!source.active||!source.revision||!candidate.revision||source.revision===candidate.revision||
     candidate.started<=source.started)return;
-  const semver=/^\d+\.\d+\.\d+$/;
-  if(semver.test(candidate.agentVersion)&&semver.test(source.agentVersion)&&
-    candidate.agentVersion.localeCompare(source.agentVersion,'en',{numeric:true})<0)return;
-  const [status,reason]=judge(source,candidate);
+  if(compareVersions(candidate.agentVersion,source.agentVersion)<0)return;
+  const [status,reason]=judge(db,source,candidate);
   db.prepare(`INSERT OR REPLACE INTO badcase_runs(source_id,candidate_id,revision,started,status,reason,version,rule_hash,cohort,trial)
     VALUES(?,?,?,?,?,?,?,?,?,?)`).run(source.traceId,candidate.traceId,candidate.revision,candidate.started,
       status,reason,candidate.agentVersion,hash(json(source.active)),candidate.cohort,candidate.trial);
 }
 
 export function readRuns(db,id) {
-  return db.prepare(`SELECT * FROM badcase_runs WHERE source_id=? ORDER BY started DESC,candidate_id`).all(id).map(decode);
+  return orderAttempts(db.prepare(`SELECT r.*,json_extract(b.report_json,'$.proof.receipt') receipt
+    FROM badcase_runs r LEFT JOIN badcase_index b ON b.trace_id=r.candidate_id
+    WHERE r.source_id=? ORDER BY r.started DESC,r.candidate_id`).all(id).map(decode));
 }
 // Match the existing L3 panel. Single unnumbered production requests have
 // no trial contract. Never pool numbered attempts from different cohorts.
@@ -64,7 +69,7 @@ function summarize(db,source) {
     else if(!source.active)state='inconclusive';
     else {
       const runs=readRuns(db,source.traceId);
-      const current=runs.filter(r=>r.revision===runs[0].revision);
+      const current=runs.filter(r=>r.latest);
       if(current.some(r=>r.status==='failed'))state='reopened';
       else if(current.some(r=>r.status!=='passed'))state='inconclusive';
       else state=current.length&&fullPanel(current,source)?'verified':'waiting';
