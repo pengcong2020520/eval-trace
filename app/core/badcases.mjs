@@ -47,6 +47,15 @@ export function initializeCases(db,rate) {
     const missing=db.prepare(`SELECT r.trace_id FROM trace_requests r LEFT JOIN badcase_index b USING(trace_id)
       WHERE b.trace_id IS NULL ORDER BY r.rowid`).all();
     for(const row of missing) observeCases(db,[row.trace_id],rate);
+    // Re-evaluate legacy comparisons without changing the original blind queue.
+    const legacy=db.prepare("SELECT trace_id FROM badcase_index WHERE json_type(report_json,'$.proof') IS NULL").all();
+    for(const {trace_id:id} of legacy) {
+      const t=decode(db.prepare('SELECT * FROM traces WHERE trace_id=?').get(id));
+      t.spans=db.prepare('SELECT * FROM spans WHERE trace_id=? ORDER BY rowid').all(id).map(decode);
+      const proof=inspectCase(t,conversation(db,t),rate).report.proof;
+      db.prepare("UPDATE badcase_index SET report_json=json_set(report_json,'$.proof',json(?)) WHERE trace_id=?").run(json(proof),id);
+    }
+    if(legacy.length)for(const {trace_id:id} of db.prepare('SELECT trace_id FROM badcase_index WHERE active_json IS NOT NULL').all())syncRegression(db,id);
   });
 }
 
@@ -67,12 +76,14 @@ function conversation(db,t) {
     FROM trace_requests r JOIN traces t USING(trace_id)
     WHERE r.owner_id=? AND r.source=? AND r.session_id=? AND r.position<=?
     ORDER BY r.position DESC LIMIT 100`).all(t.ownerId,t.source,t.sessionId,request.position).reverse().map(decode);
-  const messages=[],inputs=[];
+  const messages=[],inputs=[],fixture=[];
   let incomplete=rows.length!==request.position,assessed=false,used=0;
   for(const row of rows) {
     const current=row.position===request.position;
     if(!current&&row.trigger==='user'&&!['sent','stopped'].includes(row.delivered?.status))incomplete=true;
     if(!current&&row.assessed)assessed=true;
+    fixture.push([row.position,row.trigger,row.input,current?null:row.delivered?.status,
+      current?null:message(row.delivered)]);
     if(row.truncated)incomplete=true;
     if(row.trigger==='user') {
       const turns=view(row.input,null).messages;
@@ -90,7 +101,7 @@ function conversation(db,t) {
       used+=answer.length;
     }
   }
-  return {messages,inputs,incomplete:incomplete||used>64000,assessed};
+  return {messages,inputs,fixture,incomplete:incomplete||used>64000,assessed};
 }
 
 export function queueCase(db,id,priority) {
@@ -136,6 +147,14 @@ export function observeCases(db,ids,rate) {
         revision,t.startMs,Number(timestamped&&ev?.eligible!==false&&ev?.origin!=='reconstructed'),Number(trusted));
     syncRegression(db,id);
     compareIncoming(db,id);
+    if(request.position>1&&request.position===request.total) {
+      const earlier=db.prepare(`SELECT trace_id FROM trace_requests WHERE owner_id=? AND source=? AND session_id=?
+        AND position<?`).all(t.ownerId,t.source,t.sessionId,request.position);
+      for(const prior of earlier) {
+        syncRegression(db,prior.trace_id);
+        compareIncoming(db,prior.trace_id);
+      }
+    }
   }
 }
 
@@ -201,7 +220,7 @@ function detail(db,id,user) {
     .get(row.regressionId,row.queueId));
   const results=readRuns(db,id);
   const reply=db.prepare('SELECT output_json FROM traces WHERE trace_id=?');
-  const attempts=results.map(r=>({...r,latest:r.revision===results[0].revision,
+  const attempts=results.map(r=>({...r,
     reply:message(decode(reply.get(r.candidateId))?.output)}));
   const parents=db.prepare(`SELECT source_id FROM badcase_runs r JOIN badcase_index a ON a.trace_id=r.source_id
     WHERE candidate_id=? AND r.status='failed' AND a.regression_id IS NOT NULL`).all(id).map(v=>v.source_id);
@@ -229,6 +248,20 @@ function reopenReview({db,user,platform},id,prior) {
 
 export async function badcaseRoute(context) {
   const {db,url,user,route}=context;
+  const qualify=/^POST \/api\/v1\/badcases\/([\w.:@-]+)\/qualify$/.exec(route);
+  if(qualify){
+    const {candidateId}=await context.read();
+    return transaction(db,()=>{
+      const run=readRuns(db,qualify[1]).find(a=>a.candidateId===candidateId&&a.reason==='business_review');
+      if(!run)reject(409,'REVIEW_CLOSED');
+      const id=queueCase(db,candidateId,defaults.triage.priority.failure);
+      if(!id)reject(409,'REVIEW_UNAVAILABLE');
+      db.prepare("UPDATE badcase_index SET tier='anomaly',queue_id=? WHERE trace_id=?").run(id,candidateId);
+      reviewChanged(db,id);
+      context.platform.audit(user.id,'regression_review_requested',{source:qualify[1],candidateId,id});
+      return {id};
+    });
+  }
   const restart=/^POST \/api\/v1\/badcases\/([\w.:@-]+)\/review$/.exec(route);
   if(restart){
     const body=await context.read();

@@ -40,6 +40,11 @@ const names:Record<string,[string,string]>={
   evidence:['缺少可信回执或样本不可比','Unverified receipt or ineligible sample'],assertion:['回归规则失败','Rule failed'],
   quality:['另有质量异常','Other quality failure'],human:['人工判定失败','Failed review'],
   gates:['缺少完整门禁或业务结论','Missing gate or business evidence'],matched:['规则和质量检查通过','Rule and quality checks passed'],
+  missing_receipt:['缺少独立调用回执','Missing execution receipt'],duplicate_receipt:['调用回执重复','Repeated execution receipt'],
+  judge_evidence:['裁判评分或引文无法验证','Unverified judge evidence'],stability:['稳定性门禁未通过','Stability gate not passed'],
+  incomplete_session:['会话未收齐','Session still incomplete'],context_changed:['前文、输入或附件变化','Changed history, input or attachment'],
+  business_review:['规则通过，需复核回答含义','Rule passed, meaning needs review'],rubric_changed:['评测标准变化','Assessment criteria changed'],
+  ambiguous_version:['版本顺序不明确','Ambiguous revision order'],
   plan_mismatch:['复测轮次计划不一致','Different trial plans'],expired:['原记录已过期','Trace expired']
 };
 export const name=(key:string,t:Translate)=>Object.hasOwn(names,key)?t(...names[key]):label(key,t);

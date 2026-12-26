@@ -14,6 +14,12 @@ function Investigation({data:c}:{data:Case}) {
   const display=(s:string)=>name(s,t);
   const open=(span?:string)=>go('traces',{trace:c.traceId,span});
   const toast=useToast();
+  async function qualify(candidateId:string){
+    try {
+      const row=await api<{id:string}>(path+'/'+encodeURIComponent(c.traceId)+'/qualify',{body:{candidateId}});
+      go('review',{item:row.id,first:row.id});
+    }catch(error){toast({text:message(error,t),error:true});}
+  }
   async function reviewAgain(){
     try{
       const row=await api<{id:string}>(path+'/'+encodeURIComponent(c.traceId)+'/review',{body:{queueId:c.queueId}});
@@ -22,6 +28,7 @@ function Investigation({data:c}:{data:Case}) {
   }
   const current=c.attempts.filter(a=>a.latest);
   const passed=current.filter(a=>a.status==='passed').length;
+  const missing=[...new Set(current.filter(a=>a.status!=='passed').map(a=>a.reason))];
   return <article className={'card '+styles.detail}>
     <section>
       <div className="row spread wrap">
@@ -83,12 +90,14 @@ function Investigation({data:c}:{data:Case}) {
         c.state==='investigate'?t('缺少可审核的答复，请先核对调用链。','Check the trace for missing delivery evidence.'):
         t('两人独立判定失败后，按审核规则自动复测。预检不计为修复。','Automatic verification requires two independent failure reviews. Previews never count as fixes.')}</p>}
       {Object.entries(c.active??{}).map(([k,v])=><div key={k}><b>{display(k)}</b>　{v.join(' · ')}</div>)}
-      {c.active&&<div className="quiet">{t('按相同场景、渠道和历次用户输入匹配其他版本。需最新一组全部通过。','Matches the scenario, channel and user turns across revisions. All latest attempts must pass.')}</div>}
+      {c.active&&<div className="quiet">{t('复测会核对前文、附件、评测标准和调用回执。回答与参考修正不同，需独立复核。','Retests check history, attachments, criteria and receipts. A different answer requires independent review.')}</div>}
       {!!current.length&&<strong>{t('最新版本','Latest revision')} {current[0].version} · {passed} / {current.length} {t('通过','passed')}</strong>}
+      {missing.length>0&&<div className="actions">{missing.map(k=><Badge key={k} tone="warn">{display(k)}</Badge>)}</div>}
       {c.repeat!=null&&<p className="quiet">{t('同一版本的每个批次必须完成计划的 '+c.repeat+' 次复测，并且全部通过。','Each cohort of this revision must pass all '+c.repeat+' scheduled trials.')}</p>}
       {c.attempts.map(a=><details key={a.candidateId}>
         <summary><Badge tone={a.status==='passed'?'good':a.status==='failed'?'bad':'warn'}>{display(a.status)}</Badge> {a.version} {a.trial&&display(a.cohort)+' #'+a.trial} · {a.reason==='unresolved'?display('unresolved_check'):display(a.reason)}</summary>
-        <p>{a.reply}</p>{a.reason!=='expired'&&<button className="link" onClick={()=>go('traces',{trace:a.candidateId})}>{t('查看复测对话','Retest conversation')}</button>}
+        <p>{a.reply}</p>
+        {a.reason==='business_review'&&<button className="button" onClick={()=>void qualify(a.candidateId)}>{t('发起语义盲审','Review meaning')}</button>}{a.reason!=='expired'&&<button className="link" onClick={()=>go('traces',{trace:a.candidateId})}>{t('查看复测对话','Retest conversation')}</button>}
       </details>)}
     </section>
   </article>;
