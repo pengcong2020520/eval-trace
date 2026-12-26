@@ -71,14 +71,14 @@ function Comparison({trial:r,trace:c}:{trial:Trial;trace:Case}){
   </div>;
 }
 
-export function RepairPanel({trace:c}:{trace:Case}){
+export function RepairPanel({trace:c,refresh:reload}:{trace:Case;refresh:()=>void}){
   const {t}=useLang(),toast=useToast(),[busy,setBusy]=useState(false);
   const path='/api/v1/repairs/'+encodeURIComponent(c.traceId);
   const {data:b,error,retry}=useAbortableFetch<Batch>(c.active||c.report.business==='failed'?path:null);
   if(!error&&!b?.available&&!b?.request)return null;
   async function refresh(){
     setBusy(true);
-    try{await api(path,{body:{binding:b?.binding}});}
+    try{await api(path,{body:{binding:b?.binding}});reload();}
     catch(e){toast({text:message(e,t),error:true});}
     finally{retry();setBusy(false);}
   }

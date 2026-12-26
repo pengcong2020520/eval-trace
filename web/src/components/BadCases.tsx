@@ -1,3 +1,5 @@
+import {useState} from 'react';
+import {IterationPanel} from './IterationPanel';
 import { api, message } from '../lib/api';
 import { useToast } from '../lib/context';
 import { useAbortableFetch } from '../lib/hooks';
@@ -13,7 +15,7 @@ import {CheckSummary,CheckResults} from './IndependentChecks';
 import styles from './BadCases.module.css';
 
 const path='/api/v1/badcases';
-function Investigation({data:c}:{data:Case}) {
+function Investigation({data:c,refresh}:{data:Case;refresh:()=>void}) {
   const {t}=useLang(),{update}=useQueryState();
   const {causes,proposal,retrieval,impact,sample}=c.report;
   const display=(s:string)=>name(s,t);
@@ -55,7 +57,8 @@ function Investigation({data:c}:{data:Case}) {
         <span>{c.output||display(impact)}</span></div>
     </section>
     <CauseEvidence data={c.diagnosis}/>
-    <RepairPanel key={JSON.stringify([c.traceId,c.state,c.report.independent,c.active,c.regressionId])} trace={c}/>
+    <RepairPanel trace={c} refresh={refresh}/>
+    <IterationPanel trace={c} refresh={refresh}/>
     <CauseStudies key={JSON.stringify([c.traceId,c.state,c.report.independent,c.active])} trace={c}/>
     <section>
       <div className="row spread wrap"><h2>{t('分诊与根因','Triage and causes')}</h2>
@@ -124,9 +127,11 @@ export default function BadCases(){
     ['flag',t('全部信号','All signals'),['safety','escaped','failure','unresolved_check','judge_disagreement','unverified_quote',
       'missing_assessment','independent_failure','recurrence','negative','execution','citation_gap','L1','L2']]] as const;
   const counts=list?.counts??{};
+  const [revision,invalidate]=useState(0);
+  const refresh=()=>{queue.retry();detail.retry();invalidate(n=>n+1);};
   return <>
-    <IssueBoard traceId={detail.data?.traceId} reload={()=>{queue.retry();detail.retry();}}/>
-    <CheckSummary trace={detail.data} reload={()=>{queue.retry();detail.retry();}}/>
+    <IssueBoard key={revision} traceId={detail.data?.traceId} reload={()=>{queue.retry();detail.retry();}}/>
+    <CheckSummary trace={detail.data} reload={refresh}/>
     <div className={styles.metrics}>
       {['pending','second_review','disputed','waiting','reopened','verified'].map(s=>
         <button key={s} onClick={()=>update({state:get('state')===s?null:s,offset:null,id:null,tier:null,flag:null,case:null,group:null})}
@@ -140,7 +145,7 @@ export default function BadCases(){
         <input key={get('case')} name="case" aria-label={t('用例编号','Case ID')} defaultValue={get('case')} placeholder={t('输入用例编号后回车','Case ID + Enter')}/></form>
       {get('group')&&<Badge tone="info">{t('同类记录','Related cases')}</Badge>}
       <button className="link" onClick={()=>go('review',{tab:'badcases'})}>{t('全部记录','All cases')}</button>
-      <button className="link" onClick={()=>{queue.retry();detail.retry();}}>{t('刷新','Refresh')}</button>
+      <button className="link" onClick={refresh}>{t('刷新','Refresh')}</button>
     </div>
     <Problem error={queue.error} retry={queue.retry}/>
     {!list&&!queue.error?<Busy/>:<div className={styles.workspace}>
@@ -157,7 +162,7 @@ export default function BadCases(){
         </div>
         {list&&list.total>list.limit&&<Pager {...list} change={offset=>update({offset,id:null})}/>}
       </div>
-      {detail.error?<Problem error={detail.error} retry={detail.retry}/>:detail.data?<Investigation data={detail.data}/>:id?<Busy/>:null}
+      {detail.error?<Problem error={detail.error} retry={detail.retry}/>:detail.data?<Investigation key={JSON.stringify([revision,detail.data.traceId,detail.data.regressionId])} data={detail.data} refresh={refresh}/>:id?<Busy/>:null}
     </div>}
   </>;
 }

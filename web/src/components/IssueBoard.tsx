@@ -15,6 +15,7 @@ interface Issue extends Summary {
   factors:{severity:number;spread:number;growth:number;recurrence:number};
   versions:{version:string;sessions:number;requests:number;open:number}[];
   compatible:Summary[];
+  repairs:{changes:number;recovered:number;examples:number;regressed:number;stale:number};
   history:{sequence:number;action:string;note?:string;createdMs:number}[];
 }
 type Index={items:Issue[];total:number;active:number;requests:number};
@@ -77,6 +78,10 @@ export function IssueBoard({traceId,reload}:{traceId?:string;reload:()=>void}){
         <span>{t('涉及用例','Examples')} {d.examples} · {t('可识别用户','Identifiable users')} {d.subjects??t('未提供标识','Unknown')}
           {d.subjects!=null&&' ('+d.subjectCoverage+'/'+d.requests+')'} · {t('未解决请求','Unresolved requests')} {d.open}/{d.requests}</span>
         <span className="quiet">{t('排序得分','Priority score')} {d.score} = {t('严重度','Severity')} {d.factors.severity} + {t('影响范围','Reach')} {d.factors.spread} + {t('复发','Recurrence')} {d.factors.recurrence} + {t('会话数增长','Session growth')} {d.factors.growth}</span>
+        {!!(d.repairs.changes||d.repairs.stale)&&<div>
+          <b>{t('隔离实验去重后','Distinct local results')}</b> · {d.repairs.changes} {t('项变更','changes')} · {d.repairs.recovered} {t('条请求改善','requests improved')} · {d.repairs.examples} {t('个用例','examples')} · {d.repairs.regressed} {t('条新增失败','regressions')}
+          {!!d.repairs.stale&&<p>{t('证据已变化，未计入的实验','Stale trials excluded')} · {d.repairs.stale}</p>}
+        </div>}
         <div className={styles.issues}>{d.versions.map(v=><div key={v.version}><b>{v.version||t('版本未知','Version unknown')}</b>
           <span>{v.sessions} {t('个会话','sessions')} · {v.requests} {t('次异常','alerts')}</span></div>)}</div>
         <p className="quiet">{t('只展示受影响的会话数量，未计入各版本总流量。合并和拆分不会修改盲审记录。','These are affected sessions, without traffic denominators. Grouping never changes blind decisions.')}</p>

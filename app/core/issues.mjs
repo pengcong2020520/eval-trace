@@ -4,6 +4,8 @@ import {transaction} from './sql.mjs';
 import {compareVersions} from './regression-evidence.mjs';
 import defaults from '../eval/defaults.json' with {type:'json'};
 
+import {issueProgress,issueRepairs} from './iterations.mjs';
+
 export function initIssues(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS issue_alias(
       origin TEXT PRIMARY KEY,target TEXT NOT NULL);
@@ -23,6 +25,7 @@ export const issueFilter=visible+' AND '+issueKey+'=?';
 function scan(db) {
   const groups=new Map(),events=new Map();
   const rows=db.prepare(`SELECT ${issueKey} issue_id,b.group_key,b.trace_id,b.priority,b.state,b.started,
+    b.active_json IS NOT NULL active,EXISTS(SELECT 1 FROM iteration_events WHERE trace_id=b.trace_id) tracked,
     t.owner_id,t.agent_id,t.agent_version,t.source,t.environment,r.session_id,r.case_id,r.series,
     json_extract(t.metadata_json,'$.requestTrace.evaluation.topic') topic,
     json_extract(t.metadata_json,'$.requestTrace.evaluation.subjectId') subject,
@@ -32,6 +35,7 @@ function scan(db) {
     WHERE ${visible} ORDER BY b.started,b.trace_id`);
   for(const record of rows.iterate()){
     const row=decode(record);
+    issueProgress(db,row);
     if(!groups.has(row.issueId))groups.set(row.issueId,[]);
     groups.get(row.issueId).push(row);
   }
@@ -74,7 +78,7 @@ function project(id,rows,tracking={}) {
   const band=lead.priority>=priority.urgent||recurrence?'P0':score>=priority.failure?'P1':'P2';
   const state=!open.length?'closed':recurrence?'reopened':open.every(r=>r.state==='waiting')?'waiting':
     tracking.assignee?'investigating':'open';
-  return {id,revision:hash(json([tracking.last,rows.map(r=>[r.traceId,r.state,r.priority,r.flags])])),
+  return {id,revision:hash(json([tracking.last,rows.map(r=>[r.traceId,r.state,r.priority,r.flags,r.iteration])])),
     boundary:boundary(first),agentId:first.agentId,topic:first.topic,cause:lead.cause,label:lead.label,
     state,band,score,factors,flags,versions,requests:rows.length,sessions,open:open.length,
     subjects:subjects.length?count(subjects,r=>r.subject):null,subjectCoverage:subjects.length,
@@ -143,7 +147,7 @@ export async function issueRoute(context) {
     const groups=scan(db),issue=groups.find(i=>i.id===id);
     if(!issue)reject(404,'ISSUE_NOT_FOUND');
     const compatible=groups.filter(i=>i.boundary===issue.boundary&&i.id!==id);
-    return {...publicIssue(issue),history:history(db,id),
+    return {...publicIssue(issue),repairs:issueRepairs(db,issue.members),history:history(db,id),
       compatible:compatible.map(({id,revision,label,cause,requests})=>({id,revision,label,cause,requests}))};
   }
   const body=redactor.object(await context.read());

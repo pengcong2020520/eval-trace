@@ -47,9 +47,11 @@ export function stageOf(policy) {
   return policy.mode === 'canary' ? 'canary_' + policy.canaryWeightPct : policy.mode;
 }
 
+export const releasePath=Object.freeze(['off', 'shadow', 'canary_5', 'canary_20', 'ab_50_50', 'full']);
+
 export function nextStep({ policy, managed, startedAt, now, stages, shadow, safety, ab }) {
   const current = stageOf(policy);
-  const path = ['off', 'shadow', 'canary_5', 'canary_20', 'ab_50_50', 'full'];
+  const path = releasePath;
   const index = path.indexOf(current);
   const next = index < 0 ? null : path[index + 1] || null;
   const blockers = [];
