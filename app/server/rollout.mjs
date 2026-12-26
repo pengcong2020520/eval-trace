@@ -1,3 +1,5 @@
+import defaults from '../eval/rollout-defaults.json' with { type:'json' };
+import { DEFAULT_WORKFLOW_STEPS } from '../agents/catalogue.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -16,10 +18,10 @@ export function ensureRolloutPolicy(db) {
     agent_id TEXT PRIMARY KEY, experiment_id TEXT, mode TEXT NOT NULL DEFAULT 'off', canary_weight_pct INTEGER NOT NULL DEFAULT 0,
     stable_version TEXT, stable_hash TEXT, canary_version TEXT, canary_hash TEXT,
     whitelist_users_json TEXT NOT NULL DEFAULT '[]', rollback_epoch INTEGER NOT NULL DEFAULT 0, blocked_hashes_json TEXT NOT NULL DEFAULT '[]',
-    min_samples INTEGER NOT NULL DEFAULT 20, max_error_rate REAL NOT NULL DEFAULT 0.02, max_review_rate REAL NOT NULL DEFAULT 0.05,
-    max_p95_ms REAL NOT NULL DEFAULT 12000, max_avg_cost REAL NOT NULL DEFAULT 0.25, currency TEXT NOT NULL DEFAULT 'CNY',
-    unit_adopted_value REAL NOT NULL DEFAULT 1, min_users_per_arm INTEGER NOT NULL DEFAULT 5, min_tasks_per_arm INTEGER NOT NULL DEFAULT 5,
-    baseline_rate REAL NOT NULL DEFAULT 0.2, mde REAL NOT NULL DEFAULT 0.5, window_start TEXT, window_end TEXT, updated_ms INTEGER NOT NULL)`);
+    min_samples INTEGER NOT NULL, max_error_rate REAL NOT NULL, max_review_rate REAL NOT NULL,
+    max_p95_ms REAL NOT NULL, max_avg_cost REAL NOT NULL, currency TEXT NOT NULL,
+    unit_adopted_value REAL NOT NULL, min_users_per_arm INTEGER NOT NULL, min_tasks_per_arm INTEGER NOT NULL,
+    baseline_rate REAL NOT NULL, mde REAL NOT NULL, window_start TEXT, window_end TEXT, updated_ms INTEGER NOT NULL)`);
 }
 
 export function ensureRolloutSchema(db) {
@@ -66,8 +68,7 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
     const row = rows();
     if (!row) return { agent_id: agentId, experiment_id: null, mode: 'off', canary_weight_pct: 0, stable_version: fallbackStable, stable_hash: fallbackStable ? hashFor(fallbackStable) : null,
       canary_version: fallbackCandidate, canary_hash: fallbackCandidate ? hashFor(fallbackCandidate) : null, whitelist_users_json: '[]', rollback_epoch: 0, blocked_hashes_json: '[]',
-      min_samples: 20, max_error_rate: 0.02, max_review_rate: 0.05, max_p95_ms: 12000, max_avg_cost: 0.25, currency: 'CNY', unit_adopted_value: 1,
-      min_users_per_arm: 5, min_tasks_per_arm: 5, baseline_rate: 0.2, mde: 0.5, window_start: null, window_end: null };
+      ...defaults.policy, window_start: null, window_end: null };
     return row;
   }
   function policyView(row = rawPolicy()) {
@@ -271,7 +272,8 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
 
   function simulate(input = {}) {
     if (!input || typeof input!=='object' || Array.isArray(input)) invalid('INVALID_SIMULATION');
-    const {stableUsers=20,canaryUsers=20,tasksPerUser=1}=input;
+    const { usersPerArm, tasksPerUser: defaultTasks } = defaults.simulation;
+    const {stableUsers=usersPerArm,canaryUsers=usersPerArm,tasksPerUser=defaultTasks}=input;
     if (input.tasks!==undefined && (!Array.isArray(input.tasks)||input.tasks.length>10000)) invalid('INVALID_SIMULATION_SIZE');
     if (!input.tasks?.length) {
       if (![stableUsers,canaryUsers,tasksPerUser].every(v=>Number.isSafeInteger(v)&&v>0) ||
@@ -283,14 +285,16 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
     const at = now();
     const row = rawPolicy();
     const policy = { experimentId: 'simulation', stableVersion: 'sim-stable', canaryVersion: 'sim-canary', stableHash: 'sim-stable-hash', canaryHash: 'sim-canary-hash',
-      windowStart: new Date(at - 86400000).toISOString(), windowEnd: new Date(at - 1000).toISOString(), currency: row.currency || 'CNY',
-      minUsersPerArm: 5, minTasksPerArm: 5, baselineRate: 0.2, mde: 0.5, unitValueKnown: true, unitValue: row.unit_adopted_value || 1, rollbackEpoch: 0, revision: 1, ...(input.policy || {}) };
+      windowStart: new Date(at - 86400000).toISOString(), windowEnd: new Date(at - 1000).toISOString(), currency: row.currency,
+      minUsersPerArm:row.min_users_per_arm, minTasksPerArm:row.min_tasks_per_arm,
+      baselineRate:row.baseline_rate, mde:row.mde, unitValueKnown:row.unit_adopted_value>0, unitValue:row.unit_adopted_value, rollbackEpoch: 0, revision: 1, ...(input.policy || {}) };
     let tasks = Array.isArray(input.tasks) && input.tasks.length ? input.tasks : null;
     if (!tasks) {
-      const cost = typeof input.cost === 'number' ? input.cost : 0.1;
+      const cost = input.cost ?? defaults.simulation.cost;
+      if (!Number.isFinite(cost) || cost<0) invalid('INVALID_SIMULATION_COST');
       const start = Date.parse(policy.windowStart), end = Date.parse(policy.windowEnd);
       tasks = [];
-      for (const [arm, users, rate, offset] of [['stable', stableUsers, input.stableAdoptionRate ?? 0.05, 0], ['canary', canaryUsers, input.canaryAdoptionRate ?? 0.8, 1]]) {
+      for (const [arm, users, rate, offset] of [['stable', stableUsers, input.stableAdoptionRate ?? policy.baselineRate, 0], ['canary', canaryUsers, input.canaryAdoptionRate ?? policy.baselineRate, 1]]) {
         for (let i = 0; i < users; i++) for (let k = 0; k < tasksPerUser; k++) {
           const created = start + 3600000 + (offset * 1000) + i * 100 + k;
           const finished = created + 60000;
@@ -356,7 +360,7 @@ export function createRolloutEngine({ db, provider, instanceId, now = () => Date
     const row = rows();
     if (engineClosed || !row || row.mode !== 'shadow' || !row.canary_version || activeOwners >= 4) return null;
     const descriptor = catalogue?.variants?.[row.canary_version];
-    const step = descriptor?.steps?.[0]?.id || 'outline';
+    const step = descriptor?.steps?.[0]?.id || provider.workflow?.steps?.[0]?.id || DEFAULT_WORKFLOW_STEPS[0].id;
     const sourceTaskId = taskId || randomUUID();
     const shadowOwnerId = `shadow:${ownerId}`;
     const shadowThreadId = `shadow-thread-${sourceTaskId}`;

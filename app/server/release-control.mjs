@@ -12,7 +12,13 @@ function stageEvidence(jobs, policy) {
   return ['L1', 'L2', 'L3', 'security'].map(stage => {
     const run = runs.find(r => r.stage === stage);
     const live = stage === 'L2' || stage === 'L3';
-    const matched = !live || (run?.source === 'live-model' && run.candidateVariant === policy.canaryVersion
+    // A successful walkthrough or an earlier pack cannot satisfy this
+    // release's L1 gate. Security remains an application-wide contract.
+    const scopedL1 = stage !== 'L1' || (capabilities.L1?.available && run?.scope === 'agent-pack' &&
+      run.agentId === policy.agentId && run.agentHash === policy.canaryHash &&
+      run.candidateVariant === policy.canaryVersion && run.configurationSha256 &&
+      run.configurationSha256 === capabilities.L1.configDigest);
+    const matched = !live ? scopedL1 : (run?.source === 'live-model' && run.candidateVariant === policy.canaryVersion
       && run.baselineVariant === policy.stableVersion && run.releaseGate?.passed === true
       && capabilities[stage]?.available && run.configurationSha256 && run.configurationSha256 === capabilities[stage].configDigest);
     const multiTurn = stage === 'L3' ? run?.multiTurn ?? null : null;

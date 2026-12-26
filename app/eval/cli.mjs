@@ -1,3 +1,4 @@
+import { demoPasswordFor } from './demo-accounts.mjs';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fail, nonempty } from './validation.mjs';
@@ -11,7 +12,7 @@ export async function report(data, filename, consoleValue = data) {
   console.log(JSON.stringify(consoleValue, null, 2));
 }
 export function liveApplicationConfig() {
-  return { baseUrl: process.env.EVAL_APP_URL, adminPassword: process.env.APP_ADMIN_PASSWORD || 'local-demo', variant: process.env.EVAL_AGENT_VARIANT };
+  return { baseUrl: process.env.EVAL_APP_URL, adminPassword: process.env.APP_ADMIN_PASSWORD || demoPasswordFor(process.env.EVAL_APP_URL), variant: process.env.EVAL_AGENT_VARIANT };
 }
 export function liveJudgeConfig() {
   return { baseUrl: process.env.EVAL_JUDGE_URL, apiKey: process.env.EVAL_JUDGE_API_KEY,

@@ -1,5 +1,8 @@
 {
   "schemaVersion": "1.0",
+  "scenario": "scenario.json",
+  "l1Suite": "l1-suite.json",
+  "exampleOnly": true,
   "agentId": "doc-architect",
   "stable": "doc-architect@1.0.0",
   "candidate": "doc-architect@2.0.0",

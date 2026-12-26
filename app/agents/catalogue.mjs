@@ -1,3 +1,4 @@
+import { scenarioFromData } from './scenario.mjs';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -11,8 +12,8 @@ const MAX_WORKFLOW_STEPS = 10;
 const MAX_CATALOGUE_FILE_BYTES = 256 * 1024;
 
 export const DEFAULT_WORKFLOW_STEPS = freeze([
-  { id: 'outline', label: 'Outline & review', confirm: true, writes: ['drafts'], checks: ['file-exists', 'format'] },
-  { id: 'final', label: 'Final artifact', confirm: false, writes: ['outputs'], checks: ['file-exists', 'format'] },
+  { id: 'review', label: 'Review', confirm: true, writes: ['drafts'], checks: ['file-exists', 'format'] },
+  { id: 'deliver', label: 'Deliver', confirm: false, writes: ['outputs'], checks: ['file-exists', 'format'] },
 ]);
 
 const sha = (text) => createHash('sha256').update(text).digest('hex');
@@ -98,15 +99,12 @@ function parseJsonObject(text, label) {
   return value;
 }
 
-function defaultStepLabel(stepId, confirm, isLast) {
-  if (stepId === 'outline') return 'Outline & review';
-  if (stepId === 'final') return 'Final artifact';
+function defaultStepLabel(stepId, confirm) {
   const title = stepId
     .split('-')
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
   if (confirm) return `${title} & review`;
-  if (isLast) return title;
   return title;
 }
 
@@ -159,7 +157,7 @@ function normalizeWorkflowSteps(workflow, agentId) {
     }
     return {
       id: step.id,
-      label: step.label ? step.label.trim() : defaultStepLabel(step.id, confirm, isLast),
+      label: step.label ? step.label.trim() : defaultStepLabel(step.id, confirm),
       confirm,
       writes,
       checks,
@@ -305,6 +303,7 @@ export function loadVersionedCatalogue({ root = DEFAULT_ROOT, index = 'catalogue
     variants[variant] = freeze({
       variant,
       id: bundle.agent.id,
+      bundleDirectory: base,
       version: bundle.agent.version,
       hash: sha(canonical(artifact)),
       instructions: role.text,
@@ -333,8 +332,26 @@ export function loadVersionedCatalogue({ root = DEFAULT_ROOT, index = 'catalogue
     fail('Stable and candidate must be distinct verified versions');
   }
 
+  // A pack may opt into a bounded local L1 suite. Without one, only
+  // reviewed cases supplied by this installation are evaluated.
+  if (manifest.exampleOnly !== undefined && typeof manifest.exampleOnly !== 'boolean') fail('Invalid exampleOnly flag');
+  let l1Cases = [];
+  if (manifest.l1Suite !== undefined) {
+    const file = readSafeFile(resolvedRoot, manifest.l1Suite);
+    try { l1Cases = JSON.parse(file.text); } catch { fail('Invalid L1 suite'); }
+    if (!Array.isArray(l1Cases) || !l1Cases.length || l1Cases.length > 100 ||
+        l1Cases.some(item => !item || typeof item.id !== 'string' || !item.id.trim() ||
+          typeof item.prompt !== 'string' || !item.prompt.trim() || !item.l1Assertions ||
+          item.referenceFixture !== undefined) || new Set(l1Cases.map(item => item.id)).size !== l1Cases.length) {
+      fail('Invalid L1 suite');
+    }
+  }
   const result = {
+    l1Cases,
+    exampleOnly: manifest.exampleOnly === true,
     root: resolvedRoot,
+    scenario: manifest.scenario === undefined ? null :
+      scenarioFromData(parseJsonObject(readSafeFile(resolvedRoot, manifest.scenario).text, 'Scenario')),
     agentId: manifest.agentId,
     stable,
     candidate,

@@ -17,10 +17,19 @@ import { computeRequestFingerprint } from '../app/scripts/replay-tap.mjs';
 
 const sha = (value) => createHash('sha256').update(value).digest('hex');
 
+const specWorkflow = {
+  id: 'spec-flow',
+  steps: [
+    { id: 'outline', confirm: true, writes: ['drafts'], checks: ['file-exists', 'format'] },
+    { id: 'final', confirm: false, writes: ['outputs'], checks: ['file-exists', 'format'] },
+  ],
+};
+
 function makeMultiTurnProvider({ dropSectionAOnRevise = false } = {}) {
   const calls = [];
   return {
     calls,
+    workflow: specWorkflow,
     requiredSkills: ['spec-writer'],
     async generate({ prompt, step, revision = '', reviseCount = 0 }) {
       calls.push({ prompt, step, revision, reviseCount });
@@ -550,13 +559,7 @@ test('eval-compare CLI compares variants across --repeat 3 with multi-turn revis
       skills: [],
       execution: { sandbox: 'read-only', approvalPolicy: 'never', nativeShell: false, nativeFileWrite: false },
       tools: [],
-      workflow: {
-        id: 'spec-flow',
-        steps: [
-          { id: 'outline', confirm: true, writes: ['drafts'], checks: ['file-exists', 'format'] },
-          { id: 'final', confirm: false, writes: ['outputs'], checks: ['file-exists', 'format'] },
-        ],
-      },
+      workflow: specWorkflow,
       scenes: { quality: { maxOutputTokens: 1024 } },
     });
 
@@ -706,6 +709,7 @@ test('eval-compare distinguishes pass^3 < pass@3 under flaky provider across rep
     outJson: path.join(root, 'flaky.json'),
     outMd: path.join(root, 'flaky.md'),
     providerFactory: ({ role }) => ({
+      workflow: specWorkflow,
       requiredSkills: ['spec-writer'],
       async generate({ step }) {
         if (step === 'outline') {

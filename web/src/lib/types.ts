@@ -4,7 +4,7 @@ import type { Analysis, Related } from './diagnosis';
 export interface User {id:string;username:string;role:Role}
 export interface Health {
   mode: 'replay'|'native'|'external'; version: string; authMode: 'demo'|'preprovisioned';
-  availableVariants: string[]; evidenceMode: string;
+  availableVariants: string[]; evidenceMode: string; capabilities?:{regressionExample?:boolean};
 }
 export interface Page<T> {items:T[];limit:number;offset:number;total:number}
 export interface TraceRow {

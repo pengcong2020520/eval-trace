@@ -82,7 +82,7 @@ A halted canary hash rejects new turns with `409 {error:"CANARY_ROLLED_BACK",sta
 
 ## Replay catalogue
 
-`GET /demo-scenario` exposes the replay catalogue containing the supplied request and revision. Unsupported semantic requests fail and are never presented as a model answer.
+Set the optional `scenario` field in a pack’s `catalogue.json` to a JSON file within the pack. `GET /demo-scenario` returns its request, revision and attachments. Without a scenario the editor starts empty. The sample regression action appears only when the scenario provides a `regressionExample`. Unsupported semantic requests fail and are never presented as a model answer.
 
 ## Browser views and controls
 

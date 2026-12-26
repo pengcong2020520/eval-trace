@@ -42,6 +42,8 @@ const reasons: Record<string, [string,string]> = {
   LIVE_RUNTIME_REQUIRED: ['需要启用真实模型运行环境。','A live model runtime is required.'],
   LIVE_BASELINE_REQUIRED: ['缺少与当前数据集匹配的基线报告。','Supply a baseline for this dataset.'],
   LIVE_PARETO_EVIDENCE_REQUIRED: ['尚无可比较的真实质量、成本与延迟数据。','Live quality, cost and latency evidence is missing.'],
+  EVALUATION_REPLAY_NOT_CONFIGURED: ['请先为当前智能体配置回放。','Set up replay for this agent first.'],
+  EVALUATION_CORE_EMPTY: ['当前智能体没有规则题集或已审核的回归用例。','This agent has no rule suite or reviewed regression cases.'],
   LIVE_EVALUATION_NOT_CONFIGURED: ['尚未配置线上评测。','Live evaluation has not been configured.'],
   HUMAN_REVIEWED_DATASET_REQUIRED: ['请选择经过人工审核的数据集。','Choose a human-reviewed dataset.'],
   HUMAN_REVIEW_REQUIRED: ['真实评测前，需先由另一位审核员独立复核。','Complete an independent review before a live run.'],

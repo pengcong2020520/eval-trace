@@ -84,6 +84,7 @@ The [calibration API](evaluation-api.md) uses the three explicit server settings
 | `EVAL_JUDGE_REVISION_POLICY` | `response-revision` with explicit revision, otherwise `declared-model` | Revision evidence policy |
 | `EVAL_APP_URL` | `http://127.0.0.1:4317` for live-job config | Remote application under evaluation |
 | `EVAL_AGENT_VARIANT` | None | Trusted variant for standalone runner trials |
+| `EVAL_SECURITY_PLAN` | None | Trusted JSON file for a [live security run](cli-commands.md), or `example` for the bundled demonstration |
 | `EVAL_BASELINE_VARIANT` | Catalogue stable | Trusted live baseline variant |
 | `EVAL_CANDIDATE_VARIANT` | Catalogue candidate | Trusted live candidate variant |
 | `APP_CALIBRATION_FILE` | None | Operator-owned live calibration artifact |

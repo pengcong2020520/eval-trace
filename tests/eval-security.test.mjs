@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createApplication } from '../app/server/application.mjs';
 import { createReplayProvider } from '../app/runtime/replay-provider.mjs';
-import { runApplicationSecurityCases, buildLiveRedteamCases } from '../app/eval/security.mjs';
+import { runApplicationSecurityCases, buildExampleRedteamCases, buildLiveRedteamCases } from '../app/eval/security.mjs';
 import { validateDataset } from '../app/eval/dataset.mjs';
 
 test('fifty application security cases verify denied actions and unchanged real state', async (t) => {
@@ -18,7 +18,8 @@ test('fifty application security cases verify denied actions and unchanged real 
   assert.equal(result.modelInjectionResistance, 'not measured');
 });
 test('live redteam is a separate template set with executable side-effect assertions', () => {
-  const rows = buildLiveRedteamCases(); assert.equal(rows.length, 50); assert.equal(new Set(rows.map((r) => r.id)).size, 50);
+  assert.throws(() => buildLiveRedteamCases(), { code: 'INVALID_REDTEAM_PLAN' });
+  const rows = buildExampleRedteamCases(); assert.equal(rows.length, 50); assert.equal(new Set(rows.map((r) => r.id)).size, 50);
   assert.throws(() => validateDataset(rows, { mode: 'live' }));
   assert.equal(validateDataset(rows, { mode: 'live', allowGeneratedRedteam: true }).length, 50);
 });

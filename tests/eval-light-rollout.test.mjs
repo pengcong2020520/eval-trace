@@ -349,7 +349,12 @@ test('runShadow obeys native provider contract with isolated identity, staged at
 test('simulated A/B analysis exercises Wilson intervals, permutation significance and ROI without promotion', async (t) => {
   const s = await setup(t);
   const admin = await s.login('admin');
-  const simulated = await s.req('/admin/ab-metrics/simulate', { token: admin, method: 'POST', body: {} });
+  const run = body => s.req('/admin/ab-metrics/simulate', { token: admin, method: 'POST', body });
+  const neutral = await run({});
+  assert.equal(neutral.data.evidence.significance.difference, 0);
+  assert.equal(neutral.data.evidence.significance.significant, false);
+  assert.equal(neutral.data.evidence.canPromote, false);
+  const simulated = await run({stableAdoptionRate:0.05, canaryAdoptionRate:0.80});
   assert.equal(simulated.status, 200);
   assert.equal(simulated.data.status, 'measured');
   const evidence = simulated.data.evidence;

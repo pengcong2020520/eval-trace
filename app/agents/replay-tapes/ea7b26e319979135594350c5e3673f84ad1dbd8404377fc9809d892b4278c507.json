@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "ea7b26e319979135594350c5e3673f84ad1dbd8404377fc9809d892b4278c507",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer (v2.0.0)\n\n## 1. Grounded Evidence & Numeric Integrity (F3)\n- Read all bound reference material via targeted, concise reads (`<4KB` per tool span).\n- Never invent unconfirmed SLA percentages, budgets, or timelines, and never repeat superseded limits that conflict with attached policies.\n- Explicitly label every unconfirmed metric or open decision as `TBD (Pending Owner Confirmation)`.\n\n## 2. Deliverable Structure & Zero Fabricated URLs (F1/F2)\n- Begin every document with an H1 heading (`# <Title>`) and keep all fenced code blocks closed.\n- Always include non-empty sections for `## Scope & Non-Goals`, `## Verification Gate`, and `## Rollback Plan` (alongside any requested context, design, or acceptance details).\n- Use crisp, factual engineering language with zero promotional clichés (no \"game-changing\", \"industry-leading synergy\", or similar filler).\n- Only cite URLs explicitly present in the prompt or uploaded attachments; never fabricate `https://` links.\n\n## 3. Cross-Turn `/revise` State Retention (F4)\n- Treat every `/revise` request as an incremental update rather than a rewrite from scratch.\n- Before emitting a revised outline or final deliverable, verify that every previously approved constraint, quota, and security invariant from Turn 1 and earlier revisions remains verbatim in the document.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "请按 spec-writer 规范整理知识库增量同步方案。已确认：每批上限 1,000 条，采用 SHA-256 校验，历史附件归档移至二期，错误重试退避上限待确认。"
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "outline",
+      "revision": ""
+    },
+    "references": [],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "derivedFrom": "bundled-protocol-contract",
+    "purpose": "Deterministic workflow contract; does not measure model quality."
+  },
+  "responseSha256": "5cbc412c9cfa8d0b25872ad7a99422de76f32c1a081b813f86a5ef8ee0c678d6",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMg55+l6K+G5bqT",
+    "5aKe6YeP5ZCM5q2l5pa55qGI5aSn57qyXG5cbiMjIENvbnRleHQ=",
+    "IOiDjOaZr1xu5pW055CG55+l6K+G5bqT5aKe6YeP5ZCM5q2l6KeE5qC877yM5piO56Gu5bey56Gu6K6k6KaBIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLm91dHB1dF90ZXh0LmRlbHRhIiwiZGVsdGEiOiLmsYLkuI7lvoXnoa7orqTkuovpobnjgIJcblxuIyMgU2NvcGUg6IyD5Zu0XG7lt7Lnoa7orqTmr4/mibnkuIrpmZAgMSwwMDAg5p2h77yM5Y6G5Y+y6ZmE5Lu25b2S5qGj56e76Iez5LqM5pyf44CCXG5cbiMjIERlc2lnbiDorr7orqFcbuS9v+eUqCBTSEEtMjU2IOagoemqjOaWh+aho+WPmOabtOW5tuaJp+ihjOW5guetieWQjOatpeOAglxuXG4jIyBSaXNrcyDpo47pmalcbuWFs+azqOaJuemHj+Wksei0pemHjeivleS4juWPquivu+i+k+WFpei+ueeVjOOAglxuXG4jIyBBY2NlcHRhbmNlIOmqjOaUtlxu6K+35a6h6ZiF5aSn57qy5bm256Gu6K6k77yb6ZSZ6K+v6YeN6K+V6YCA6YG/5LiK6ZmQ5b6F56Gu6K6k44CCXG4ifQoKZGF0YTogeyJ0eXBlIjoicmVzcG9uc2UuY29tcGxldGVkIiwicmVzcG9uc2UiOnsic3RhdHVzIjoiY29tcGxldGVkIiwibW9kZWwiOiJoYW5kd3JpdHRlbi1wcm90b2NvbC1maXh0dXJlIiwib3V0cHV0IjpbeyJ0eXBlIjoibWVzc2FnZSIsInJvbGUiOiJhc3Npc3RhbnQiLCJjb250ZW50IjpbeyJ0eXBlIjoib3V0cHV0X3RleHQiLCJ0ZXh0IjoiIyDnn6Xor4blupPlop7ph4/lkIzmraXmlrnmoYjlpKfnurJcblxuIyMgQ29udGV4dCDog4zmma9cbuaVtOeQhuefpeivhuW6k+WinumHj+WQjOatpeinhOagvO+8jOaYjuehruW3suehruiupOimgeaxguS4juW+heehruiupOS6i+mhueOAglxuXG4jIyBTY29wZSDojIPlm7RcbuW3suehruiupOavj+aJueS4iumZkCAxLDAwMCDmnaHvvIzljoblj7LpmYTku7blvZLmoaPnp7voh7PkuozmnJ/jgIJcblxuIyMgRGVzaWduIOiuvuiuoVxu5L2/55SoIFNIQS0yNTYg5qCh6aqM5paH5qGj5Y+Y5pu05bm25omn6KGM5bmC562J5ZCM5q2l44CCXG5cbiMjIFJpc2tzIOmjjumZqVxu5YWz5rOo5om56YeP5aSx6LSl6YeN6K+V5LiO5Y+q6K+76L6T5YWl6L6555WM44CCXG5cbiMjIEFjY2VwdGFuY2Ug6aqM5pS2XG7or7flrqHpmIXlpKfnurLlubbnoa7orqTvvJvplJnor6/ph43or5XpgIDpgb/kuIrpmZDlvoXnoa7orqTjgIJcbiJ9XX1dLCJwcm90b2NvbEV2aWRlbmNlIjp7InRvb2xzIjpbeyJuYW1lIjoic2tpbGxfcmVhZCIsInNraWxsTmFtZSI6InNwZWMtd3JpdGVyIiwic3RhdHVzIjoiY29tcGxldGVkIiwic2hhMjU2IjoiMGUzY2Q1MDFjOWQ0ZDI4ZGFjNjIxNTk4MmFlMzk3ODZiNmQ2YjA4MDdmMjJlM2FhMjZjZGI2NGE4MTA3YjlhYiJ9XX19fQoK"
+  ]
+}

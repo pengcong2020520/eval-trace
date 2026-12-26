@@ -1,7 +1,9 @@
+import { demoPasswordFor } from '../eval/demo-accounts.mjs';
 /** Shared bootstrap/preflight configuration. Resolving it performs no network calls. */
 export function liveEvaluationConfig({ env = process.env, catalogue = null } = {}) {
+  const baseUrl = env.EVAL_APP_URL || 'http://127.0.0.1:4317';
   return {
-    app: { baseUrl: env.EVAL_APP_URL || 'http://127.0.0.1:4317', adminPassword: env.APP_ADMIN_PASSWORD || 'local-demo' },
+    app: { baseUrl, adminPassword: env.APP_ADMIN_PASSWORD || demoPasswordFor(baseUrl) },
     judge: {
       baseUrl: env.EVAL_JUDGE_URL || env.AGENT_GATEWAY_URL,
       apiKey: env.EVAL_JUDGE_API_KEY || env.AGENT_GATEWAY_KEY,

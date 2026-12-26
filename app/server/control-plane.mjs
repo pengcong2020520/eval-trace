@@ -24,8 +24,9 @@ export function createControlPlane({ dataDir, db, provider, services = null, tra
   for (const [name, type] of [['agent_hash','TEXT'],['proposal_json','TEXT'],['scene','TEXT']]) if (!all('PRAGMA table_info(tasks)').some(column => column.name === name)) db.exec(`ALTER TABLE tasks ADD COLUMN ${name} ${type}`);
   let ready = false, stopped = false, maintenance = null;
   const mode = provider.mode || 'replay';
-  const agentId = provider.catalogue?.agentId || provider.agentId || 'doc-architect';
-  const fallbackHash = hash(JSON.stringify({ id: agentId, version: '1.0.0', mode, requiredSkills: provider.requiredSkills || [] }));
+  const agentId = provider.catalogue?.agentId || provider.catalog?.agentId || provider.agentId || 'default-agent';
+  const version = provider.agentVersion || 'unversioned';
+  const fallbackHash = hash(JSON.stringify({ id: agentId, version, mode, requiredSkills: provider.requiredSkills || [] }));
   function versions() {
     const catalogue = provider.catalogue || provider.catalog;
     return catalogue?.versions || (provider.availableVariants || []).map((id, index) => ({ id, version: id, hash: index === 0 ? fallbackHash : hash(JSON.stringify({ id, mode })) }));
@@ -41,7 +42,7 @@ export function createControlPlane({ dataDir, db, provider, services = null, tra
   function sessionFact(session) { queue(session.owner_id, 'recordSession', { id: session.id, name: session.name }); }
   function taskFact(task) {
     const result = parsed(task.result_json);const receipts=all('SELECT result_json FROM turns WHERE owner_id=? AND task_id=?',task.owner_id,task.id).map(row=>parsed(row.result_json).usage);const accountingComplete=receipts.length>0 && receipts.every(usage=>usage && usage.priced!==false && Number.isFinite(usage.estimatedCost) && ['CNY','USD'].includes(usage.currency));
-    queue(task.owner_id, 'recordTask', { taskId: task.id, threadId: task.session_id, variant: task.agent_variant || `${agentId}@1.0.0`, agentHash: task.agent_hash || fallbackHash,
+    queue(task.owner_id, 'recordTask', { taskId: task.id, threadId: task.session_id, variant: task.agent_variant || `${agentId}@${version}`, agentHash: task.agent_hash || fallbackHash,
       accountingComplete,status: task.status === 'proposed' ? 'queued' : task.status, isSeed: false, isEval: /^eval_trial_/.test(q('SELECT username FROM users WHERE id=?',task.owner_id)?.username || ''),
       createdAt: new Date(task.created_ms).toISOString(), finishedAt: ['completed','failed','cancelled'].includes(task.status) ? new Date(task.updated_ms).toISOString() : null,
       elapsedMs: all('SELECT elapsed_ms FROM turns WHERE owner_id=? AND task_id=?', task.owner_id, task.id).reduce((sum,row)=>sum+row.elapsed_ms,0), reviseCount: task.revise_count, contractPassed: task.status === 'completed' ? result.checks?.every(check=>check.passed === true) === true : null });
@@ -83,7 +84,7 @@ export function createControlPlane({ dataDir, db, provider, services = null, tra
     const catalogue = provider.catalogue || provider.catalog;
     const stableVariant = catalogue?.variants?.[catalogue.stable] || catalogue?.versions?.[0] || null;
     const steps = stableVariant?.steps || provider.workflow?.steps || DEFAULT_WORKFLOW_STEPS;
-    const id = stableVariant?.workflow?.id || provider.workflow?.id || 'write-spec';
+    const id = stableVariant?.workflow?.id || provider.workflow?.id || agentId;
     return {
       id,
       steps: steps.map((step) => ({
@@ -95,7 +96,7 @@ export function createControlPlane({ dataDir, db, provider, services = null, tra
   }
   return {services,agentId,redactor,queue,audit,sessionFact,taskFact,turnFact,event,snapshot,budget,binding,beforeDispatch,versions,
     async ready(){if(ready)return;await services.ready();db.exec('BEGIN IMMEDIATE');try{for(const session of all('SELECT * FROM sessions')) sessionFact(session);for(const task of all('SELECT * FROM tasks'))taskFact(task);for(const turn of all('SELECT * FROM turns'))turnFact(turn);db.exec('COMMIT');ready=true;}catch(error){db.exec('ROLLBACK');throw error;}},
-    workbench(owner,viewer,activeOwners){const latest=all('SELECT result_json FROM turns WHERE owner_id=? ORDER BY created_ms DESC LIMIT 1',owner).map(row=>parsed(row.result_json))[0];return {viewer,mode,storageMode:services.mode,agent:{id:agentId,version:latest?.variant || versions()[0]?.version || '1.0.0',hash:latest?.agentHash || versions()[0]?.hash || fallbackHash},workflow:activeWorkflow(),selectedModel:latest?.selectedModel || provider.model || null,modelSource:latest?.modelSource || (mode==='replay'?'protocol-fixture':mode==='external'?'external-agent':'configured-quality'),runtime:{activeOwners,limit:4,isolation:provider.sandbox || 'directory-and-auth-demo'},budget:budget(owner),capabilities:{proposals:true,previews:true,adoption:true}};},
+    workbench(owner,viewer,activeOwners){const latest=all('SELECT result_json FROM turns WHERE owner_id=? ORDER BY created_ms DESC LIMIT 1',owner).map(row=>parsed(row.result_json))[0];return {viewer,mode,storageMode:services.mode,agent:{id:agentId,version:latest?.variant || versions()[0]?.version || version,hash:latest?.agentHash || versions()[0]?.hash || fallbackHash},workflow:activeWorkflow(),selectedModel:latest?.selectedModel || provider.model || null,modelSource:latest?.modelSource || (mode==='replay'?'protocol-fixture':mode==='external'?'external-agent':'configured-quality'),runtime:{activeOwners,limit:4,isolation:provider.sandbox || 'directory-and-auth-demo'},budget:budget(owner),capabilities:{proposals:true,previews:true,adoption:true}};},
     traces(session){return all('SELECT * FROM turns WHERE session_id=? AND owner_id=? ORDER BY created_ms,rowid',session.id,session.owner_id).map(turn=>({turnId:turn.id,taskId:turn.task_id,stepIndex:turn.step_index,traceId:turn.trace_id,spanId:turn.span_id,links:turn.previous_trace_id?[{traceId:turn.previous_trace_id,spanId:turn.previous_span_id}]:[],elapsedMs:turn.elapsed_ms,queueWaitMs:parsed(turn.result_json).observation?.snapshot?.spans?.[0]?.attributes?.['latency.queue_wait_ms'] ?? null,source:mode==='replay'?'protocol-fixture':mode==='external'?'observed-external-agent':'observed-native-execution',snapshot:snapshot(turn),truncated:snapshot(turn).truncated,reasoningMode:snapshot(turn).spans?.some(span=>span.attributes?.['gen_ai.reasoning.mode']==='summary')?'summary':'unavailable'}));},
     async flywheel(){const boxes=(await Promise.all(all('SELECT id FROM users').map(row=>services.store.outbox(row.id)))).flat();const triageSummary=summarizeTriage(db);return {source:services.mode,signals:q('SELECT COUNT(*) AS n FROM feedback').n,queuedForReview:q('SELECT COUNT(*) AS n FROM triage').n,annotated:q("SELECT COUNT(*) AS n FROM triage WHERE status='annotated'").n,savedRegressionCases:all('SELECT case_json FROM cases').filter(row=>parsed(row.case_json).targetDataset!=='calibration').length,committedRepositoryAssertions:null,factDeliveryPending:0,knownL1Errors:triageSummary.knownL1Errors,triageBuckets:triageSummary.queue.byBucket,saturation:triageSummary.saturation,tddVerification:triageSummary.tddVerification,outbox:{queued:boxes.filter(row=>row.status==='queued').length,running:boxes.filter(row=>row.status==='running').length,completed:boxes.filter(row=>row.status==='completed').length,dead:boxes.filter(row=>row.status==='dead').length,hydrated:boxes.filter(row=>row.hydrated).length},observability:provider.observability?.counters || null};},
     async close(){

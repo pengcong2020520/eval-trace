@@ -78,7 +78,7 @@ test('native-shaped failure receipt preserves root error and partial usage witho
     return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
   };
   const dataset = [{ id: 'synthetic-timeout', prompt: 'Synthetic failure protocol', source: 'human-reviewed', review: { source: 'human-review', reviewerId: 'synthetic-protocol-not-human-gold', reviewedAt: '2026-12-01T00:00:00Z' }, l1Assertions: { expectedStatus: 'completed' } }];
-  const report = await runEvaluation({ baseUrl: 'http://synthetic.invalid', dataset, mode: 'live', variant, fetchImpl });
+  const report = await runEvaluation({ baseUrl: 'http://synthetic.invalid', adminPassword:'test-only-password', dataset, mode: 'live', variant, fetchImpl });
   const trial = report.results[0].trials[0];
   assert.equal(trial.failureCode, 'NATIVE_TURN_TIMEOUT'); assert.equal(trial.failures[0], 'NATIVE_TURN_TIMEOUT');
   assert.deepEqual(trial.accountingFailures, ['EVAL_COST_INCOMPLETE']);
@@ -92,7 +92,7 @@ test('native-shaped failure receipt preserves root error and partial usage witho
   assert.equal(report.liveEvidenceComplete, false); assert.equal(report.roiCostAvailable, false);
   assert.equal(JSON.stringify(report).includes(secret), false);
   interruptedAfterOutline = true;
-  const restartReport = await runEvaluation({ baseUrl: 'http://synthetic.invalid', dataset, mode: 'live', variant, fetchImpl });
+  const restartReport = await runEvaluation({ baseUrl: 'http://synthetic.invalid', adminPassword:'test-only-password', dataset, mode: 'live', variant, fetchImpl });
   const restarted = restartReport.results[0].trials[0];
   assert.equal(restarted.failureCode, 'NATIVE_TURN_TIMEOUT');
   assert.equal(restarted.usage, undefined); assert.equal(restarted.observedUsage.estimatedCost, .03);

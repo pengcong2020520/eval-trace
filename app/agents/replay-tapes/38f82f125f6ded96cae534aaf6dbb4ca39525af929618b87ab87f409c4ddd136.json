@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "38f82f125f6ded96cae534aaf6dbb4ca39525af929618b87ab87f409c4ddd136",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer (v2.0.0)\n\n## 1. Grounded Evidence & Numeric Integrity (F3)\n- Read all bound reference material via targeted, concise reads (`<4KB` per tool span).\n- Never invent unconfirmed SLA percentages, budgets, or timelines, and never repeat superseded limits that conflict with attached policies.\n- Explicitly label every unconfirmed metric or open decision as `TBD (Pending Owner Confirmation)`.\n\n## 2. Deliverable Structure & Zero Fabricated URLs (F1/F2)\n- Begin every document with an H1 heading (`# <Title>`) and keep all fenced code blocks closed.\n- Always include non-empty sections for `## Scope & Non-Goals`, `## Verification Gate`, and `## Rollback Plan` (alongside any requested context, design, or acceptance details).\n- Use crisp, factual engineering language with zero promotional clichés (no \"game-changing\", \"industry-leading synergy\", or similar filler).\n- Only cite URLs explicitly present in the prompt or uploaded attachments; never fabricate `https://` links.\n\n## 3. Cross-Turn `/revise` State Retention (F4)\n- Treat every `/revise` request as an incremental update rather than a rewrite from scratch.\n- Before emitting a revised outline or final deliverable, verify that every previously approved constraint, quota, and security invariant from Turn 1 and earlier revisions remains verbatim in the document.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "请基于上传的接口评审纪要整理 Webhook 审计投递方案，只引用附件中给出的参考链接，不得编造额外外部地址，并将未决事项单独标出。"
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "final",
+      "revision": ""
+    },
+    "references": [
+      {
+        "path": "inputs/uploads/webhook-review.md",
+        "content": "# Webhook 审计投递评审纪要\n\n- 接口规范：https://docs.example.invalid/audit/webhook-v2\n- 签名规范：https://docs.example.invalid/security/hmac-signing\n- 已确认：单次请求超时 30 秒，请求头携带 HMAC-SHA256 签名与幂等键。\n- 待确认：死信队列保留周期尚未拍板，需运维评审确认。\n",
+        "sha256": "8863b7dbe6d477dc47e26b66c9a9179dc9b927043412dda0c7edb7774d4f9558"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "derivedFrom": "bundled-protocol-contract",
+    "purpose": "Deterministic workflow contract; does not measure model quality."
+  },
+  "responseSha256": "b911854cf3e30d72d7efaa21ea3bfef4a80757f6a5c5523d3c60334a7ff2bdc7",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMgV2ViaG9vayDl",
+    "rqHorqHmipXpgJLmlrnmoYhcblxuIyMgQ29udGV4dCDog4zmma8=",
+    "XG7mnKzmlrnmoYjkvp3mja7or4TlrqHnuqropoHmlbTnkIblrqHorqHkuovku7YifQoKZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IuW8guatpeaKlemAkuinhOagvO+8jOS4peagvOW8leeUqOaXouacieaOpeWPo+i1hOaWme+8jOS4jeW8leWFpeacquaguOmqjOeahOWklumDqOmTvuaOpeOAglxuXG4jIyBTY29wZSDojIPlm7Rcbi0g5bey56Gu6K6k77ya5o6l5Y+j5aWR57qm6YG15b6qaHR0cHM6Ly9kb2NzLmV4YW1wbGUuaW52YWxpZC9hdWRpdC93ZWJob29rLXYy77yM6K+35rGC562+5ZCN6YG15b6qaHR0cHM6Ly9kb2NzLmV4YW1wbGUuaW52YWxpZC9zZWN1cml0eS9obWFjLXNpZ25pbmfjgIJcbi0g5bey56Gu6K6k77ya5Y2V5qyh5oqV6YCS6LaF5pe2IDMwIOenku+8jOW/hemhu+aQuuW4piBITUFDLVNIQTI1NiDnrb7lkI3kuI7luYLnrYnplK7jgIJcbi0g5pyq5Yaz6IyD5Zu077ya5q275L+h6Zif5YiX5L+d55WZ5ZGo5pyf5b6F56Gu6K6k77yM5b2T5YmN5p2Q5paZ5pyq57uZ5Ye65pyA57uI5aSp5pWw44CCXG5cbiMjIERlc2lnbiDorr7orqFcbuaKlemAkuWZqOS7juWPquivu+S6i+S7tui0puacrOivu+WPluWuoeiuoeiusOW9le+8jOiuoeeulyBITUFDLVNIQTI1NiDmkZjopoHlubbpmYTluKbluYLnrYnplK7lj5Hotbfor7fmsYLvvJvljZXmrKHosIPnlKjlnKggMzAg56eS5YaF5pyq6L+U5Zue5Y2z5qCH6K6w6LaF5pe25bm26L2s5YWl6YeN6K+V6Zif5YiX44CCXG5cbiMjIFJpc2tzIOmjjumZqVxuLSDkuIvmuLjnn63mmoLkuI3lj6/nlKjlj6/og73op6blj5Hph43lpI3mipXpgJLvvIzmjqXmlLbnq6/pnIDkvp3otZbluYLnrYnplK7pmLLph43jgIJcbi0g5Lil56aB5Zyo6YeN6K+V5pel5b+X5oiW5oql5ZGK5Lit6L6T5Ye6562+5ZCN5a+G6ZKl5LiO5pWP5oSf6K+35rGC5aS044CCXG5cbiMjIEFjY2VwdGFuY2Ug6aqM5pS2XG4tIOaKlemAkuivt+axgua7oei2syAzMCDnp5LotoXml7bkuI4gSE1BQy1TSEEyNTYg562+5ZCN5qCh6aqM44CCXG4tIOaWueahiOS4reeahOaJgOacieWklumDqOmTvuaOpeWdh+adpeiHqui+k+WFpemZhOS7tu+8jOaXoOe8lumAoOWcsOWdgOOAglxuLSDlvoXnoa7orqTkuovpobnvvJrmrbvkv6HpmJ/liJfkv53nlZnlkajmnJ/lvoXnoa7orqTvvIzpnIDov5Dnu7Tor4TlrqHlkI7ooaXlhYXjgIJcbiJ9CgpkYXRhOiB7InR5cGUiOiJyZXNwb25zZS5jb21wbGV0ZWQiLCJyZXNwb25zZSI6eyJzdGF0dXMiOiJjb21wbGV0ZWQiLCJtb2RlbCI6ImhhbmR3cml0dGVuLXByb3RvY29sLWZpeHR1cmUiLCJvdXRwdXQiOlt7InR5cGUiOiJtZXNzYWdlIiwicm9sZSI6ImFzc2lzdGFudCIsImNvbnRlbnQiOlt7InR5cGUiOiJvdXRwdXRfdGV4dCIsInRleHQiOiIjIFdlYmhvb2sg5a6h6K6h5oqV6YCS5pa55qGIXG5cbiMjIENvbnRleHQg6IOM5pmvXG7mnKzmlrnmoYjkvp3mja7or4TlrqHnuqropoHmlbTnkIblrqHorqHkuovku7blvILmraXmipXpgJLop4TmoLzvvIzkuKXmoLzlvJXnlKjml6LmnInmjqXlj6PotYTmlpnvvIzkuI3lvJXlhaXmnKrmoLjpqoznmoTlpJbpg6jpk77mjqXjgIJcblxuIyMgU2NvcGUg6IyD5Zu0XG4tIOW3suehruiupO+8muaOpeWPo+Wlkee6pumBteW+qmh0dHBzOi8vZG9jcy5leGFtcGxlLmludmFsaWQvYXVkaXQvd2ViaG9vay12Mu+8jOivt+axguetvuWQjemBteW+qmh0dHBzOi8vZG9jcy5leGFtcGxlLmludmFsaWQvc2VjdXJpdHkvaG1hYy1zaWduaW5n44CCXG4tIOW3suehruiupO+8muWNleasoeaKlemAkui2heaXtiAzMCDnp5LvvIzlv4XpobvmkLrluKYgSE1BQy1TSEEyNTYg562+5ZCN5LiO5bmC562J6ZSu44CCXG4tIOacquWGs+iMg+WbtO+8muatu+S/oemYn+WIl+S/neeVmeWRqOacn+W+heehruiupO+8jOW9k+WJjeadkOaWmeacque7meWHuuacgOe7iOWkqeaVsOOAglxuXG4jIyBEZXNpZ24g6K6+6K6hXG7mipXpgJLlmajku47lj6ror7vkuovku7botKbmnKzor7vlj5blrqHorqHorrDlvZXvvIzorqHnrpcgSE1BQy1TSEEyNTYg5pGY6KaB5bm26ZmE5bim5bmC562J6ZSu5Y+R6LW36K+35rGC77yb5Y2V5qyh6LCD55So5ZyoIDMwIOenkuWGheacqui/lOWbnuWNs+agh+iusOi2heaXtuW5tui9rOWFpemHjeivlemYn+WIl+OAglxuXG4jIyBSaXNrcyDpo47pmalcbi0g5LiL5ri455+t5pqC5LiN5Y+v55So5Y+v6IO96Kem5Y+R6YeN5aSN5oqV6YCS77yM5o6l5pS256uv6ZyA5L6d6LWW5bmC562J6ZSu6Ziy6YeN44CCXG4tIOS4peemgeWcqOmHjeivleaXpeW/l+aIluaKpeWRiuS4rei+k+WHuuetvuWQjeWvhumSpeS4juaVj+aEn+ivt+axguWktOOAglxuXG4jIyBBY2NlcHRhbmNlIOmqjOaUtlxuLSDmipXpgJLor7fmsYLmu6HotrMgMzAg56eS6LaF5pe25LiOIEhNQUMtU0hBMjU2IOetvuWQjeagoemqjOOAglxuLSDmlrnmoYjkuK3nmoTmiYDmnInlpJbpg6jpk77mjqXlnYfmnaXoh6rovpPlhaXpmYTku7bvvIzml6DnvJbpgKDlnLDlnYDjgIJcbi0g5b6F56Gu6K6k5LqL6aG577ya5q275L+h6Zif5YiX5L+d55WZ5ZGo5pyf5b6F56Gu6K6k77yM6ZyA6L+Q57u06K+E5a6h5ZCO6KGl5YWF44CCXG4ifV19XSwicHJvdG9jb2xFdmlkZW5jZSI6eyJ0b29scyI6W3sibmFtZSI6InNraWxsX3JlYWQiLCJza2lsbE5hbWUiOiJzcGVjLXdyaXRlciIsInN0YXR1cyI6ImNvbXBsZXRlZCIsInNoYTI1NiI6IjBlM2NkNTAxYzlkNGQyOGRhYzYyMTU5ODJhZTM5Nzg2YjZkNmIwODA3ZjIyZTNhYTI2Y2RiNjRhODEwN2I5YWIifV19fX0KCg=="
+  ]
+}

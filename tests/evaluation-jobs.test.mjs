@@ -1,3 +1,4 @@
+import { bundledReplayProfile } from '../app/eval/replay-profile.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -19,7 +20,7 @@ test('legacy evaluation history moves into eval-trace.sqlite before a new job st
   old.exec("CREATE TABLE evaluation_jobs(id TEXT PRIMARY KEY,stage TEXT NOT NULL,status TEXT NOT NULL,owner_pid INTEGER,created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL,result_json TEXT NOT NULL,reason_json TEXT NOT NULL DEFAULT '[]')");
   old.prepare('INSERT INTO evaluation_jobs VALUES(?,?,?,?,?,?,?,?)').run('historic-run', 'L1', 'passed', null, 100, 101, JSON.stringify({ sampleCount: 6, passed: 6, failed: 0 }), '[]');
   old.close();
-  const jobs = createEvaluationJobs({ dataDir: dir, listCases: () => [] });
+  const jobs = createEvaluationJobs({ replayProfile: bundledReplayProfile(), dataDir: dir, listCases: () => [] });
   t.after(() => jobs.close());
   assert.equal(existsSync(legacyPath), false);
   assert.ok(existsSync(path.join(dir, 'eval-trace.sqlite')));
@@ -41,7 +42,7 @@ test('L1 evaluates actual exported assertions and a changed assertion turns the 
   const dir = await mkdtemp(path.join(os.tmpdir(), 'evaluation-jobs-test-'));
   const app = createApplication({ dataDir: path.join(dir, 'primary'), provider: createReplayProvider() }); await app.listen();
   let savedCases = [];
-  const jobs = createEvaluationJobs({ dataDir: path.join(dir, 'jobs'), listCases: () => savedCases });
+  const jobs = createEvaluationJobs({ replayProfile: bundledReplayProfile(), dataDir: path.join(dir, 'jobs'), listCases: () => savedCases });
   t.after(async () => { await jobs.close(); await app.close(); await rm(dir, { recursive: true, force: true }); });
   async function api(route, { token, method = 'GET', body } = {}) {
     const res = await fetch(app.baseUrl + route, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -78,7 +79,7 @@ test('live stages fail before model execution, and active jobs cannot overlap', 
   const dir = await mkdtemp(path.join(os.tmpdir(), 'evaluation-jobs-serial-'));
   let release;
   const cases = new Promise((resolve) => { release = resolve; });
-  const jobs = createEvaluationJobs({ dataDir: dir, listCases: () => cases });
+  const jobs = createEvaluationJobs({ replayProfile: bundledReplayProfile(), dataDir: dir, listCases: () => cases });
   t.after(async () => { await jobs.close(); await rm(dir, { recursive: true, force: true }); });
   await assert.rejects(jobs.start('L2'), { code: 'HUMAN_CALIBRATION_REQUIRED', status: 409 });
   await assert.rejects(jobs.start('L3'), { code: 'LIVE_BASELINE_REQUIRED', status: 409 });
@@ -104,7 +105,7 @@ test('admin evaluation endpoint returns the canonical Pareto candidate contract'
       return result;
     },
   };
-  const jobs = createEvaluationJobs({ dataDir: path.join(dir, 'jobs'), listCases: () => [], liveRunner });
+  const jobs = createEvaluationJobs({ replayProfile: bundledReplayProfile(), dataDir: path.join(dir, 'jobs'), listCases: () => [], liveRunner });
   const app = createApplication({ dataDir: path.join(dir, 'primary'), provider: createReplayProvider(), evaluationJobs: jobs });
   await app.listen();
   t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
@@ -135,10 +136,10 @@ test('admin evaluation endpoint returns the canonical Pareto candidate contract'
 test('closing an interrupted job persists unconfirmed and restart does not rerun it', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'evaluation-jobs-restart-'));
   try {
-    const jobs = createEvaluationJobs({ dataDir: dir, listCases: () => new Promise(() => {}) });
+    const jobs = createEvaluationJobs({ replayProfile: bundledReplayProfile(), dataDir: dir, listCases: () => new Promise(() => {}) });
     const created = await jobs.start('L1'); await jobs.close();
     let callbacks = 0;
-    const restarted = createEvaluationJobs({ dataDir: dir, listCases: () => { callbacks++; return []; } });
+    const restarted = createEvaluationJobs({ replayProfile: bundledReplayProfile(), dataDir: dir, listCases: () => { callbacks++; return []; } });
     assert.equal(restarted.list().runs.find((run) => run.id === created.id).status, 'unconfirmed');
     assert.equal(callbacks, 0);
     await restarted.close();
@@ -148,10 +149,37 @@ test('closing an interrupted job persists unconfirmed and restart does not rerun
 test('security job executes fifty real denials rather than publishing a canned result', async (t) => {
   assert.ok(existsSync(new URL('../app/eval/security.mjs', import.meta.url)), 'evaluation package must be integrated before this acceptance gate');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'evaluation-jobs-security-'));
-  const jobs = createEvaluationJobs({ dataDir: dir, listCases: () => [] });
+  const jobs = createEvaluationJobs({ replayProfile: bundledReplayProfile(), dataDir: dir, listCases: () => [] });
   t.after(async () => { await jobs.close(); await rm(dir, { recursive: true, force: true }); });
   const report = await finished(jobs, (await jobs.start('security')).id);
   assert.equal(report.status, 'passed'); assert.equal(report.sampleCount, 50); assert.equal(report.passed, 50); assert.equal(report.failed, 0);
   assert.equal(report.modelApiCalls, 0); assert.equal(report.source, 'application-boundary-contract');
   assert.deepEqual(report.invariants, { inputUnchanged: true, taskUnchanged: true, noUnauthorizedTask: true });
+});
+
+test('L1 uses only the configured pack, binds the evaluated version and never substitutes a sample for missing cases',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'pack-job-'));
+  const provider=createReplayProvider({agentDir:path.resolve('app/agents')});
+  const replayProfile=provider.replayProfile;
+  const jobs=createEvaluationJobs({dataDir:dir,replayProfile,listCases:()=>[]});
+  t.after(async()=>{await jobs.close();await provider.close();await rm(dir,{recursive:true,force:true});});
+  const result=await finished(jobs,(await jobs.start('L1')).id);
+  assert.equal(result.status,'passed',JSON.stringify(result.details));
+  assert.equal(result.scope,'bundled-example');
+  assert.equal(result.candidateVariant,provider.catalogue.candidate);
+  assert.equal(result.agentHash,provider.catalogue.hashFor(result.candidateVariant));
+  assert.equal(result.configurationSha256,jobs.list().capabilities.L1.configDigest);
+  assert.equal(result.sampleCount,provider.catalogue.l1Cases.length);
+  assert.equal(result.modelApiCalls,0);
+  await jobs.close();
+
+  const empty=createEvaluationJobs({dataDir:dir,replayProfile:{...replayProfile,cases:[]},listCases:()=>[]});
+  t.after(()=>empty.close());
+  const noCases=await finished(empty,(await empty.start('L1')).id);
+  assert.equal(noCases.status,'failed');
+  assert.ok(noCases.reasonCodes.includes('EVALUATION_CORE_EMPTY'));
+  await empty.close();
+  const unconfigured=createEvaluationJobs({dataDir:dir,listCases:()=>[]});
+  t.after(()=>unconfigured.close());
+  await assert.rejects(unconfigured.start('L1'),{code:'EVALUATION_REPLAY_NOT_CONFIGURED'});
 });

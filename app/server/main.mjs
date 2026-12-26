@@ -1,3 +1,4 @@
+import { demo } from '../eval/demo-accounts.mjs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadVersionedCatalogue } from '../agents/catalogue.mjs';
@@ -23,8 +24,8 @@ if (process.env.APP_STORAGE && process.env.APP_STORAGE !== 'sqlite') throw new E
 const host = process.env.APP_HOST === '[::1]' ? '::1' : process.env.APP_HOST || '127.0.0.1';
 const adminPassword = process.env.APP_ADMIN_PASSWORD || null;
 checkDemoHost(host,!adminPassword);
-if (adminPassword && (adminPassword.length < 16 || adminPassword.length > 512 || adminPassword === 'local-demo'))
-  throw new Error('APP_ADMIN_PASSWORD must contain 16..512 characters and differ from local-demo');
+if (adminPassword && (adminPassword.length < 16 || adminPassword.length > 512 || adminPassword === demo.password))
+  throw new Error('APP_ADMIN_PASSWORD must contain 16..512 characters and differ from the public demo password');
 const reviewerPassword = process.env.APP_REVIEWER_PASSWORD || null;
 if (reviewerPassword && (!adminPassword || reviewerPassword===adminPassword))
   throw new Error('Review access requires separate APP_ADMIN_PASSWORD and APP_REVIEWER_PASSWORD');
@@ -71,7 +72,7 @@ try {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('APP_PORT must be an integer between 0 and 65535');
   await app.listen(port, host);
   console.log(`Eval Trace ${mode} workbench: ${app.baseUrl}`);
-  if (allowDemoAccounts) console.log('Local demo accounts: alice / bob / admin; password: local-demo.');
+  if (allowDemoAccounts) console.log('Local demo accounts enabled. Open the sign-in page on this machine.');
   let stopping = false;
   async function stop() { if (stopping) return; stopping = true; await app.close(); }
   process.on('SIGINT', () => { void stop(); });

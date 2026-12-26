@@ -77,10 +77,12 @@ export default function CaseEditor({dataset,sample,close,saved,trace}:Props) {
   async function example() {
     setError(undefined);
     try {
-      const data=await api<Scenario>('/demo-scenario');
-      if(!data.prompt)throw new ApiError('DEMO_UNAVAILABLE');
-      setRaw(true);setAdvanced(false);typeInput(pretty(data));typeBad(t('上限 100 个','Limit 100'));typeGood(t('上限 500 个','Limit 500'));
-      edit(pretty({mustInclude:['500']}));
+      const {regressionExample:sample,...input}=await api<Scenario>('/demo-scenario');
+      if(!input.prompt||!sample)throw new ApiError('DEMO_UNAVAILABLE');
+      const {failedOutput,correctedOutput,assertions}=sample;
+      setRaw(true);setAdvanced(false);typeInput(pretty(input));
+      typeBad(t(failedOutput.zh,failedOutput.en));typeGood(t(correctedOutput.zh,correctedOutput.en));
+      edit(pretty(assertions));
     }catch(e){setError(e);}
   }
   async function submit(form:FormData) {
@@ -105,7 +107,7 @@ export default function CaseEditor({dataset,sample,close,saved,trace}:Props) {
       <h3>{readonly?t('版本中的用例','Snapshot case'):sample?t('编辑用例','Edit case'):t('新建用例','New case')}</h3>
       {sample?.sourceTraceId&&<button type="button" className="link" onClick={()=>trace(sample)}>
         {t('来源链路','Source trace')}<ArrowUpRight size={14}/></button>}
-      {!sample&&health.mode==='replay'&&<button type="button" className="link" onClick={example}>{t('填入可运行的回放示例','Use runnable replay example')}</button>}
+      {!sample&&health.mode==='replay'&&health.capabilities?.regressionExample&&<button type="button" className="link" onClick={example}>{t('填入可运行的回放示例','Use runnable replay example')}</button>}
       {readonly&&<Badge>{t('快照只读','Read only')}</Badge>}
     </div>
     <div className={styles.meta}>

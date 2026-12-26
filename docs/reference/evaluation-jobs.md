@@ -28,7 +28,11 @@ Both local stages record zero model API calls and measure deterministic contract
 | L1 | `handwritten-protocol-fixture` | Fresh replay app and workspace per case | No fallback to a paid model when the fixture is absent |
 | Security | `application-boundary-contract` | Shared 50-case HTTP suite with unchanged inputs and tasks | Reports stage unavailable with a reason and never publishes a canned pass |
 
-L1 runs checked-in core cases and document regression checks using each exact `assertionSpec`. It excludes calibration-only cases. The driver re-reads input and artifact bytes against their hashes and evaluates required skill names, included/excluded text, status and timing assertions. A changed saved assertion can fail a run even when the core cases still pass.
+For a custom agent, set `l1Suite` in its `catalogue.json` to a JSON file inside the pack. Supply an array of cases with `id`, `prompt` and `l1Assertions`. Include attachments inline. The selected version must have matching replay recordings. The server also includes reviewed regression cases belonging to this agent. Without a suite or reviewed cases, the server reports `EVALUATION_CORE_EMPTY`.
+
+L1 identifies the evaluated agent, version and configuration. Changing a saved assertion or the suite invalidates old release evidence. The bundled replay and its document mutation tests carry the `bundled-example` scope. Only matching `agent-pack` L1 evidence can qualify a release.
+
+Each reviewed case runs its exact `assertionSpec`. L1 excludes calibration-only cases. The driver re-reads input and artifact bytes against their hashes and evaluates required skill names, included/excluded text, status and timing assertions. A changed saved assertion can fail a run even when the core cases still pass.
 
 Runs expose `sampleCount`, `passed`, `failed`, source, dataset hash and per-case results. Counts start as `null` before execution and advance only as cases finish.
 

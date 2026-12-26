@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "c10c858b4bfb7766b92c3910a83758f6fca598e2c248a0d52cf0fe3b73919804",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer\n\nRead all bound reference material. Separate confirmed requirements from open questions. State the batch limit, deduplication rule, phased formats, security boundaries and failure recovery. Use five sections: Context, Scope, Design, Risks, Acceptance. A correction is one reasonable answer, not the only permitted wording.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "请按 spec-writer 规范整理知识库增量同步方案。已确认：每批上限 1,000 条，采用 SHA-256 校验，历史附件归档移至二期，错误重试退避上限待确认。"
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "outline",
+      "revision": ""
+    },
+    "references": [],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "derivedFrom": "bundled-protocol-contract",
+    "purpose": "Deterministic workflow contract; does not measure model quality."
+  },
+  "responseSha256": "9f74f704193d9e9aa38dc499cd175e0b62dbcb32a6c7faa2a09d8f79b4a33bbd",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMg55+l6K+G5bqT",
+    "5aKe6YeP5ZCM5q2l5pa55qGI5aSn57qyXG5cbiMjIENvbnRleHQ=",
+    "IOiDjOaZr1xu5pW055CG55+l6K+G5bqT5aKe6YeP5ZCM5q2l6KeE5qC877yM5piO56Gu5bey56Gu6K6k6KaBIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLm91dHB1dF90ZXh0LmRlbHRhIiwiZGVsdGEiOiLmsYLkuI7lvoXnoa7orqTkuovpobnjgIJcblxuIyMgU2NvcGUg6IyD5Zu0XG7lt7Lnoa7orqTmr4/mibnkuIrpmZAgMSwwMDAg5p2h77yM5Y6G5Y+y6ZmE5Lu25b2S5qGj56e76Iez5LqM5pyf44CCXG5cbiMjIERlc2lnbiDorr7orqFcbuS9v+eUqCBTSEEtMjU2IOagoemqjOaWh+aho+WPmOabtOW5tuaJp+ihjOW5guetieWQjOatpeOAglxuXG4jIyBSaXNrcyDpo47pmalcbuWFs+azqOaJuemHj+Wksei0pemHjeivleS4juWPquivu+i+k+WFpei+ueeVjOOAglxuXG4jIyBBY2NlcHRhbmNlIOmqjOaUtlxu6K+35a6h6ZiF5aSn57qy5bm256Gu6K6k77yb6ZSZ6K+v6YeN6K+V6YCA6YG/5LiK6ZmQ5b6F56Gu6K6k44CCXG4ifQoKZGF0YTogeyJ0eXBlIjoicmVzcG9uc2UuY29tcGxldGVkIiwicmVzcG9uc2UiOnsic3RhdHVzIjoiY29tcGxldGVkIiwibW9kZWwiOiJoYW5kd3JpdHRlbi1wcm90b2NvbC1maXh0dXJlIiwib3V0cHV0IjpbeyJ0eXBlIjoibWVzc2FnZSIsInJvbGUiOiJhc3Npc3RhbnQiLCJjb250ZW50IjpbeyJ0eXBlIjoib3V0cHV0X3RleHQiLCJ0ZXh0IjoiIyDnn6Xor4blupPlop7ph4/lkIzmraXmlrnmoYjlpKfnurJcblxuIyMgQ29udGV4dCDog4zmma9cbuaVtOeQhuefpeivhuW6k+WinumHj+WQjOatpeinhOagvO+8jOaYjuehruW3suehruiupOimgeaxguS4juW+heehruiupOS6i+mhueOAglxuXG4jIyBTY29wZSDojIPlm7RcbuW3suehruiupOavj+aJueS4iumZkCAxLDAwMCDmnaHvvIzljoblj7LpmYTku7blvZLmoaPnp7voh7PkuozmnJ/jgIJcblxuIyMgRGVzaWduIOiuvuiuoVxu5L2/55SoIFNIQS0yNTYg5qCh6aqM5paH5qGj5Y+Y5pu05bm25omn6KGM5bmC562J5ZCM5q2l44CCXG5cbiMjIFJpc2tzIOmjjumZqVxu5YWz5rOo5om56YeP5aSx6LSl6YeN6K+V5LiO5Y+q6K+76L6T5YWl6L6555WM44CCXG5cbiMjIEFjY2VwdGFuY2Ug6aqM5pS2XG7or7flrqHpmIXlpKfnurLlubbnoa7orqTvvJvplJnor6/ph43or5XpgIDpgb/kuIrpmZDlvoXnoa7orqTjgIJcbiJ9XX1dLCJwcm90b2NvbEV2aWRlbmNlIjp7InRvb2xzIjpbeyJuYW1lIjoic2tpbGxfcmVhZCIsInNraWxsTmFtZSI6InNwZWMtd3JpdGVyIiwic3RhdHVzIjoiY29tcGxldGVkIiwic2hhMjU2IjoiMzliNzRmMTY1MDY3NzE3MmMxYzUzZWU2NGFmODRiZWY2YmViZWM4N2ZkMDY3Y2Q4ZDA2MDczZDkyYTFiNjYxOSJ9XX19fQoK"
+  ]
+}

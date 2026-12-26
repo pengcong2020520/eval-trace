@@ -7,11 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { loadVersionedCatalogue } from '../agents/catalogue.mjs';
 import { createApplication } from '../server/application.mjs';
 import { saveReport } from '../core/cli-store.mjs';
+import { demo } from '../eval/demo-accounts.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
 import { createNativeProvider } from '../runtime/native-provider.mjs';
 import { createExternalAdapter, MAX_EXTERNAL_AGENT_TIMEOUT_MS, resolveExternalAgentTimeoutMs } from '../runtime/external-adapter.mjs';
 import { executeTrial } from '../eval/runner.mjs';
-import { DEMO_ATTACHMENTS } from '../eval/scenario.mjs';
+import { resolveFixtureReferences } from '../eval/walkthrough.mjs';
 import { paretoFrontier, passHatK, percentile, roganGladen } from '../eval/metrics.mjs';
 import { createBinaryJudge } from '../eval/judge.mjs';
 import { validateCalibrationArtifact, validateRubric } from '../eval/calibration.mjs';
@@ -53,7 +54,7 @@ function resolveJudgeEnv(env = process.env) {
   return { baseUrl, apiKey, model, modelRevision, revisionPolicy };
 }
 
-function normalizeDatasetRows(rows) {
+function normalizeDatasetRows(rows, allowExample) {
   if (!Array.isArray(rows) || !rows.length) fail('EVAL_DATASET_EMPTY', 'Dataset must contain at least one case');
   const seenIds = new Set();
   return rows.map((row, index) => {
@@ -67,10 +68,8 @@ function normalizeDatasetRows(rows) {
     if (typeof revision !== 'string' || revision.length > 2000) {
       fail('EVAL_DATASET_INVALID', `Invalid revision for ${row.id}`);
     }
-    const rawAttachments =
-      row.input?.attachments ??
-      row.attachments ??
-      (row.referenceFixture === 'demo' ? structuredClone(DEMO_ATTACHMENTS) : []);
+    const resolved = resolveFixtureReferences(row, allowExample);
+    const rawAttachments = resolved.input?.attachments ?? resolved.attachments ?? [];
     if (!Array.isArray(rawAttachments) || rawAttachments.length > 4) {
       fail('EVAL_DATASET_ATTACHMENT_INVALID', `Invalid attachments for ${row.id}`);
     }
@@ -196,7 +195,6 @@ async function evaluateVariant({
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-compare-'));
   let app = null;
   let provider = null;
-  const adminPassword = env.APP_ADMIN_PASSWORD || 'local-demo';
 
   try {
     provider = providerFactory
@@ -207,7 +205,7 @@ async function evaluateVariant({
 
     const { token: adminToken } = await apiJson(app.baseUrl, '/auth/login', {
       method: 'POST',
-      body: { username: 'admin', password: adminPassword },
+      body: { username: demo.admin, password: demo.password },
     });
 
     const caseResults = [];
@@ -711,12 +709,18 @@ export async function compareVariants({
   if (Array.isArray(dataset)) {
     rawRows = dataset;
   } else {
-    const resolvedDatasetFile = datasetFile || DEFAULT_DATASET_FILE;
-    datasetId = path.basename(resolvedDatasetFile, path.extname(resolvedDatasetFile));
-    const rawText = await readFile(resolvedDatasetFile, 'utf8');
-    rawRows = parseJsonOrJsonlText(rawText, 'dataset');
+    if (datasetFile || (!resolvedAgentDir && providerName === 'replay')) {
+      const file = datasetFile || DEFAULT_DATASET_FILE;
+      datasetId = path.basename(file, path.extname(file));
+      rawRows = parseJsonOrJsonlText(await readFile(file, 'utf8'), 'dataset');
+    } else {
+      if (!resolvedAgentDir || !catalogue.l1Cases.length)
+        fail('EVAL_DATASET_REQUIRED', 'Select a dataset or declare l1Suite in the agent catalogue.');
+      datasetId = catalogue.agentId;
+      rawRows = catalogue.l1Cases;
+    }
   }
-  const normalizedDataset = normalizeDatasetRows(rawRows);
+  const normalizedDataset = normalizeDatasetRows(rawRows, catalogue.exampleOnly);
   const explicitTimeout = timeoutMs !== null && timeoutMs !== undefined;
   const externalConfigured = providerName === 'external' && env.EXTERNAL_AGENT_TIMEOUT_MS !== undefined;
   const externalTimeoutMs = providerName === 'external'

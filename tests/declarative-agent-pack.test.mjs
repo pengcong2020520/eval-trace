@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { loadVersionedCatalogue } from '../app/agents/catalogue.mjs';
 import { createApplication } from '../app/server/application.mjs';
@@ -194,7 +194,7 @@ test('1-step direct-delivery external Agent Pack completes in 1 step, writes art
   await writeReplayTape(path.join(root, 'replay-tapes'), tapeRequest, replyText, []);
 
   const provider = createReplayProvider({ agentDir: root });
-  const app = createApplication({ dataDir, provider, evaluationJobs: null });
+  const app = createApplication({ dataDir, provider });
   await app.listen();
   t.after(() => app.close());
 
@@ -205,6 +205,14 @@ test('1-step direct-delivery external Agent Pack completes in 1 step, writes art
   const workbench = await api(app, '/workbench', { token });
   assert.equal(workbench.status, 200);
   assert.equal(workbench.data.agent.id, 'feishu-memo');
+  const admin = await api(app,'/auth/login',{method:'POST',body:{username:'admin',password:'local-demo'}});
+  const gates = await api(app,'/admin/evals',{token:admin.data.token});
+  assert.equal(gates.data.capabilities.L1.available,false);
+  assert.deepEqual(gates.data.capabilities.L1.reasonCodes,['EVALUATION_CORE_EMPTY']);
+  const blocked = await api(app,'/admin/evals',{token:admin.data.token, method:'POST', body:{stage:'L1'}});
+  assert.equal(blocked.status,409);
+  const demo = await api(app, '/demo-scenario', { token });
+  assert.deepEqual(demo.data, {prompt:'',revision:'',attachments:[]});
   assert.deepEqual(
     workbench.data.workflow.steps.map((step) => ({ id: step.id, confirm: step.confirm })),
     [{ id: 'deliver', confirm: false }],
@@ -233,6 +241,13 @@ test('1-step direct-delivery external Agent Pack completes in 1 step, writes art
   assert.equal(stored.status, 200);
   assert.equal(stored.data.content, replyText);
   assert.equal(stored.data.sha256, task.artifacts[0].sha256);
+
+  const foreignWorkflow = await api(app, '/tasks/propose', {
+    method: 'POST', token,
+    body: {threadId, sourceTaskId:'direct-1', workflow:'write-spec', params:{text:prompt}, reason:'Unexpected workflow'},
+  });
+  assert.equal(foreignWorkflow.status,403);
+  assert.equal(foreignWorkflow.data.error.code,'PROPOSAL_PERMISSION_DENIED');
 
   // Verify unified runner.mjs evaluates this 1-step direct-delivery pack cleanly.
   const evalReport = await runEvaluation({
@@ -497,4 +512,91 @@ test('main.mjs boots with --agent-dir / APP_AGENT_DIR pointing at an external 1-
 
   child.kill('SIGTERM');
   await new Promise((resolve) => child.once('exit', resolve));
+});
+
+test('a custom manifest controls offline and server L1 and changing only its assertion invalidates prior evidence', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-custom-cases-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // Install just the application and neutral settings, without the sample
+  // packs, their prompts, rules, recordings, profiles or golden dataset.
+  const install = path.join(root, 'runtime');
+  await mkdir(install);
+  await cp('package.json', path.join(install, 'package.json'));
+  await cp('app', path.join(install, 'app'), {
+    recursive: true,
+    filter(source) {
+      const file = path.relative('app', source).split(path.sep).join('/');
+      if (file === 'eval/fixtures/demo-accounts.json') return true; // loopback test login
+      if (file.startsWith('agents/')) return file.endsWith('.mjs');
+      return !/^(web|eval\/(consultation|golden-dataset|datasets))(\/|$)/.test(file) && !file.startsWith('eval/fixtures/');
+    },
+  });
+  const apiModule = file => import(pathToFileURL(path.join(install, 'app', file)).href);
+  const { createEvaluationJobs } = await apiModule('server/evaluation-jobs.mjs');
+  const { createReplayProvider } = await apiModule('runtime/replay-provider.mjs');
+  const { runOfflineEvaluation } = await apiModule('scripts/offline-eval.mjs');
+  const bundleDir = path.join(root, 'one');
+  await mkdir(bundleDir);
+  const { roleText, bundle } = await createOneStepPack(bundleDir);
+  const stable = bundle.agent.id + '@' + bundle.agent.version;
+  const manifest = {
+    schemaVersion: '1.0', agentId: bundle.agent.id, stable,
+    variants: { [stable]: 'one/agent.json' }, l1Suite: 'cases.json',
+  };
+  await writeFile(path.join(root, 'catalogue.json'), JSON.stringify(manifest));
+  const prompt = 'Which parcel depot did we agree on?';
+  const request = await buildReplayRequest({
+    prompt, step: 'deliver', allowedSteps: ['deliver'], instructions: roleText, skills: [],
+  });
+  await writeReplayTape(path.join(root, 'replay-tapes'), request, '# Pickup\nNorth depot.');
+  const writeSuite = (expected) => writeFile(path.join(root, manifest.l1Suite), JSON.stringify([{
+    id: 'depot', prompt,
+    l1Assertions: { layer: 'L1', expectedStatus: 'completed', minOutputFiles: 1, mustInclude: [expected] },
+  }]));
+  const evaluate = async () => {
+    const provider = createReplayProvider({ agentDir: root });
+    const jobs = createEvaluationJobs({ dataDir: path.join(root, 'history'), replayProfile: provider.replayProfile, listCases: () => [] });
+    try {
+      const { id } = await jobs.start('L1');
+      const until = Date.now() + 20000;
+      while (Date.now() < until) {
+        const run = jobs.list().runs.find((item) => item.id === id);
+        if (run && !['running','queued'].includes(run.status)) return run;
+        await delay(10);
+      }
+      assert.fail('evaluation did not settle');
+    } finally {
+      await jobs.close();
+      await provider.close();
+    }
+  };
+  await writeSuite('North depot');
+  const { createApplication } = await apiModule('server/application.mjs');
+  const app = createApplication({ dataDir: path.join(root, 'server'), provider: createReplayProvider({ agentDir: root }) });
+  try {
+    await app.listen();
+    const login = await api(app, '/auth/login', { method: 'POST', body: { username: 'admin', password: 'local-demo' } });
+    const gates = await api(app, '/api/v1/experiments/gates', { token: login.data.token });
+    assert.equal(gates.status, 200);
+    assert.equal(gates.data.capabilities.L1.scope, 'agent-pack');
+    assert.equal(gates.data.capabilities.L1.available, true);
+    assert.equal(gates.data.capabilities.security.available, false);
+    assert.equal(gates.data.meta, null);
+  } finally {
+    await app.close();
+  }
+  const offline = await runOfflineEvaluation({ agentDir: root, reportFile: null });
+  assert.equal(offline.passed, 1);
+  const green = await evaluate();
+  assert.equal(green.scope, 'agent-pack');
+  assert.equal(green.candidateVariant, stable);
+  assert.equal(green.sampleCount, 1);
+  assert.equal(green.status, 'passed', JSON.stringify(green.details));
+  await writeSuite('South depot');
+  const red = await evaluate();
+  assert.equal(red.agentHash, green.agentHash);
+  assert.notEqual(red.configurationSha256, green.configurationSha256);
+  assert.equal(red.sampleCount, 1);
+  assert.equal(red.status, 'failed');
+  assert.equal(red.failed, 1);
 });

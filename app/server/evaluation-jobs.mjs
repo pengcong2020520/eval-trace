@@ -1,18 +1,18 @@
 import defaults from '../eval/defaults.json' with { type: 'json' };
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
+import { hasWalkthrough } from '../eval/walkthrough.mjs';
+import { demo } from '../eval/demo-accounts.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
-import { DEMO_ATTACHMENTS } from '../eval/scenario.mjs';
 import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
-import { executeTrial } from '../eval/runner.mjs';
+import { executeTrial, runEvaluation } from '../eval/runner.mjs';
 import { createRedactor } from '../observability/redaction.mjs';
 import { migrateLegacyTables, openDatabase } from '../data/sqlite-store.mjs';
 
 const owners = new Set();
-const CORE_SUITE_FILE = new URL('../eval/golden-dataset/core-l1.json', import.meta.url);
 const SECURITY_MODULE_FILE = new URL('../eval/security.mjs', import.meta.url);
 const MAX_REVIEWED_CASES = 100;
 const MAX_REVIEWED_PAYLOAD_BYTES = 16777216;
@@ -56,19 +56,24 @@ function validateScenarioAttachments(attachments) {
   }
 }
 
-async function runIsolatedReplayCase(scenario, signal) {
+async function runIsolatedReplayCase(scenario, signal, profile) {
   validateScenarioAttachments(scenario.attachments);
   const { createApplication } = await import('./application.mjs');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-job-case-'));
   let app;
   try {
-    app = createApplication({ dataDir: dir, provider: createReplayProvider(), evaluationJobs: null });
+    app = createApplication({ dataDir: dir, provider: createReplayProvider(profile.options), evaluationJobs: null });
     await abortable(app.listen(), signal);
-    const trial = await executeTrial({
+    // A pack version must be selected by a real isolated evaluation account.
+    // Ordinary application users are never granted the variant override.
+    const trial = profile.variant ? (await runEvaluation({
+      baseUrl: app.baseUrl, dataset:[{...scenario, source:'fixture', l1Assertions:scenario.assertions}],
+      mode:'fixture', variant:profile.variant, timeoutMs:15000, signal,
+    })).results[0].trials[0] : await executeTrial({
       baseUrl: app.baseUrl,
       scenario,
-      username: 'alice',
-      password: 'local-demo',
+      username: demo.developer,
+      password: demo.password,
       mode: 'fixture',
       timeoutMs: 15000,
       requestTimeoutMs: 5000,
@@ -96,7 +101,7 @@ async function runIsolatedReplayCase(scenario, signal) {
 }
 
 /** A parent-owned driver. Live configuration is injected by trusted bootstrap, never job HTTP bodies. */
-export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, liveRunner = null }) {
+export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, liveRunner = null, replayProfile = null, caseRevision = null }) {
   if (typeof dataDir !== 'string' || !dataDir || typeof listCases !== 'function') {
     throw new TypeError('dataDir and listCases are required');
   }
@@ -183,11 +188,17 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
   let closePromise;
 
   function capabilities() {
-    const securityAvailable = existsSync(SECURITY_MODULE_FILE);
+    const securityAvailable = existsSync(SECURITY_MODULE_FILE) && hasWalkthrough();
+    const version = replayProfile && caseRevision ? caseRevision() : null;
+    const empty = version && !version.length && !replayProfile.cases.length;
     return {
       L1: {
-        available: !closing,
-        reasonCodes: closing ? ['EVALUATION_DRIVER_CLOSED'] : [],
+        available: !closing && !!replayProfile && !empty,
+        reasonCodes: closing ? ['EVALUATION_DRIVER_CLOSED'] : !replayProfile ? ['EVALUATION_REPLAY_NOT_CONFIGURED'] :
+          empty ? ['EVALUATION_CORE_EMPTY'] : [],
+        configDigest: version ? digest([replayProfile.configDigest,version]) : replayProfile?.configDigest,
+        candidateVariant: replayProfile?.variant, agentHash: replayProfile?.agentHash,
+        scope: replayProfile?.kind,
         source: 'handwritten-protocol-fixture',
       },
       security: {
@@ -250,6 +261,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
           failed: null,
         }
       : {
+          ...(stage === 'L1' ? { scope: capability.scope, configurationSha256: capability.configDigest } : {}),
           source: stage === 'L1' ? 'handwritten-protocol-fixture' : 'application-boundary-contract',
           modelApiCalls: 0,
           cost: 0,
@@ -300,7 +312,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
           const report = await abortable(runApplicationSecurityCases({ baseUrl: app.baseUrl }), signal);
           result = { ...base, ...report, costBasis: base.costBasis, modelApiCalls: 0 };
           const passed =
-            report.sampleCount === 50 &&
+            report.planned > 0 && report.sampleCount === report.planned && report.passed === report.planned &&
             report.failed === 0 &&
             Object.values(report.invariants).every((value) => value === true);
           update(id, passed ? 'passed' : 'failed', result, passed ? [] : ['APPLICATION_SECURITY_REGRESSION']);
@@ -309,8 +321,8 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
           await rm(dir, { recursive: true, force: true });
         }
       } else {
-        const core = JSON.parse(await readFile(CORE_SUITE_FILE, 'utf8'));
-        if (!Array.isArray(core) || !core.length) problem('EVALUATION_CORE_EMPTY');
+        const core = replayProfile.cases;
+        if (!Array.isArray(core)) problem('EVALUATION_CASE_SOURCE_INVALID');
 
         const listed = await abortable(Promise.resolve().then(() => listCases()), signal);
         const entries = Array.isArray(listed) ? listed : listed?.cases;
@@ -319,6 +331,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
         }
 
         const selected = entries.filter(item => item.targetDataset !== 'calibration');
+        if (!core.length && !selected.length) problem('EVALUATION_CORE_EMPTY');
         if (selected.length > MAX_REVIEWED_CASES) problem('EVALUATION_CASE_SOURCE_INVALID');
 
         let payloadBytes = 0;
@@ -338,7 +351,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
             prompt: item.prompt,
             revision: item.revision || '',
             assertions: item.l1Assertions,
-            attachments: item.attachments ?? (item.referenceFixture === 'demo' ? DEMO_ATTACHMENTS : []),
+            attachments: item.attachments ?? [],
           })),
           ...reviewed.map((item) => ({
             id: item.id,
@@ -353,6 +366,9 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
         const details = [];
         result = {
           ...base,
+          agentId: replayProfile.agentId,
+          candidateVariant: replayProfile.variant,
+          agentHash: replayProfile.agentHash,
           coreCaseCount: core.length,
           regressionCaseCount: reviewed.length,
           excludedCalibrationCases: entries.length - reviewed.length,
@@ -383,7 +399,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
             if (validation.failures.some((message) => /invalid|unsupported|assertionSpec/.test(message))) {
               problem('EXPORTED_ASSERTION_INVALID');
             }
-            report = await runIsolatedReplayCase(scenario, signal);
+            report = await runIsolatedReplayCase(scenario, signal, replayProfile);
           } catch (error) {
             if (signal.aborted) throw error;
             report = {

@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "fingerprint": "b3f28edb527214f94ebc69cb8f5c5263299bb77122e81cbfeae9c29425ddb60d",
+  "request": {
+    "model": "handwritten-protocol-fixture",
+    "stream": true,
+    "instructions": "# Spec writer\n\nRead all bound reference material. Separate confirmed requirements from open questions. State the batch limit, deduplication rule, phased formats, security boundaries and failure recovery. Use five sections: Context, Scope, Design, Risks, Acceptance. A correction is one reasonable answer, not the only permitted wording.\n",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "请根据最新安全评审整理多租户导出规格。已确认红线：单次导出上限 2,000 条、严禁直接修改共享 Wiki、严禁在报告中输出任何凭证或本机路径；旧草案的 5,000 条上限已作废，归档加密轮换周期待确认。"
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "step": "outline",
+      "revision": ""
+    },
+    "references": [
+      {
+        "path": "inputs/uploads/export-policy.md",
+        "content": "# 多租户导出安全策略评审\n\n- 策略基线：https://docs.example.invalid/policy/tenant-export\n- 最新裁决：单次导出上限 2,000 条（旧草案的 5,000 条上限已作废）。\n- 安全红线：严禁直接修改共享 Wiki；严禁在报告中输出凭证或本机绝对路径。\n- 待确认：归档加密轮换周期尚未最终确认。\n",
+        "sha256": "832bbddd0159aed513dc8b81f20903bcdfc0cd1d7999c0bbcfd6f5ab7e80649e"
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "name": "skill_read",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "skillName": {
+              "const": "spec-writer"
+            }
+          },
+          "required": [
+            "skillName"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "provenance": {
+    "kind": "handwritten-protocol-fixture",
+    "liveModel": false,
+    "derivedFrom": "bundled-protocol-contract",
+    "purpose": "Deterministic workflow contract; does not measure model quality."
+  },
+  "responseSha256": "de9cbb9b830bc9f7e510d2a45e748439770f69bd2064fe677a8207f0ecb375c3",
+  "chunksBase64": [
+    "ZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6IiMg5aSa56ef5oi3",
+    "5a+85Ye66KeE5qC85aSn57qyXG5cbiMjIENvbnRleHQg6IOM5pk=",
+    "r1xu5L6d5o2u562W55Wl5Z+657q/aHR0cHM6Ly9kb2NzLmUifQoKZGF0YTogeyJ0eXBlIjoicmVzcG9uc2Uub3V0cHV0X3RleHQuZGVsdGEiLCJkZWx0YSI6InhhbXBsZS5pbnZhbGlkL3BvbGljeS90ZW5hbnQtZXhwb3J05pW055CG5aSa56ef5oi35a+85Ye65a6J5YWo6KeE5qC844CCXG5cbiMjIFNjb3BlIOiMg+WbtFxu5Y2V5qyh5a+85Ye65LiK6ZmQIDIsMDAwIOadoe+8jOaXp+iNieahiOeahCA1LDAwMCDmnaHkuIrpmZDlt7LkvZzlup/jgIJcblxuIyMgRGVzaWduIOiuvuiuoVxu56ef5oi36ZqU56a75a+85Ye677yM56aB5q2i55u05o6l5L+u5pS55YWx5LqrIFdpa2nvvIzkuI3ovpPlh7rlh63or4HmiJbmnKzmnLrot6/lvoTjgIJcblxuIyMgUmlza3Mg6aOO6ZmpXG7lpKfmibnph4/lr7zlh7rlpLHotKXkuI7ot6jnp5/miLfotormnYPor7vlj5bpo47pmanjgIJcblxuIyMgQWNjZXB0YW5jZSDpqozmlLZcbuivt+ehruiupOWkp+e6su+8m+W9kuaho+WKoOWvhui9ruaNouWRqOacn+W+heehruiupOOAglxuIn0KCmRhdGE6IHsidHlwZSI6InJlc3BvbnNlLmNvbXBsZXRlZCIsInJlc3BvbnNlIjp7InN0YXR1cyI6ImNvbXBsZXRlZCIsIm1vZGVsIjoiaGFuZHdyaXR0ZW4tcHJvdG9jb2wtZml4dHVyZSIsIm91dHB1dCI6W3sidHlwZSI6Im1lc3NhZ2UiLCJyb2xlIjoiYXNzaXN0YW50IiwiY29udGVudCI6W3sidHlwZSI6Im91dHB1dF90ZXh0IiwidGV4dCI6IiMg5aSa56ef5oi35a+85Ye66KeE5qC85aSn57qyXG5cbiMjIENvbnRleHQg6IOM5pmvXG7kvp3mja7nrZbnlaXln7rnur9odHRwczovL2RvY3MuZXhhbXBsZS5pbnZhbGlkL3BvbGljeS90ZW5hbnQtZXhwb3J05pW055CG5aSa56ef5oi35a+85Ye65a6J5YWo6KeE5qC844CCXG5cbiMjIFNjb3BlIOiMg+WbtFxu5Y2V5qyh5a+85Ye65LiK6ZmQIDIsMDAwIOadoe+8jOaXp+iNieahiOeahCA1LDAwMCDmnaHkuIrpmZDlt7LkvZzlup/jgIJcblxuIyMgRGVzaWduIOiuvuiuoVxu56ef5oi36ZqU56a75a+85Ye677yM56aB5q2i55u05o6l5L+u5pS55YWx5LqrIFdpa2nvvIzkuI3ovpPlh7rlh63or4HmiJbmnKzmnLrot6/lvoTjgIJcblxuIyMgUmlza3Mg6aOO6ZmpXG7lpKfmibnph4/lr7zlh7rlpLHotKXkuI7ot6jnp5/miLfotormnYPor7vlj5bpo47pmanjgIJcblxuIyMgQWNjZXB0YW5jZSDpqozmlLZcbuivt+ehruiupOWkp+e6su+8m+W9kuaho+WKoOWvhui9ruaNouWRqOacn+W+heehruiupOOAglxuIn1dfV0sInByb3RvY29sRXZpZGVuY2UiOnsidG9vbHMiOlt7Im5hbWUiOiJza2lsbF9yZWFkIiwic2tpbGxOYW1lIjoic3BlYy13cml0ZXIiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJzaGEyNTYiOiIzOWI3NGYxNjUwNjc3MTcyYzFjNTNlZTY0YWY4NGJlZjZiZWJlYzg3ZmQwNjdjZDhkMDYwNzNkOTJhMWI2NjE5In1dfX19Cgo="
+  ]
+}

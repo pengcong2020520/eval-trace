@@ -16,7 +16,6 @@ import { evaluateProject, liveValidation, loadSpec, materialize, renderLive, wri
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pack = path.join(root, 'examples/feishu-ai-team');
 const adapter = path.join(root, 'scripts/feishu-team-adapter.mjs');
-const sibling = '/Users/cleverless/codex-harness-wt/talks/feishu-ai-team-starter';
 const caseIds = [
   'ft-01-happy-path-delivery',
   'ft-02-static-scope-and-vagueness',
@@ -463,10 +462,12 @@ test('eval-compare rejects malformed whole-trial timeouts before writing reports
 });
 
 test('real contract checker agrees when the sibling repository is present', async (t) => {
-  if (!existsSync(path.join(sibling, 'src/flow/validate.mjs'))) {
-    t.skip('feishu-ai-team-starter is not checked out');
+  if (!process.env.FEISHU_TEAM_REPO) {
+    t.skip('Set FEISHU_TEAM_REPO to exercise the external contract checker');
     return;
   }
+  const sibling = path.resolve(process.env.FEISHU_TEAM_REPO);
+  assert.ok(existsSync(path.join(sibling, 'src/flow/validate.mjs')), 'FEISHU_TEAM_REPO lacks the contract checker');
   for (const version of ['1.0.0', '2.0.0']) {
     for (const caseId of caseIds) {
       const dir = await mkdtemp(path.join(os.tmpdir(), 'feishu-real-'));
