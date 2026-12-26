@@ -31,7 +31,8 @@ test('adopt a repair, bind a build, check its status, inspect a drill and reopen
     await button(area,'Refresh evidence').click();
     await expect(area.getByText('Release drill',{exact:true})).toBeVisible();
     await step('rollback');await page.reload();
-    await expect(area.getByText('Rolled back · reopened')).toBeVisible();
+    await expect(area.getByText('Rolled back · reopened',{exact:true})).toBeVisible();
+    await expect(area.getByText('Release receipts · Rollback recorded',{exact:true})).toBeVisible();
     await area.locator('summary').filter({hasText:'Decision log'}).click();
     await expect(area.getByText('Keep the change for a test build')).toBeVisible();
     await fits(page);

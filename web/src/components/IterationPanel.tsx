@@ -118,7 +118,7 @@ export function IterationPanel({trace:c,refresh}:{trace:Case;refresh:()=>void}){
       </div>
       {d.comparison&&<ComparisonView result={d.comparison} build={d}/>}
       {d.release&&<div>
-        <div className="row spread wrap"><b>{t('发布回执','Release receipts')} · {text(d.release.state,t)}</b>
+        <div className="row spread wrap"><b>{t('发布回执','Release receipts')} · {d.release.state==='rolled_back'?t('已记录回滚','Rollback recorded'):text(d.release.state,t)}</b>
           <button className="link" onClick={()=>go('rollout')}>{t('查看发布台','Open rollout')}</button></div>
         {d.release.history.map(r=><p key={r.revision}>#{r.revision} · {text(r.mode,t)} · {text(r.stage,t)} · {new Date(r.at).toLocaleString()}</p>)}
       </div>}
