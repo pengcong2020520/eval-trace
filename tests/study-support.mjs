@@ -29,9 +29,9 @@ export function selection(opaque=false) {
     documents:[{id:'y',text:'Y'},{id:'z',text:'Z'}]},output:{evidence:[{id:'y',text:'Y'}],prepared:'Y'}});
   const writer=r.record('generate',{attributes:{operator:opaque?'model':'compose',receipt:randomUUID()},
     input:{context:ctx.spanId,parts:[{spanId:ctx.spanId}]},output:{text:'Y'}});
-  r.record('assemble',{attributes:{operator:'compose'},input:{generationId:writer.spanId,parts:[{spanId:writer.spanId}]},
+  const assembly=r.record('assemble',{attributes:{operator:'compose'},input:{generationId:writer.spanId,parts:[{spanId:writer.spanId}]},
     output:{text:'Y'}});
-  r.record('delivery',{output:{status:'sent',text:'Y'}});
+  r.record('delivery',{from:{assemblyId:assembly},output:{status:'sent',text:'Y'}});
   r.record('assessment',{output:{checks:[{id:'all',dimension:'quality',label:'All results',passed:true,
     rule:{kind:'retain',value:'Z'}}]}});
   return r.finish({output:'Y'});

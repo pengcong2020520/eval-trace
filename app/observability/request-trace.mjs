@@ -1,6 +1,7 @@
 // An opt-in, per-request recorder for agents using the JSON trace endpoint.
 // No global "current span", raw prompts, provider headers or background uploads.
 import { randomBytes } from 'node:crypto';
+import {linkedInput,validateLineage} from './lineage.mjs';
 import { performance } from 'node:perf_hooks';
 
 const id = size => randomBytes(size).toString('hex');
@@ -11,6 +12,7 @@ export function startRequest({
   position = 1, previous, name, input, startMs = now(), ...options
 }) {
   const request = { version: 1, businessTaskId, position, trigger, receiptRequired:options.receiptRequired };
+  if(options.lineage!=null&&options.lineage!=='strict')throw Error('INVALID_LINEAGE');
   const root = { traceId, spanId, sessionId, name, input, startMs, kind: 'agent' };
   const spans = [root], ids = new Set([spanId]);
   let closed = false;
@@ -26,9 +28,10 @@ export function startRequest({
       attributes: { relation: previous.relation ?? 'follows' } }];
   }
 
-  function record(stage, { parentSpanId = root.spanId, spanId = id(8), attributes, ...data } = {}) {
+  function record(stage, { parentSpanId = root.spanId, spanId = id(8), attributes, from, ...data } = {}) {
     active();
     if (!ids.has(parentSpanId) || ids.has(spanId)) throw new Error('INVALID_REQUEST_TREE');
+    if(from!==undefined)data.input=linkedInput(stage,data.input,from,spans);
     ids.add(spanId);
     const span = { name: stage, ...data, traceId, spanId, parentSpanId,
       attributes: { ...attributes, stage, sequence: spans.length } };
@@ -61,6 +64,13 @@ export function startRequest({
     active();
     if (spans.some(s => s !== root && s.startMs != null && s.endMs == null && s.elapsedMs == null))
       throw new Error('REQUEST_STILL_RUNNING');
+    // Knowledge pipelines require explicit edges. Plain event-only callers
+    // keep their existing contract unless strict validation is requested.
+    const stages=new Set(spans.slice(1).map(s=>s.attributes.stage));
+    if(options.lineage==='strict'||stages.has('select')&&stages.has('context')){
+      request.lineage='strict';
+      if(!validateLineage(spans.slice(1),output))throw Error('INVALID_LINEAGE');
+    }
     closed = true;
     Object.assign(root, { endMs, output, status, errorCode, tags,
       metadata: { ...metadata, requestTrace: { ...request, total, evaluation } } });
