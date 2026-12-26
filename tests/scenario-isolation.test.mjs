@@ -192,7 +192,7 @@ test('runtime, gates and UI cannot encode decisions using the demo agent, skill,
     catalogue.scenario.regressionExample.correctedOutput.en,
     demoPasswordFor('http://localhost'),
   ];
-  for (const directory of ['app', 'web/src']) {
+  for (const directory of ['app', 'web/src', 'scripts']) {
     const files = await readdir(directory, { recursive: true });
     for (const name of files) {
       if (!/\.(mjs|tsx?)$/.test(name) || /^(eval\/fixtures|examples)\//.test(name)) continue;
