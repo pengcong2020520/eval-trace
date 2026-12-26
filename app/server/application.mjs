@@ -357,7 +357,8 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   }
 
   async function execute(task, controller) {
-    const started = Date.now();
+    // Wall time anchors the trace. Durations must survive clock corrections.
+    const started = Date.now(), monotonicStart = performance.now();
     const steps = workflowStepsFor(task);
     const stepConfig = steps[task.step_index] || steps.at(-1);
     const stepId = stepConfig.id;
@@ -450,7 +451,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     result.input={text:task.prompt,revision:task.revision,attachments:parse(task.attachments_json,[])};
     result.agentId = platform.agentId;
     result.evidenceMode = provider.evidenceMode;
-    const elapsed = Date.now() - started;
+    const elapsed = Math.round(performance.now() - monotonicStart);
     transaction(() => {
       run('INSERT INTO turns VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', turnId, task.owner_id, task.id, task.session_id, task.step_index, task.revise_count,
         turnStatus, json(result), traceId, spanId, previous?.trace_id || null, previous?.span_id || null, started, elapsed);

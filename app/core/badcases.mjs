@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { decode, hash, json, paging, reject } from './contracts.mjs';
 import { transaction } from './sql.mjs';
 import { inspectCase, message } from './badcase-analysis.mjs';
+import {explainTrace,stabilityEvidence} from './cause-evidence.mjs';
 import {initIssues,issueFilter,issueKey} from './issues.mjs';
 import { initChecks,applyChecks,coverageTarget,deliveredAnswer,detectionRoute,screen } from './independent-checks.mjs';
 import { snapshot, view } from './review-material.mjs';
@@ -265,6 +266,8 @@ function detail(db,id,user) {
   const t=decode(db.prepare('SELECT * FROM traces WHERE trace_id=?').get(id));
   const history=conversation(db,t);
   const receipt=receiptFor(db,id);
+  t.spans=db.prepare('SELECT * FROM spans WHERE trace_id=? ORDER BY rowid').all(id).map(decode);
+  const diagnosis={...explainTrace(t,row.report),stability:stabilityEvidence(db,t)};
   const reviewable=!!row.queueId&&['pending','second_review'].includes(row.state)&&!db.prepare(`SELECT 1
     FROM review_decisions WHERE queue_id=? AND status='confirmed' AND (reviewer_id=? OR updated_ms>?)`)
     .get(row.queueId,user.id,Date.now()-5000);
@@ -278,7 +281,7 @@ function detail(db,id,user) {
     reply:message(decode(reply.get(r.candidateId))?.output)}));
   const parents=db.prepare(`SELECT source_id FROM badcase_runs r JOIN badcase_index a ON a.trace_id=r.source_id
     WHERE candidate_id=? AND r.status='failed' AND a.regression_id IS NOT NULL`).all(id).map(v=>v.source_id);
-  return {...row,urgent:row.priority>=defaults.triage.priority.urgent,repeat:row.trial==null?null:plannedRepeat(row.repeat??undefined),messages:history.messages,output:receipt?.status==='sent'?message(receipt):message(t.output),
+  return {...row,diagnosis,urgent:row.priority>=defaults.triage.priority.urgent,repeat:row.trial==null?null:plannedRepeat(row.repeat??undefined),messages:history.messages,output:receipt?.status==='sent'?message(receipt):message(t.output),
     reviewable,attempts,parents,
     evidence:['pending','second_review'].includes(row.state)?null:evidence};
 }

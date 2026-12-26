@@ -472,7 +472,7 @@ export async function executeTrial({
   let threadId;
   let state;
   let task;
-  let started = Date.now();
+  let started = performance.now();
   let outcome;
   let reviseRounds = 0;
   const revisionHistory = [];
@@ -508,7 +508,7 @@ export async function executeTrial({
       if (uploaded.sha256 !== attachment.sha256) fail('EVAL_UPLOAD_HASH_MISMATCH');
     }
 
-    started = Date.now();
+    started = performance.now();
     await trialRequest('/messages', {
       token,
       method: 'POST',
@@ -708,7 +708,7 @@ export async function executeTrial({
       droppedAcrossRevisions: retention.droppedAcrossRevisions,
       elapsedMs: evidence.job.elapsedMs,
       stepElapsedMs: turns.map((turn) => finite(turn.elapsedMs, 'turn.elapsedMs')),
-      wallElapsedMs: Date.now() - started,
+      wallElapsedMs: Math.round(performance.now() - started),
       ...billing,
       ...(taskFailure ? { taskFailureCode: taskFailure } : {}),
       failureCode:
@@ -762,7 +762,7 @@ export async function executeTrial({
       stateRetentionPassed: mustRetain.length === 0,
       droppedAcrossRevisions: [...mustRetain],
       ...billing,
-      wallElapsedMs: Date.now() - started,
+      wallElapsedMs: Math.round(performance.now() - started),
       stepElapsedMs: turns
         .filter((turn) => turn.taskId === clientMessageId && Number.isFinite(turn.elapsedMs) && turn.elapsedMs >= 0)
         .map((turn) => turn.elapsedMs),

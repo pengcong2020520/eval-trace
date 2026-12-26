@@ -45,6 +45,24 @@ const attachment = { path: 'inputs/uploads/source.md', content: 'Trusted referen
 const dataset = [{ id: 'external-l1', prompt: 'Write from the attached source', attachments: [attachment],
   l1Assertions: { expectedStatus: 'completed', mustInclude: ['Trusted reference text'] } }];
 
+test('a wall-clock correction during generation cannot make trace durations negative',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'eval-clock-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const catalogue=await pack(root,['deliver']);
+  const clock=Date.now;
+  let shift=0;
+  t.mock.method(Date,'now',()=>clock()-shift);
+  const url=await serve(t,payload=>{
+    shift=5000;
+    return {text:'# Output\\n'+payload.attachments[0].content,tools:[],usage};
+  });
+  const {app}=await appFor(t,createExternalAdapter({url,catalogue}));
+  const result=await runEvaluation({baseUrl:app.baseUrl,dataset,mode:'pack'});
+  const trial=result.results[0].trials[0];
+  assert.equal(result.passed,1,trial.failureCode);
+  assert.ok(trial.wallElapsedMs>=0&&trial.stepElapsedMs.length===1&&trial.stepElapsedMs[0]>=0);
+});
+
 test('external timeout accepts bounded decimal milliseconds and rejects coercion and overflow', () => {
   assert.equal(resolveExternalAgentTimeoutMs('1000'), 1000);
   assert.equal(resolveExternalAgentTimeoutMs(' 1500000 '), MAX_EXTERNAL_AGENT_TIMEOUT_MS);
