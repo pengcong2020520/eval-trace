@@ -130,3 +130,20 @@ test('triage opens a replayable finding and the exact blind item on both layouts
   await expect(page.getByText('Record limit dropped a known fact')).toHaveCount(0);
   await fits(page);
 });
+
+test('an independent check catches an unscored delivered answer without a producer verdict',async({page,request})=>{
+  const client=await apiClient(request);
+  const record=startRequest({sessionId:randomUUID(),businessTaskId:randomUUID(),name:'Answer',
+    input:'When?',agentId:randomUUID(),agentVersion:'1.0.0'});
+  record.record('delivery',{output:{status:'sent',text:'Later'}});
+  await client('traces',record.finish({total:1,metadata:{gates},output:'Later'}));
+  await signIn(page,'/review?tab=badcases&id='+record.traceId);
+  await expect(page.getByText(/Session has no business assessment/)).toBeVisible();
+  await page.locator('summary').filter({hasText:'Independent review and checks'}).click();
+  await page.getByLabel('Check name',{exact:true}).fill('Check that a date is given');
+  await page.getByLabel('Phrase',{exact:true}).fill('Friday');
+  await button(page,'Save and scan').click();
+  await expect(page.locator('article').getByText('Independent rule · Failed')).toBeVisible();
+  await expect(page.locator('article').getByText('Missed by both gates')).toBeVisible();
+  await fits(page);
+});

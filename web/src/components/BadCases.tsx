@@ -5,6 +5,7 @@ import { useLang } from '../lib/i18n';
 import { go, useQueryState } from '../lib/router';
 import { advice, name, states, type Case, type List } from '../lib/badcases';
 import { Badge, Busy, Pager, Problem } from './Shared';
+import {CheckSummary,CheckResults} from './IndependentChecks';
 import styles from './BadCases.module.css';
 
 const path='/api/v1/badcases';
@@ -54,6 +55,7 @@ function Investigation({data:c}:{data:Case}) {
         <button className="link" onClick={()=>update({group:c.groupKey,offset:null,state:null,flag:null,tier:null,case:null})}>
           {t('同类记录','Related cases')} · {c.frequency}</button></div>
       <div className="actions">{c.flags.map(k=><Badge key={k}>{k==='L1'||k==='L2'?k+t(' 未通过',' failed'):display(k)}</Badge>)}</div>
+      <CheckResults trace={c}/>
       {retrieval&&<button className={styles.knowledge} onClick={()=>open(retrieval.spanId)}>
         {t('知识检索','Retrieval')}　{t('选中片段','Selected')} {retrieval.selected}　{t('上下文资料','Supplied')} {retrieval.provided}　{t('生成引用','Citations')} {retrieval.cited}
         {!!retrieval.missing.length&&<span className="danger">　{t('待核对','Check')} {retrieval.missing.join(' · ')}</span>}</button>}
@@ -110,12 +112,13 @@ export default function BadCases(){
   const queue=useAbortableFetch<List>(path+'?'+params),list=queue.data;
   const id=get('id')||list?.items[0]?.traceId;
   const detail=useAbortableFetch<Case>(id?path+'/'+encodeURIComponent(id):null);
-  const filters=[['tier',t('全部来源','All sources'),['anomaly','sample','engineering']],
+  const filters=[['tier',t('全部来源','All sources'),['anomaly','sample','engineering','coverage']],
     ['state',t('全部状态','All states'),states],
     ['flag',t('全部信号','All signals'),['safety','escaped','failure','unresolved_check','judge_disagreement','unverified_quote',
-      'recurrence','negative','execution','citation_gap','L1','L2']]] as const;
+      'missing_assessment','independent_failure','recurrence','negative','execution','citation_gap','L1','L2']]] as const;
   const counts=list?.counts??{};
   return <>
+    <CheckSummary trace={detail.data} reload={()=>{queue.retry();detail.retry();}}/>
     <div className={styles.metrics}>
       {['pending','second_review','disputed','waiting','reopened','verified'].map(s=>
         <button key={s} onClick={()=>update({state:get('state')===s?null:s,offset:null,id:null,tier:null,flag:null,case:null,group:null})}

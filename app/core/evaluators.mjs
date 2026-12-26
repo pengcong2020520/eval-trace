@@ -193,5 +193,26 @@ export function createEvaluators({db,env,redactor,demo}) {
     }
     reject(404,'ROUTE_NOT_FOUND');
   }
-  return {handle,state,publication,async close(){closing=true;active?.controller.abort();await active?.done;}};
+  // Use only the calibrated revision pinned by the server. The second
+  // answer is a positive control, its failure invalidates this comparison.
+  const reviewing=new Set();
+  async function independent({input,candidateOutput,baselineOutput}) {
+    const current=state();
+    if(!current.available)reject(409,'HUMAN_CALIBRATION_REQUIRED');
+    if(closing||reviewing.size>=2)reject(409,'EVALUATOR_BUSY');
+    const {rubric,calibration,exampleHashes}=publication();
+    if(exampleHashes.includes(digest(input)))reject(409,'TEST_LEAKAGE');
+    const controller=new AbortController();
+    reviewing.add(controller);
+    try {
+      const result=await createBinaryJudge(config).evaluatePair({input,candidateOutput,baselineOutput,
+        rubric,calibration,admission:'release',signal:controller.signal});
+      if(!result.baselinePass)reject(409,'REFERENCE_FAILED');
+      if(state().id!==current.id)reject(409,'STALE_EVALUATOR');
+      return {id:digest([current.id,baselineOutput]),rubricId:rubric.id,calibrationId:current.id,
+        receipts:result.requestIds.map(r=>digest(r)),passed:result.pass,
+        quotes:redactor.object([...new Set(result.judgments.flatMap(j=>j.candidate.evidenceQuotes))])};
+    } finally { reviewing.delete(controller); }
+  }
+  return {handle,state,publication,independent,async close(){closing=true;for(const task of reviewing)task.abort();active?.controller.abort();await active?.done;}};
 }
