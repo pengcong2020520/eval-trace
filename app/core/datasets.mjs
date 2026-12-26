@@ -122,7 +122,8 @@ function protectUndo(db,datasetId,itemId=null) {
   const active=db.prepare(`SELECT 1 FROM dataset_items i JOIN review_decisions d
     ON d.id=json_extract(i.expected_json,'$.decisionId')
     WHERE i.dataset_id=? AND i.version_id IS NULL AND (i.id=? OR ? IS NULL)
-    AND i.status='reviewed' AND d.status='confirmed' AND d.updated_ms>? LIMIT 1`)
+    AND i.status='reviewed' AND d.status='confirmed' AND max(d.updated_ms,coalesce(
+      (SELECT s.updated_ms FROM review_decisions s WHERE s.id=json_extract(d.data_json,'$.approvedBy')),0))>? LIMIT 1`)
     .get(datasetId,itemId,itemId,Date.now()-5000);
   if (active) reject(409,'REVIEW_UNDO_PENDING');
 }

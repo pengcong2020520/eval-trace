@@ -1,5 +1,6 @@
 import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
 import { decode, hash, json } from './contracts.mjs';
+import { autoRepair,refreshRepairs } from './repair-runner.mjs';
 import { autoStudy } from './cause-studies.mjs';
 import { message } from './badcase-analysis.mjs';
 import { compareProof, compareVersions, completeSession, orderAttempts } from './regression-evidence.mjs';
@@ -22,7 +23,14 @@ function judge(db,source,candidate) {
   if(!reply.trim())return ['unknown','evidence'];
   if(!completeSession(db,source.traceId)||!completeSession(db,candidate.traceId))return ['unknown','incomplete_session'];
   if(!source.report.proof?.context||source.report.proof.context!==candidate.report.proof?.context)return ['unknown','context_changed'];
-  if(!accepts(source.active,reply))return ['failed','assertion'];
+  // A reference is an anchor, not a demand for one specific phrasing.
+  // Exact repeats still fail. Other variants need the independent verdict
+  // in compareProof and all of the ordinary evidence and quality gates.
+  if(!accepts(source.active,reply)) {
+    const referenceOnly=source.verdict==='fail'&&source.regressionId&&Object.keys(source.active).length===1&&
+      source.active.expectedReplies?.length===1&&source.active.expectedReplies[0]===source.correction;
+    if(!referenceOnly||reply.trim()===message(source.output).trim())return ['failed','assertion'];
+  }
   const {business,gate,flags}=candidate.report;
   if(candidate.reviewStatus==='confirmed'&&candidate.verdict==='fail')return ['failed','human'];
   if(business==='failed'||flags.some(f=>['L1','L2','negative','safety','citation_gap','cancelled'].includes(f)))return ['failed','quality'];
@@ -108,10 +116,12 @@ export function syncRegression(db,id) {
   if(active) {
     const matches=db.prepare(select+' WHERE b.match_key=? AND b.started>?')
       .all(row.matchKey,row.started).map(decode);
-    for(const candidate of matches) compare(db,{...row,active},candidate);
+    for(const candidate of matches) compare(db,{...row,active,regressionId:item?.id??null},candidate);
   }
   summarize(db,{...row,active});
   autoStudy(db,id);
+  autoRepair(db,id);
+  refreshRepairs(db,id);
 }
 
 export function reviewChanged(db,queueId) {

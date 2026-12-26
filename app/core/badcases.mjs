@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { decode, hash, json, paging, reject } from './contracts.mjs';
 import { transaction } from './sql.mjs';
 import { inspectCase, message } from './badcase-analysis.mjs';
+import {initRepairs,autoRepair} from './repair-runner.mjs';
 import {initStudies,autoStudy} from './cause-studies.mjs';
 import {explainTrace,stabilityEvidence} from './cause-evidence.mjs';
 import {initIssues,issueFilter,issueKey} from './issues.mjs';
@@ -50,6 +51,7 @@ export function initializeCases(db,rate) {
     END;`);
     initChecks(db);
     initStudies(db);
+    initRepairs(db);
     initIssues(db);
     const missing=db.prepare(`SELECT r.trace_id FROM trace_requests r LEFT JOIN badcase_index b USING(trace_id)
       WHERE b.trace_id IS NULL ORDER BY r.rowid`).all();
@@ -59,6 +61,9 @@ export function initializeCases(db,rate) {
     const pending=db.prepare(`SELECT b.trace_id FROM badcase_index b LEFT JOIN study_inputs i USING(trace_id)
       WHERE i.trace_id IS NULL AND (b.tier='anomaly' OR b.regression_id IS NOT NULL)`).all();
     for(const row of pending)autoStudy(db,row.trace_id);
+    const backfill=db.prepare(`SELECT b.trace_id FROM badcase_index b WHERE b.active_json IS NOT NULL AND
+      NOT EXISTS (SELECT 1 FROM repair_batches p WHERE p.source_id=b.trace_id AND p.regression_id IS b.regression_id)`).all();
+    for(const row of backfill)autoRepair(db,row.trace_id);
   });
 }
 

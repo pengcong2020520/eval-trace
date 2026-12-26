@@ -34,7 +34,8 @@ function example(db,row,reserved) {
   const exp=row.expected;
   requireValue(isObject(exp) && typeof exp.humanPass==='boolean','HUMAN_LABEL_REQUIRED');
   const output=textField(exp.candidateOutput ?? exp.failedOutput,4000);
-  if (row.status==='reviewed' && db.prepare('SELECT 1 FROM review_decisions WHERE id=? AND updated_ms>?')
+  if (row.status==='reviewed' && db.prepare(`SELECT 1 FROM review_decisions d WHERE d.id=? AND max(d.updated_ms,coalesce(
+      (SELECT s.updated_ms FROM review_decisions s WHERE s.id=json_extract(d.data_json,'$.approvedBy')),0))>?`)
     .get(exp.decisionId ?? null,Date.now()-5000)) reject(409,'REVIEW_UNDO_PENDING');
   return {input:textField(promptOf(row.input),4000),output,pass:exp.humanPass};
 }

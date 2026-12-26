@@ -45,10 +45,10 @@ function checkFields(db,payload,fields,action) {
   if (final) textField(fields.note,4000);
   if (payload.independent || fields.verdict!=='fail') return;
   if (final) requireValue(activeFailure(db,fields.failureId),'PRIMARY_FAILURE_REQUIRED');
-  const key={include:'mustInclude',exclude:'mustExclude',once:'atMostOnce'}[fields.check];
+  const key={include:'mustInclude',exclude:'mustExclude',once:'atMostOnce',reference:'expectedReplies'}[fields.check];
   requireValue(typeof key==='string','INVALID_REVIEW_CHECK');
-  const assertions={[key]:[textField(fields.phrase,2000)]};
   const correctedOutput=textField(fields.correctedOutput,16000);
+  const assertions={[key]:[fields.check==='reference'?correctedOutput:textField(fields.phrase,2000)]};
   const tdd=verifyItem({failedOutput:payload.outputs[0],correctedOutput,assertions});
   if (final && !tdd.passed) reject(422,tdd.reasonCode ?? 'TDD_FAILED');
   return {assertions,tdd};
@@ -102,7 +102,20 @@ function decide(context,queueId,body,action) {
   const confirmed=final && !verified ? {verdict:fields.verdict,note:fields.note,...(fields.quote?{quote:fields.quote}:{})}:fields;
   const now=Date.now(),data={binding,revision:revision+1,fields:confirmed,demo:context.demo};
   const failureId=fields.verdict==='fail' && !primary && final ? fields.failureId : null;
-  if (final && role==='primary' && row.kind==='single') Object.assign(data,promote(db,row,material,fields,id,verified));
+  // A sealed case contributes no training or regression row until the two
+  // independent verdicts agree. Keep the primary decision as the data source.
+  if (final && row.kind==='single') {
+    const sealed=db.prepare('SELECT 1 FROM badcase_index WHERE queue_id=?').get(queueId);
+    if (!sealed && !primary) Object.assign(data,promote(db,row,material,fields,id,verified));
+    if (sealed && primary && primary.verdict===fields.verdict &&
+        !primary.data.calibrationId && !primary.data.regressionId) {
+      const original=primary.data.fields;
+      const checked=checkFields(db,{...payload,independent:false},original,'submit');
+      const saved=promote(db,row,material,original,primary.id,checked);
+      db.prepare('UPDATE review_decisions SET data_json=? WHERE id=?')
+        .run(json({...primary.data,...saved,approvedBy:id}),primary.id);
+    }
+  }
   db.prepare(`INSERT INTO review_decisions(id,queue_id,reviewer_id,role,status,verdict,failure_id,data_json,created_ms,updated_ms)
     VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(queue_id,reviewer_id) DO UPDATE SET role=excluded.role,status=excluded.status,
     verdict=excluded.verdict,failure_id=excluded.failure_id,data_json=excluded.data_json,updated_ms=excluded.updated_ms`)
@@ -130,14 +143,18 @@ function undo({db,user,platform},queueId,decisionId) {
   if (!decision) reject(404,'DECISION_NOT_FOUND');
   if (decision.updatedMs+undoWindow<=Date.now()) reject(409,'UNDO_EXPIRED');
   const primary=decision.role==='primary';
-  if (primary) {
-    for(const id of [decision.data.calibrationId,decision.data.regressionId].filter(Boolean)) {
+  const promoted=primary?decision:decode(db.prepare(`SELECT * FROM review_decisions WHERE queue_id=? AND role='primary'
+    AND json_extract(data_json,'$.approvedBy')=?`).get(queueId,decisionId));
+  if (promoted) {
+    for(const id of [promoted.data.calibrationId,promoted.data.regressionId].filter(Boolean)) {
       const item=db.prepare('SELECT * FROM dataset_items WHERE id=? AND version_id IS NULL').get(id);
       if (!item) reject(409,'REVIEW_DEPENDENCY_CHANGED');
       db.prepare('DELETE FROM dataset_items WHERE id=?').run(id);
       db.prepare('UPDATE datasets SET updated_ms=? WHERE id=?').run(Date.now(),item.dataset_id);
     }
-    if (queueId.startsWith('triage:')) db.prepare("UPDATE triage SET status='pending',updated_ms=? WHERE id=?").run(Date.now(),queueId.slice(7));
+    if(!primary) db.prepare(`UPDATE review_decisions SET data_json=json_remove(data_json,
+      '$.approvedBy','$.calibrationId','$.regressionId') WHERE id=?`).run(promoted.id);
+    if (primary&&queueId.startsWith('triage:')) db.prepare("UPDATE triage SET status='pending',updated_ms=? WHERE id=?").run(Date.now(),queueId.slice(7));
   }
   db.prepare("DELETE FROM scores WHERE source='human' AND id IN (?,?,?)").run(decisionId,decisionId+':0',decisionId+':1');
   db.prepare('DELETE FROM review_decisions WHERE id=?').run(decisionId);
