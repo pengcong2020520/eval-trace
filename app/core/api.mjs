@@ -17,6 +17,7 @@ import { httpBatch, normalize, otlpBatch } from './telemetry.mjs';
 import { pruneTraces, storeSpans, traceDetail, traceList } from './trace-store.mjs';
 
 import defaults from '../eval/defaults.json' with { type: 'json' };
+import { studiesRoute } from './cause-studies.mjs';
 import { issueRoute } from './issues.mjs';
 import { initializeCases, observeCases, badcaseRoute, handleDetection } from './badcases.mjs';
 
@@ -108,6 +109,7 @@ export function createCore({ db, triagePolicy=defaults.triage, authenticate, bod
     if (url.pathname.startsWith('/api/v1/datasets') && ['admin','key'].includes(user.role)) return datasetRoute(context);
     if (url.pathname.startsWith('/api/v1/experiments') && ['admin','key'].includes(user.role)) return experiments.handle(context);
     if (user.role !== 'admin') reject(403,'ADMIN_REQUIRED');
+    if (url.pathname.startsWith('/api/v1/studies/'))return studiesRoute(context);
     if (url.pathname.startsWith('/api/v1/issues')) return issueRoute(context);
     if (url.pathname.startsWith('/api/v1/detection')) return handleDetection(context,evaluators,triagePolicy);
     if (url.pathname.startsWith('/api/v1/badcases')) return badcaseRoute(context);

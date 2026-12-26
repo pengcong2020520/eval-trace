@@ -1,5 +1,6 @@
 import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
 import { decode, hash, json } from './contracts.mjs';
+import { autoStudy } from './cause-studies.mjs';
 import { message } from './badcase-analysis.mjs';
 import { compareProof, compareVersions, completeSession, orderAttempts } from './regression-evidence.mjs';
 import { completeTrials, plannedRepeat } from '../eval/stability.mjs';
@@ -110,6 +111,7 @@ export function syncRegression(db,id) {
     for(const candidate of matches) compare(db,{...row,active},candidate);
   }
   summarize(db,{...row,active});
+  autoStudy(db,id);
 }
 
 export function reviewChanged(db,queueId) {

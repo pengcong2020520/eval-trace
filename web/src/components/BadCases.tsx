@@ -5,6 +5,7 @@ import { useLang } from '../lib/i18n';
 import { go, useQueryState } from '../lib/router';
 import { advice, name, states, type Case, type List } from '../lib/badcases';
 import { Badge, Busy, Pager, Problem } from './Shared';
+import {CauseStudies} from './CauseStudies';
 import {CauseEvidence} from './CauseEvidence';
 import {IssueBoard} from './IssueBoard';
 import {CheckSummary,CheckResults} from './IndependentChecks';
@@ -53,6 +54,7 @@ function Investigation({data:c}:{data:Case}) {
         <span>{c.output||display(impact)}</span></div>
     </section>
     <CauseEvidence data={c.diagnosis}/>
+    <CauseStudies key={JSON.stringify([c.traceId,c.state,c.report.independent,c.active])} trace={c}/>
     <section>
       <div className="row spread wrap"><h2>{t('分诊与根因','Triage and causes')}</h2>
         <button className="link" onClick={()=>update({issue:null,group:c.groupKey,offset:null,state:null,flag:null,tier:null,case:null})}>

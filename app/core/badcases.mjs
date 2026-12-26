@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { decode, hash, json, paging, reject } from './contracts.mjs';
 import { transaction } from './sql.mjs';
 import { inspectCase, message } from './badcase-analysis.mjs';
+import {initStudies,autoStudy} from './cause-studies.mjs';
 import {explainTrace,stabilityEvidence} from './cause-evidence.mjs';
 import {initIssues,issueFilter,issueKey} from './issues.mjs';
 import { initChecks,applyChecks,coverageTarget,deliveredAnswer,detectionRoute,screen } from './independent-checks.mjs';
@@ -48,12 +49,16 @@ export function initializeCases(db,rate) {
         trace_id IN (SELECT source_id FROM badcase_runs WHERE candidate_id=old.trace_id);
     END;`);
     initChecks(db);
+    initStudies(db);
     initIssues(db);
     const missing=db.prepare(`SELECT r.trace_id FROM trace_requests r LEFT JOIN badcase_index b USING(trace_id)
       WHERE b.trace_id IS NULL ORDER BY r.rowid`).all();
     for(const row of missing) observeCases(db,[row.trace_id],rate);
     const legacy=db.prepare("SELECT trace_id FROM badcase_index WHERE json_type(report_json,'$.independent') IS NULL").all();
     for(const {trace_id:id} of legacy)refreshCase(db,id,rate);
+    const pending=db.prepare(`SELECT b.trace_id FROM badcase_index b LEFT JOIN study_inputs i USING(trace_id)
+      WHERE i.trace_id IS NULL AND (b.tier='anomaly' OR b.regression_id IS NOT NULL)`).all();
+    for(const row of pending)autoStudy(db,row.trace_id);
   });
 }
 
