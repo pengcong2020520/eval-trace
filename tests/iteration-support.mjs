@@ -16,9 +16,9 @@ const run=fn=>withApplication(async({baseUrl,dataDir})=>{
   db.exec("PRAGMA foreign_keys=ON; UPDATE users SET role='reviewer' WHERE username='bob'");
   const connect=async name=>{
     const {token}=await login(baseUrl,name);
-    return (path,body,status=200)=>request(baseUrl,'/api/v1'+path,{token,body:body??undefined,method:body?'POST':'GET',status});
+    return (path,body,status=200,method=body?'POST':'GET')=>request(baseUrl,'/api/v1'+path,{token,body:body??undefined,method,status});
   };
-  try{await fn(db,await connect('admin'),await connect('bob'),await connect('alice'));}
+  try{await fn(db,await connect('admin'),await connect('bob'),await connect('alice'),baseUrl);}
   finally{db.close();}
 });
 const gates=['L1','L2'].map(layer=>({layer,status:'passed'}));

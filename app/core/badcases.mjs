@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { decode, hash, json, paging, reject } from './contracts.mjs';
 import { transaction } from './sql.mjs';
 import { inspectCase, message } from './badcase-analysis.mjs';
+import {initIterations} from './iterations.mjs';
 import {initRepairs,autoRepair} from './repair-runner.mjs';
 import {initStudies,autoStudy} from './cause-studies.mjs';
 import {explainTrace,stabilityEvidence} from './cause-evidence.mjs';
@@ -52,6 +53,7 @@ export function initializeCases(db,rate) {
     initChecks(db);
     initStudies(db);
     initRepairs(db);
+    initIterations(db);
     initIssues(db);
     const missing=db.prepare(`SELECT r.trace_id FROM trace_requests r LEFT JOIN badcase_index b USING(trace_id)
       WHERE b.trace_id IS NULL ORDER BY r.rowid`).all();
@@ -219,6 +221,7 @@ export function observeCases(db,ids,rate) {
       }
     }
   }
+  if(ids.length)syncRecurrences(db);
 }
 
 // Called with the queue transaction. Only materialize new review work after
