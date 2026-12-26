@@ -51,6 +51,7 @@ function selectDownstream(path,probe,steps) {
   const a=write(before),b=write(after);
   if(!clean(a)||!clean(b)||a!==message(writer.output))return {stop:'baseline_mismatch'};
   steps.push({spanId:writer.spanId,stage:'generate',changed:a!==b});
+  if(assembly?.attributes.operator!=='compose')return {stop:'opaque_assembly'};
   const render=value=>compose(assembly,new Map([[writer.spanId,value]]));
   return {before:render(a),after:render(b)};
 }
@@ -60,9 +61,16 @@ function recordDownstream(path,probe) {
   if(record?.spanId!==probe.spanId||!assembly)return {stop:'missing_link'};
   const before=probe.before.text,after=probe.after.text;
   if(!clean(before)||!before||!clean(after))return {stop:'missing_evidence'};
+  // A writer that consumed this record would have to run again. Freezing
+  // that writer would sever a causal edge and could invent an improvement.
+  const reads=(node,span)=>Array.isArray(node?.input?.parts)&&node.input.parts.some(p=>p?.spanId===span.spanId);
+  const depends=writer?.input?.recordId===record.spanId||reads(writer,record)||
+    path.context?.input?.recordId===record.spanId||reads(path.context,record);
+  if(depends)return {stop:'model_required'};
   if(assembly.attributes.operator==='compose'){
+    if(!reads(assembly,record))return {stop:'missing_link'};
     const render=value=>compose(assembly,new Map([[record.spanId,value],...(writer?[[writer.spanId,message(writer.output)]]:[])]));
-    return {before:render(before),after:render(after)};
+    return {before:render(before),after:render(after),frozenWriter:!!writer&&reads(assembly,writer)};
   }
   // An explicitly linked local wrapper may be reconstructed with a frozen
   // model answer, but only when the source is uniquely identified.
@@ -121,6 +129,9 @@ export function intervene(study,change) {
   if(probe.operator==='containsAny')return {...base,status:'control_probe',control:[probe.before.passed,probe.after.passed]};
   if(!probe.changed)return {...base,status:'unchanged'};
   if(!trace.trusted||!path.delivered||trace.report.flags.includes('incomplete'))return stop('missing_evidence');
+  const matches=path.steps.filter(n=>n.attributes.stage==='assemble'&&n.attributes.sequence<path.delivery.attributes.sequence&&
+    message(n.output)===message(path.delivery.output));
+  if(!path.delivery.input?.assemblyId&&matches.length!==1)return stop('missing_link');
   const assembly=probe.operator==='tail'?recordDownstream(path,probe):selectDownstream(path,probe,steps);
   if(assembly.stop)return stop(assembly.stop);
   const {before,after}=assembly;

@@ -35,11 +35,27 @@ test('downstream re-execution exposes new regressions and rejects an ambiguous o
     const d=i===2?make('3.0.0'):note((i+1)+'.0.0');
     if(i===0)d.spans.at(-1).output.checks.push({id:'other',label:'counterexample',dimension:'quality',passed:true,
       rule:{kind:'avoid',value:'River'}});
-    if(i===1)d.spans.find(s=>s.name==='assemble').input.parts=[{text:'Not the logged answer'}];
+    if(i===1)d.spans.find(s=>s.name==='assemble').input.parts.push({text:'Not the logged answer'});
     await api('/traces',d);
     const [trial]=(await api('/studies/'+d.traceId)).results;
     assert.equal(trial.reason??trial.status,result);
     if(!i)assert.deepEqual(trial.regressions,['other']);
+  }
+}));
+
+test('an affected writer is not frozen and an unreferenced record cannot manufacture a fix',()=>run(async(db,api)=>{
+  for(const scenario of ['dependent','unreferenced','fixed']){
+    const doc=note('1.0.0',{text:'noon!',suffix:'!',example:scenario});
+    const step=name=>doc.spans.find(s=>s.name===name);
+    if(scenario==='dependent')step('generate').input={recordId:step('record').spanId};
+    if(scenario==='unreferenced')step('assemble').input.parts=[{text:'noon!'}];
+    await api('/traces',doc);
+    const [trial]=(await api('/studies/'+doc.traceId)).results;
+    if(scenario==='fixed')assert.equal(trial.frozenWriter,true);
+    else {
+      assert.equal(trial.reason,scenario==='dependent'?'model_required':'missing_link');
+      assert.equal(trial.after,undefined);
+    }
   }
 }));
 
