@@ -17,13 +17,14 @@ export interface Case extends Row {
   messages:{role:string;content:string}[];output:string;reviewable:boolean;parents:string[];
   active:Record<string,string[]>|null;
   evidence?:{note:string;correction:string;failureId:string;datasetId:string};
-  report:{coverageGap?:boolean;independent?:{id:string;label:string;source:string;phrase?:string;passed:boolean;quotes?:string[]}[];business:string;impact:string;gate:[string,string][];causes:Cause[];sample?:{rate:number};
+  report:{panel?:{status:string;rows:{name:string;scores:number[];minimum:number;status:string;blocking:boolean}[];evidence:{quote:string}[]};coverageGap?:boolean;independent?:{id:string;label:string;source:string;phrase?:string;passed:boolean;quotes?:string[]}[];business:string;impact:string;gate:[string,string][];causes:Cause[];sample?:{rate:number};
     retrieval?:{selected:number;provided:number;cited:number;missing:string[];spanId:string};
     proposal?:{spanId:string;operator:string;from:number;to:number;before:{text:string};after:{text:string};preview?:{text:string;total:number;before:number;after:number;regressions:string[]}}};
   attempts:{candidateId:string;revision:string;trial:number|null;cohort:string;latest:boolean;version:string;status:string;reason:string;reply:string}[];
 }
 export const states=['pending','second_review','disputed','investigate','waiting','inconclusive','reopened','verified','dismissed'];
 const names:Record<string,[string,string]>={
+  panel_failure:['历史双评提示失败','Archived reviewers flagged'],panel_dispute:['历史双评分歧','Archived reviewers disagree'],
   clear:['未检出异常','No anomaly'],pending:['待初审','Awaiting review'],second_review:['待独立复核','Second review'],disputed:['复核分歧','Disputed'],
   investigate:['待排查','Investigate'],waiting:['待新版复测','Awaiting retest'],inconclusive:['复测证据不足','Inconclusive'],
   reopened:['复测失败','Reopened'],verified:['复测通过','Verified'],dismissed:['人工判定合格','Cleared by review'],

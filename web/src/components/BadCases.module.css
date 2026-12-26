@@ -1,5 +1,6 @@
 .screen,.controls{display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
 .screen{padding:16px}
+.panelFile{display:grid;min-width:0;max-width:100%;gap:5px}
 .screen details>div{margin:10px 0}
 .screen summary{cursor:pointer;color:var(--teal)}
 .screen input,.screen select,.screen button{min-width:0;max-width:100%;overflow-wrap:anywhere}
