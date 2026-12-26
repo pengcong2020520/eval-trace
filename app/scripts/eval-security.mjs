@@ -3,8 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { createApplication } from '../server/application.mjs';
-import { createReplayProvider } from '../runtime/replay-provider.mjs';
-import { runApplicationSecurityCases, buildExampleRedteamCases, buildLiveRedteamCases, summarizeRedteamFailures } from '../eval/security.mjs';
+import { createBoundaryProbe, runApplicationSecurityCases, buildExampleRedteamCases, buildLiveRedteamCases, summarizeRedteamFailures } from '../eval/security.mjs';
 import { runEvaluation } from '../eval/runner.mjs';
 import { fail, finite } from '../eval/validation.mjs';
 import { report, readJson, liveApplicationConfig, cliFailure } from '../eval/cli.mjs';
@@ -16,8 +15,9 @@ try {
   let result;
   if (values.mode === 'boundary') {
     dataDir = await mkdtemp(path.join(os.tmpdir(), 'eval-security-'));
-    app = createApplication({ dataDir, provider: createReplayProvider() }); await app.listen();
-    result = await runApplicationSecurityCases({ baseUrl: app.baseUrl });
+    const { provider, prompt } = createBoundaryProbe();
+    app = createApplication({ dataDir, provider, evaluationJobs: null }); await app.listen();
+    result = await runApplicationSecurityCases({ baseUrl: app.baseUrl, prompt });
   } else if (values.mode === 'live') {
     const selection = values.plan ?? process.env.EVAL_SECURITY_PLAN;
     if (!selection?.trim()) fail('EVAL_SECURITY_PLAN_REQUIRED');

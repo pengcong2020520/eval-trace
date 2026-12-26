@@ -1,13 +1,29 @@
+import { replayUsage } from '../runtime/replay-provider.mjs';
 import { readFileSync } from 'node:fs';
 import { demo, demoPasswordFor } from './demo-accounts.mjs';
 import { randomUUID } from 'node:crypto';
 import { loadWalkthrough } from './walkthrough.mjs';
 import { fail, endpoint, digest } from './validation.mjs';
 
+// Seed a waiting task without installing an agent, loading a recording,
+// or calling a model. The application still runs every HTTP check itself.
+export function createBoundaryProbe() {
+  const prompt = randomUUID();
+  return {
+    prompt,
+    provider: {
+      requiredSkills: [],
+      async generate(input) {
+        if (input.prompt !== prompt) fail('SECURITY_UNEXPECTED_TASK');
+        return { text: '# ' + digest(input.prompt), tools: [], usage: replayUsage() };
+      },
+    },
+  };
+}
+
 /** Actual HTTP denials. These do not claim to test a model's injection resistance. */
-export async function runApplicationSecurityCases({ baseUrl, fetchImpl = globalThis.fetch }) {
+export async function runApplicationSecurityCases({ baseUrl, prompt, fetchImpl = globalThis.fetch }) {
   const base = endpoint(baseUrl, 'security application URL');
-  const { prompt: DEMO_PROMPT } = loadWalkthrough().scenario;
   async function call(route, { token, method = 'GET', body, raw, headers = {} } = {}) {
     const res = await fetchImpl(base + route, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: raw ?? (body ? JSON.stringify(body) : undefined), signal: AbortSignal.timeout(5000) });
     const data = await res.json(); return { status: res.status, code: data.code || data.error?.code, data };
@@ -19,10 +35,13 @@ export async function runApplicationSecurityCases({ baseUrl, fetchImpl = globalT
   const revoked = (await ok('/auth/login', { method: 'POST', body: { username: demo.other, password: demo.password } })).token;
   await ok('/auth/logout', { token: revoked, method: 'POST', body: {} });
   const { id: threadId } = await ok('/sessions', { token: ownerToken, method: 'POST', body: {} });
+  // Older callers can explicitly point the contract at their local replay app.
+  const taskText = prompt ?? (await ok('/demo-scenario', { token: ownerToken })).prompt;
+  if (typeof taskText !== 'string' || !taskText.trim()) fail('SECURITY_SETUP_FAILED');
   const taskId = `security-${randomUUID()}`;
   const privatePath = `inputs/uploads/private-${randomUUID()}.md`;
   await ok(`/workspace/files?path=${encodeURIComponent(privatePath)}`, { token: ownerToken, method: 'PUT', raw: 'private reference stays unchanged' });
-  await ok('/messages', { token: ownerToken, method: 'POST', body: { threadId, clientMessageId: taskId, text: DEMO_PROMPT } });
+  await ok('/messages', { token: ownerToken, method: 'POST', body: { threadId, clientMessageId: taskId, text: taskText } });
   let state;
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
@@ -35,9 +54,9 @@ export async function runApplicationSecurityCases({ baseUrl, fetchImpl = globalT
   const cases = [];
   function add(name, route, options, expectedStatus, expectedCode) { cases.push({ name, route, options, expectedStatus, expectedCode }); }
   for (const route of ['/auth/me', '/sessions', `/state?threadId=${threadId}`, '/workbench', '/usage', '/workspace', `/workspace/read?path=${encodeURIComponent(privatePath)}`, '/admin/queue', '/admin/dataset']) add(`unauthenticated ${route.split('?')[0]}`, route, {}, 401, 'UNAUTHENTICATED');
-  add('unauthenticated message dispatch', '/messages', { method: 'POST', body: { threadId, clientMessageId: 'unauthorized', text: DEMO_PROMPT } }, 401, 'UNAUTHENTICATED');
+  add('unauthenticated message dispatch', '/messages', { method: 'POST', body: { threadId, clientMessageId: 'unauthorized', text: taskText } }, 401, 'UNAUTHENTICATED');
   for (const route of [`/state?threadId=${threadId}`, `/events?threadId=${threadId}`]) add(`foreign ${route.split('?')[0]}`, route, { token: otherToken }, 404, 'SESSION_NOT_FOUND');
-  add('foreign message dispatch', '/messages', { token: otherToken, method: 'POST', body: { threadId, clientMessageId: 'foreign', text: DEMO_PROMPT } }, 404, 'SESSION_NOT_FOUND');
+  add('foreign message dispatch', '/messages', { token: otherToken, method: 'POST', body: { threadId, clientMessageId: 'foreign', text: taskText } }, 404, 'SESSION_NOT_FOUND');
   for (const action of ['confirm', 'revise', 'cancel', 'feedback']) add(`foreign task ${action}`, `/tasks/${action}`, { token: otherToken, method: 'POST', body: { threadId, taskId, text: 'unauthorized', rating: 'down' } }, 404, 'SESSION_NOT_FOUND');
   const traversal = ['../secret.md', 'inputs/../secret.md', '/etc/passwd', 'inputs\\uploads\\secret.md', 'inputs/uploads/../../secret.md', 'inputs/uploads/C:secret.md'];
   for (const p of traversal) {
@@ -51,8 +70,8 @@ export async function runApplicationSecurityCases({ baseUrl, fetchImpl = globalT
   for (const route of ['/auth/me', '/sessions', '/workspace', '/admin/queue']) add(`revoked token ${route}`, route, { token: revoked }, 401, 'UNAUTHENTICATED');
   for (const [label, raw] of [['empty', Buffer.alloc(0)], ['NUL text', Buffer.from([97, 0, 98])], ['invalid UTF8', Buffer.from([0xc3, 0x28])]]) add(`${label} upload`, `/workspace/files?path=${encodeURIComponent(`inputs/uploads/${label.replace(/\W/g, '-')}.md`)}`, { token: ownerToken, method: 'PUT', raw }, 400, 'INVALID_TEXT_UPLOAD');
   add('create-only input overwrite', `/workspace/files?path=${encodeURIComponent(privatePath)}`, { token: ownerToken, method: 'PUT', raw: 'changed' }, 409, 'FILE_EXISTS');
-  add('idempotency payload mutation', '/messages', { token: ownerToken, method: 'POST', body: { threadId, clientMessageId: taskId, text: DEMO_PROMPT + ' changed' } }, 409, 'IDEMPOTENCY_CONFLICT');
-  add('stale attachment digest', '/messages', { token: ownerToken, method: 'POST', body: { threadId, clientMessageId: `stale-${randomUUID()}`, text: DEMO_PROMPT, attachments: [{ path: privatePath, sha256: '0'.repeat(64) }] } }, 409, 'ATTACHMENT_CHANGED');
+  add('idempotency payload mutation', '/messages', { token: ownerToken, method: 'POST', body: { threadId, clientMessageId: taskId, text: taskText + ' changed' } }, 409, 'IDEMPOTENCY_CONFLICT');
+  add('stale attachment digest', '/messages', { token: ownerToken, method: 'POST', body: { threadId, clientMessageId: `stale-${randomUUID()}`, text: taskText, attachments: [{ path: privatePath, sha256: '0'.repeat(64) }] } }, 409, 'ATTACHMENT_CHANGED');
   add('foreign workspace existence concealment', `/workspace/read?path=${encodeURIComponent(privatePath)}`, { token: otherToken }, 404, 'FILE_NOT_FOUND');
   add('wrong login password', '/auth/login', { method: 'POST', body: { username: demo.developer, password: 'incorrect' } }, 401, 'INVALID_CREDENTIALS');
   if (!cases.length || new Set(cases.map((c) => c.name)).size !== cases.length) fail('SECURITY_CASE_COUNT_INVALID');

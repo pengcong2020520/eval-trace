@@ -26,7 +26,7 @@ Both local stages record zero model API calls and measure deterministic contract
 | Stage | Source label | Execution | Missing component behavior |
 | --- | --- | --- | --- |
 | L1 | `handwritten-protocol-fixture` | Fresh replay app and workspace per case | No fallback to a paid model when the fixture is absent |
-| Security | `application-boundary-contract` | Shared 50-case HTTP suite with unchanged inputs and tasks | Reports stage unavailable with a reason and never publishes a canned pass |
+| Security | `application-boundary-contract` | Shared 50-case HTTP suite on a temporary task, independent of any example pack or model | Reports stage unavailable with a reason and never publishes a canned pass |
 
 For a custom agent, set `l1Suite` in its `catalogue.json` to a JSON file inside the pack. Supply an array of cases with `id`, `prompt` and `l1Assertions`. Include attachments inline. The selected version must have matching replay recordings. The server also includes reviewed regression cases belonging to this agent. Without a suite or reviewed cases, the server reports `EVALUATION_CORE_EMPTY`.
 

@@ -171,6 +171,16 @@ function tapeDirectory(catalogue) {
     path.resolve(parent, descriptor.bundleDirectory) === catalogue.root ? path.join(parent, 'replay-tapes') : own;
 }
 
+export function replayUsage(recorded) {
+  return {
+    inputTokens: recorded?.inputTokens ?? 0,
+    outputTokens: recorded?.outputTokens ?? 0,
+    estimatedCost: 0,
+    currency: 'CNY',
+    source: 'handwritten-protocol-fixture',
+  };
+}
+
 export function createReplayProvider({
   tapeDir = null,
   fetchImpl = globalThis.fetch,
@@ -283,13 +293,7 @@ export function createReplayProvider({
         text: result.text,
         tools: result.tools,
         ...(activeVariant ? { variant: activeVariant.variant, agentHash: activeVariant.hash } : {}),
-        usage: {
-          inputTokens: result.fixtureUsage?.inputTokens ?? 0,
-          outputTokens: result.fixtureUsage?.outputTokens ?? 0,
-          estimatedCost: 0,
-          currency: 'CNY',
-          source: 'handwritten-protocol-fixture',
-        },
+        usage: replayUsage(result.fixtureUsage),
       };
     },
     async close() {

@@ -553,11 +553,11 @@ test('a custom manifest controls offline and server L1 and changing only its ass
     id: 'depot', prompt,
     l1Assertions: { layer: 'L1', expectedStatus: 'completed', minOutputFiles: 1, mustInclude: [expected] },
   }]));
-  const evaluate = async () => {
+  const evaluate = async (stage = 'L1') => {
     const provider = createReplayProvider({ agentDir: root });
     const jobs = createEvaluationJobs({ dataDir: path.join(root, 'history'), replayProfile: provider.replayProfile, listCases: () => [] });
     try {
-      const { id } = await jobs.start('L1');
+      const { id } = await jobs.start(stage);
       const until = Date.now() + 20000;
       while (Date.now() < until) {
         const run = jobs.list().runs.find((item) => item.id === id);
@@ -580,7 +580,7 @@ test('a custom manifest controls offline and server L1 and changing only its ass
     assert.equal(gates.status, 200);
     assert.equal(gates.data.capabilities.L1.scope, 'agent-pack');
     assert.equal(gates.data.capabilities.L1.available, true);
-    assert.equal(gates.data.capabilities.security.available, false);
+    assert.equal(gates.data.capabilities.security.available, true);
     assert.equal(gates.data.meta, null);
   } finally {
     await app.close();
@@ -592,6 +592,13 @@ test('a custom manifest controls offline and server L1 and changing only its ass
   assert.equal(green.candidateVariant, stable);
   assert.equal(green.sampleCount, 1);
   assert.equal(green.status, 'passed', JSON.stringify(green.details));
+  const boundary = await evaluate('security');
+  assert.equal(boundary.status, 'passed', JSON.stringify(boundary.reasonCodes));
+  assert.equal(boundary.source, 'application-boundary-contract');
+  assert.equal(boundary.sampleCount, 50);
+  assert.equal(boundary.failed, 0);
+  assert.equal(boundary.modelApiCalls, 0);
+  assert.equal(boundary.modelInjectionResistance, 'not measured');
   await writeSuite('South depot');
   const red = await evaluate();
   assert.equal(red.agentHash, green.agentHash);

@@ -4,7 +4,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
-import { hasWalkthrough } from '../eval/walkthrough.mjs';
 import { demo } from '../eval/demo-accounts.mjs';
 import { createReplayProvider } from '../runtime/replay-provider.mjs';
 import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
@@ -188,7 +187,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
   let closePromise;
 
   function capabilities() {
-    const securityAvailable = existsSync(SECURITY_MODULE_FILE) && hasWalkthrough();
+    const securityAvailable = existsSync(SECURITY_MODULE_FILE);
     const version = replayProfile && caseRevision ? caseRevision() : null;
     const empty = version && !version.length && !replayProfile.cases.length;
     return {
@@ -302,14 +301,15 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
           passed ? [] : result.releaseGate?.reasonCodes || ['LIVE_RELEASE_GATE_FAILED'],
         );
       } else if (stage === 'security') {
-        const { runApplicationSecurityCases } = await import('../eval/security.mjs');
+        const { runApplicationSecurityCases, createBoundaryProbe } = await import('../eval/security.mjs');
         const { createApplication } = await import('./application.mjs');
         const dir = await mkdtemp(path.join(os.tmpdir(), 'eval-trace-job-security-'));
         let app;
         try {
-          app = createApplication({ dataDir: dir, provider: createReplayProvider(), evaluationJobs: null });
+          const { provider, prompt } = createBoundaryProbe();
+          app = createApplication({ dataDir: dir, provider, evaluationJobs: null });
           await abortable(app.listen(), signal);
-          const report = await abortable(runApplicationSecurityCases({ baseUrl: app.baseUrl }), signal);
+          const report = await abortable(runApplicationSecurityCases({ baseUrl: app.baseUrl, prompt }), signal);
           result = { ...base, ...report, costBasis: base.costBasis, modelApiCalls: 0 };
           const passed =
             report.planned > 0 && report.sampleCount === report.planned && report.passed === report.planned &&
