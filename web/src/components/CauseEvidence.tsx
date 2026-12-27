@@ -21,6 +21,7 @@ export interface Explanation {
 }
 
 const names:Record<string,[string,string]>={
+  generation_effect:['生成输入的局部影响','Local generation effect'],
   explicit:['有明确来源 ID','Explicit source ID'],broken:['来源 ID 无效','Invalid source ID'],
   conflict:['模型输入与上下文不一致','Context and model input differ'],unverified:['未复现选择结果','Selection not reproducible'],
   ambiguous:['来源不唯一','Ambiguous source'],unbound:['缺少可核对的来源','No verifiable source'],

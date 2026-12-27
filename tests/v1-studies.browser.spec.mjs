@@ -1,6 +1,22 @@
 import {randomUUID} from 'node:crypto';
 import {test,expect,apiClient,button,signIn,fits} from './v1-browser.mjs';
 import {note,selection} from './study-support.mjs';
+import {recorded} from './generation-support.mjs';
+
+test('an isolated generation probe shows the actual control separately from an unsent variant',async({page,request})=>{
+  const client=await apiClient(request);
+  const {doc,change,variant}=recorded({input:randomUUID()});
+  await client('traces',doc);
+  await signIn(page,'/review?tab=badcases&id='+doc.traceId);
+  const panel=page.getByRole('region',{name:'Single-variable experiments'});
+  await panel.getByText('Verify a generation step').click();
+  await panel.getByLabel('Generation evidence file').setInputFiles({name:'study.json',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify(change))});
+  await panel.locator('summary').filter({hasText:'Local field effect reproduced'}).click();
+  await expect(panel.getByText(variant,{exact:true})).toBeVisible();
+  await expect(panel.getByText(/Repeat under original conditions/)).toBeVisible();
+  await fits(page);
+});
 
 for(const legacy of [false,true]){
   test(legacy?'historical match shows missing source ID':'explicit selection displays source ID',async({page,request})=>{

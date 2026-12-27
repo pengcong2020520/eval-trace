@@ -1,4 +1,5 @@
 import {decode,hash,isObject,json,reject,requireValue} from './contracts.mjs';
+import {generationStudy} from './generation-study.mjs';
 import {transaction} from './sql.mjs';
 import {importedStudies,intervene,loadStudy} from './counterfactual.mjs';
 
@@ -7,6 +8,8 @@ export function initStudies(db) {
     id TEXT PRIMARY KEY,trace_id TEXT NOT NULL REFERENCES badcase_index ON DELETE CASCADE,
     binding TEXT NOT NULL,result_json TEXT NOT NULL,actor TEXT NOT NULL,created_ms INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS current_studies ON cause_studies(trace_id,binding);
+    CREATE TABLE IF NOT EXISTS study_receipts(
+      receipt TEXT PRIMARY KEY,study_id TEXT NOT NULL REFERENCES cause_studies ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS study_inputs(
       trace_id TEXT PRIMARY KEY REFERENCES badcase_index ON DELETE CASCADE,binding TEXT NOT NULL);`);
 }
@@ -27,8 +30,13 @@ const required=(db,id)=>{
 const limits={automatic:12,manual:20};
 function save(db,study,result,actor) {
   // One physical result per intervention and sealed evidence revision.
-  const id=hash(json([study.binding,result.kind,result.spanId,result.field,result.value]));
+  const id=hash(json([study.binding,result.kind,result.spanId,result.field,result.value,
+    ...(result.kind==='generation'?[result.mode,result.original]:[])]));
   const snapshot=json(result);
+  if(result.kind==='generation'){
+    const prior=db.prepare('SELECT result_json FROM cause_studies WHERE id=?').get(id);
+    if(prior&&prior.result_json!==snapshot)reject(409,'STUDY_CONFLICT');
+  }
   if(Buffer.byteLength(snapshot)>160000)reject(409,'STUDY_TOO_LARGE');
   db.prepare('INSERT OR IGNORE INTO cause_studies VALUES(?,?,?,?,?,?)')
     .run(id,study.trace.traceId,study.binding,snapshot,actor,Date.now());
@@ -69,17 +77,29 @@ export function studies(db,id) {
 
 export async function studiesRoute(context) {
   const {route,db,user,platform}=context;
-  const m=/^(GET|POST) \/api\/v1\/studies\/([\w.:@-]+)$/.exec(route);
+  const m=/^(GET|POST) \/api\/v1\/studies\/([\w.:@-]+)(\/generation)?$/.exec(route);
   if(!m)reject(404,'ROUTE_NOT_FOUND');
   const id=m[2];
   if(m[1]==='GET')return studies(db,id);
+  const generation=!!m[3];
   const body=await context.read();
   requireValue(isObject(body)&&Object.keys(body).length===2&&isObject(body.change),'SINGLE_VARIABLE_REQUIRED');
   return transaction(db,()=>{
     const s=required(db,id);
     if(s.binding!==body.binding)reject(409,'STALE_EVIDENCE');
-    const result=intervene(s,body.change);
+    const result=generation?generationStudy(s,body.change):intervene(s,body.change);
+    if(generation&&json(context.redactor.object(result))!==json(result))reject(400,'REDACTED_EVIDENCE');
     const saved=save(db,s,result,user.id);
+    if(generation&&body.change.pair){
+      const {control,variant}=body.change.pair.output;
+      if(hash(control.receipt.trim())===hash(variant.receipt.trim()))reject(409,'REUSED_GENERATION');
+      for(const run of [control,variant]){
+        const receipt=hash(run.receipt.trim());
+        db.prepare('INSERT OR IGNORE INTO study_receipts VALUES(?,?)').run(receipt,saved);
+        if(db.prepare('SELECT study_id FROM study_receipts WHERE receipt=?').get(receipt).study_id!==saved)
+          reject(409,'REUSED_GENERATION');
+      }
+    }
     if(studyResults(db,s).filter(r=>!r.automatic).length>limits.manual)reject(409,'STUDY_LIMIT');
     platform.audit(user.id,'local_cause_study',{traceId:id,study:saved,status:result.status});
     return {id:saved,...result};
