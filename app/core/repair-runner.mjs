@@ -3,12 +3,13 @@ import {transaction} from './sql.mjs';
 import {sourceForStudy} from './cause-studies.mjs';
 import {loadStudy} from './counterfactual.mjs';
 import {completeSession} from './regression-evidence.mjs';
+import {requestComparison,withComparisons} from './repair-preference.mjs';
 import {candidates,comparePatch} from './repair-trials.mjs';
 
 // A synchronous, bounded offline queue. The submission and its receipts commit
 // with the triggering review. No model, shell, URL, or production tool can run.
 const limit=256;
-const engine='repair-v1';
+export const repairEngine='repair-v2';
 export function initRepairs(db){
   db.exec(`CREATE TABLE IF NOT EXISTS repair_batches(
     binding TEXT PRIMARY KEY,source_id TEXT NOT NULL REFERENCES badcase_index ON DELETE CASCADE,
@@ -43,7 +44,7 @@ function panel(db,trace){
     ORDER BY s.trace_id=? DESC,s.trace_id LIMIT ?`).all(scope.topic,scope.example,
       Number(!!trace.metadata.requestTrace.evaluation?.topic),trace.cohort,trace.agentVersion,trace.agentHash,trace.traceId,limit).map(decode);
   if(rows[0]?.traceId!==trace.traceId)reject(409,'MISSING_SCOPE');
-  const binding=hash(json([engine,trace.traceId,rows.map(r=>[r.traceId,r.total,r.evidenceHash,r.active,r.regressionId,
+  const binding=hash(json([repairEngine,trace.traceId,rows.map(r=>[r.traceId,r.total,r.evidenceHash,r.active,r.regressionId,
     r.reviewStatus,r.reference,r.tddStatus,r.trusted,r.eligible,r.turns,r.report.independent,r.report.flags])]));
   return {trace,rows,binding};
 }
@@ -62,7 +63,7 @@ function execute(db,context){
   if(plans.length)for(const row of rows.slice(1))batch.push(materialize(db,row));
   const trials=plans.map(p=>comparePatch(batch,p,binding,total,approved));
   const failure=trace.report.causes[0];
-  return {mode:'isolated',externalCalls:0,approved,regressionId:trace.regressionId,
+  return {engine:repairEngine,mode:'isolated',externalCalls:0,approved,regressionId:trace.regressionId,
     topic:trace.metadata.requestTrace.evaluation?.topic,version:trace.agentVersion,total,
     source:{traceId:trace.traceId,evidence:trace.evidenceHash,rule:hash(json(trace.active)),
       failed:source.study.analysis.checks.filter(c=>c.passed===false).map(c=>c.id)},
@@ -100,7 +101,7 @@ export function currentRepair(db,id){
   const trace=sourceForStudy(db,id);
   if(!trace.active)return {trace,available:false};
   const context=panel(db,trace),job=fetchBatch(db,context.binding);
-  return {...context,available:true,job};
+  return {...context,available:true,job:job&&withComparisons(db,trace,job)};
 }
 function describe(db,id){
   const {available,binding,job,trace}=currentRepair(db,id);
@@ -122,10 +123,16 @@ export async function repairRoute(context){
   const id=m[2];
   if(m[1]==='GET')return describe(db,id);
   const body=await context.read();
-  requireValue(isObject(body)&&Object.keys(body).length===1&&typeof body.binding==='string','INVALID_REPAIR');
+  const compare=isObject(body)&&typeof body.compare==='string';
+  requireValue(isObject(body)&&Object.keys(body).length===(compare?2:1)&&typeof body.binding==='string','INVALID_REPAIR');
   return transaction(db,()=>{
     const current=currentRepair(db,id);
     if(!current.available||current.binding!==body.binding)reject(409,'STALE_REPAIR');
+    if(compare){
+      const queueId=requestComparison(db,current,body.compare,user);
+      platform.audit(user.id,'repair_comparison',{traceId:id,binding:current.binding,trial:body.compare,queueId});
+      return describe(db,id);
+    }
     schedule(db,current,user.id);
     platform.audit(user.id,'isolated_repair',{traceId:id,binding:current.binding});
     return describe(db,id);

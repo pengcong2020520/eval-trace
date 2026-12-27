@@ -60,6 +60,21 @@ test('paired evidence checks the recorded input, distinct receipts and same scor
     assert(series.sessions.every(s=>s.business==='failed'&&s.requests.length===1));
   });
 });
+test('a changed baseline is never counted as improvement in either diagnostics or studies',async()=>{
+  await using(async(upload,get)=>{
+    const doc=sample({answer:'Different from the control'});
+    const {analysis}=await upload(doc);
+    const pair=analysis.contrasts[0];
+    assert.equal(pair.reported,'improved');assert.equal(pair.outcome,'unverified');
+    assert.equal(pair.reason,'baseline_mismatch');
+    const item=(await get('studies/'+doc.traceId)).results.find(r=>r.kind==='paired_generation');
+    assert.equal(item.reported,'improved');assert.equal(item.status,'unverified');
+    assert.equal(item.baselineMatches,false);assert.equal(item.before.text,'today');
+    const series=await get('diagnostics');
+    assert.equal(series.sessions[0].requests[0].contrasts[0].outcome,'unverified');
+  });
+});
+
 test('an unverifiable contrast never becomes a success or a second answer',async()=>{
   await using(async upload=>{
     const mutate=[

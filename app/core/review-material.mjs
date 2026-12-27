@@ -85,7 +85,7 @@ export function enqueue({db,user,platform},body) {
   const exists=db.prepare(`SELECT id FROM review_queue WHERE
     ((trace_id=? AND other_trace_id IS ? AND json_extract(material_json,'$.spanId') IS ? AND json_extract(material_json,'$.otherSpanId') IS ?)
     OR (trace_id=? AND other_trace_id=? AND json_extract(material_json,'$.spanId') IS ? AND json_extract(material_json,'$.otherSpanId') IS ?))
-    AND status IN ('pending','second_review')`).get(traceId,other,spanId,otherSpan,other,traceId,otherSpan,spanId);
+    AND json_type(material_json,'$.repairPair') IS NULL AND status IN ('pending','second_review')`).get(traceId,other,spanId,otherSpan,other,traceId,otherSpan,spanId);
   if (exists) return {id:exists.id,duplicate:true};
   const id=randomUUID();
   db.prepare(`INSERT INTO review_queue(id,trace_id,other_trace_id,kind,material_json,created_by,created_ms)

@@ -2,7 +2,7 @@ import {decode,hash,json} from './contracts.mjs';
 import {completeTrials,plannedRepeat} from '../eval/stability.mjs';
 import {completeSession} from './regression-evidence.mjs';
 import {evidencePath} from './cause-evidence.mjs';
-import {replayPlan} from './trace-replay.mjs';
+import {fixedSetting,replayPlan} from './trace-replay.mjs';
 import {sourceForStudy} from './cause-studies.mjs';
 import {readRuns} from './badcase-runs.mjs';
 import {releasePath} from '../eval/release-readiness.mjs';
@@ -14,7 +14,8 @@ function applied(db,row,patch){
   const path=evidencePath(sourceForStudy(db,row.traceId).spans);
   const n=patch.operator==='tail'?path.record:path.selection;
   if(!path.delivered||!n||n.attributes.operator!==patch.operator||
-      (n.attributes.component??null)!==patch.component||n.input?.[patch.field]!==patch.to)return false;
+      (n.attributes.component??null)!==patch.component||n.input?.[patch.field]!==patch.to||
+      fixedSetting(n,patch.field)!==patch.fixedSetting)return false;
   const p=replayPlan(n);
   return !!p&&(!p.reason||p.reason==='nothing_dropped');
 }

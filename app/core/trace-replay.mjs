@@ -33,6 +33,13 @@ function valid(operator, input) {
     input.existing.length <= 256 && input.existing.every(text) && input.items.every(item => text(item.key));
 }
 
+// Candidate and controls may differ in data, but all other operator
+// parameters must stay fixed, including on a tracked build.
+export function fixedSetting(node,field){
+  if(node.attributes.operator==='tail')return hash(json(node.input?.separator??'\n'));
+  return hash(json(node.input?.[field==='limit'?'deduplicate':'limit']??null));
+}
+
 export function replayPlan(span) {
   const operator = span.attributes?.operator;
   if (!operators.has(operator)) return null;
@@ -60,7 +67,9 @@ export function replayPlan(span) {
 }
 
 export function replaySpan(span, change) {
-  const plan = replayPlan(span);
+  let plan = replayPlan(span);
+  if (plan?.operator==='select' && !plan.reason && isObject(change?.set) && Object.hasOwn(change.set,'limit'))
+    plan={...plan,field:'limit',original:span.input.limit};
   if (!plan || plan.reason) reject(409,'REPLAY_NOT_VERIFIABLE');
   requireValue(isObject(change) && isObject(change.set) && Object.keys(change.set).length === 1 &&
     Object.hasOwn(change.set,plan.field) && Object.keys(change).every(k => ['spanId','etag','set'].includes(k)) &&

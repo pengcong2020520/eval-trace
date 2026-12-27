@@ -93,16 +93,20 @@ test('match repeated inputs and inspect imported model contrasts independently o
     if (trial===1) {
       const row=(goal,pass)=>({model,receipt:randomUUID(),...attrs,evaluator,status:'scored',
         payload:hash(json({...source,goal})),text:pass?'Both A and B':'A alone',checks:[{id:'letter',passed:pass}]});
-      b.record('contrast',{attributes:{operator:'paired_generation'},input:{writerId:writer.spanId,
-        request:source,field:'goal',replacement:'list all',criteria:['letter'],evaluator},
-        output:{control:row('concise',false),variant:row('list all',true)}});
+      for(const baseline of [text,'A alone']){
+        b.record('contrast',{attributes:{operator:'paired_generation'},input:{writerId:writer.spanId,
+          request:source,field:'goal',replacement:'list all',criteria:['letter'],evaluator},
+          output:{control:{...row('concise',false),text:baseline},variant:row('list all',true)}});
+      }
     }
     await client('traces',b.finish({output:text,total:1,evaluation:{series,trial,cohort:'test',caseId:'alpha',topic:'letters'}}));
   }
   const dataset=(await client('diagnostics')).datasets.find(d=>d.series===series);
   await signIn(page,'/traces?mode=diagnosis&dataset='+dataset.id);
   await page.getByLabel('Filter issues').selectOption('paired');
-  await page.getByText('Paired generation study · Only variant passed').click();
+  await page.getByText('Paired generation study · Unverified',{exact:true}).click();
+  await expect(page.getByText('Baseline mismatch',{exact:true})).toBeVisible();
+  await page.getByText('Paired generation study · Only variant passed',{exact:true}).click();
   await expect(page.getByText('Both A and B',{exact:true})).toBeVisible();
   await expect(page.getByText('50.0%',{exact:true})).toBeVisible();
   await fits(page);
