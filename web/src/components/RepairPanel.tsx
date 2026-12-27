@@ -23,6 +23,7 @@ const messages:Record<string,[string,string]>={
   no_transform:['缺少可验证的变更节点，需补充处理步骤和输入输出。','Supply a reproducible transform and its inputs and outputs.'],
   no_rule:['缺少可执行断言。请在盲审中标注错误、预期和修正。','A reviewer must supply a testable expectation and correction.'],
   needs_review:['还有待确认的异常','Unconfirmed failures'],unsettled_review:['评审未结束','Review unfinished'],
+  semantic_unresolved:['语义复评尚未通过','Semantic review unresolved'],
   preference_unresolved:['盲评暂未支持候选答复','Blind review has not favored the variant'],
   variant:['两人均倾向候选答复','Both preferred the variant'],delivered:['两人均倾向原答复','Both preferred the original'],
   tie:['两人均认为相当','Both voted tie'],split:['两人评审结论不同','Reviewers disagree'],pending:['等待双人盲评确认','Awaiting two independent reviews'],

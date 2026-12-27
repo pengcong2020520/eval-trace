@@ -285,8 +285,11 @@ function detail(db,id,user) {
   const history=conversation(db,t);
   const receipt=receiptFor(db,id);
   t.spans=db.prepare('SELECT * FROM spans WHERE trace_id=? ORDER BY rowid').all(id).map(decode);
-  const replay=studies(db,id).results;
-  const diagnosis={...explainTrace(t,row.report,replay),stability:stabilityEvidence(db,t)};
+  const replay=studies(db,id);
+  const diagnosis={...explainTrace(t,row.report,replay.results),stability:stabilityEvidence(db,t),
+    outputEffects:replay.rechecks.filter(r=>r.projection).map(r=>({id:r.id,spanId:r.projection.writerId,
+      assemblyId:r.projection.assemblyId,status:r.projection.check.status,fixed:r.projection.check.fixed,
+      sameText:r.projection.sameText,semantic:r.projection.sameText?r.status:null,admission:'diagnostic_only'}))};
   const reviewable=!!row.queueId&&['pending','second_review'].includes(row.state)&&!db.prepare(`SELECT 1
     FROM review_decisions WHERE queue_id=? AND status='confirmed' AND (reviewer_id=? OR updated_ms>?)`)
     .get(row.queueId,user.id,Date.now()-5000);

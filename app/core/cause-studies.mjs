@@ -1,9 +1,11 @@
 import {decode,hash,isObject,json,reject,requireValue} from './contracts.mjs';
+import {initRechecks,rechecks,semanticRecheck} from './semantic-recheck.mjs';
 import {generationStudy} from './generation-study.mjs';
 import {transaction} from './sql.mjs';
 import {importedStudies,intervene,loadStudy} from './counterfactual.mjs';
 
 export function initStudies(db) {
+  initRechecks(db);
   db.exec(`CREATE TABLE IF NOT EXISTS cause_studies (
     id TEXT PRIMARY KEY,trace_id TEXT NOT NULL REFERENCES badcase_index ON DELETE CASCADE,
     binding TEXT NOT NULL,result_json TEXT NOT NULL,actor TEXT NOT NULL,created_ms INTEGER NOT NULL);
@@ -72,17 +74,23 @@ export function studyResults(db,study) {
 export function studies(db,id) {
   const s=required(db,id);
   return {binding:s.binding,plans:s.analysis.plans.map(p=>({...p,max:s.path.steps.find(n=>n.spanId===p.spanId)?.input?.items?.length})),
-    results:studyResults(db,s)};
+    results:studyResults(db,s),rechecks:rechecks(db,s)};
 }
 
 export async function studiesRoute(context) {
   const {route,db,user,platform}=context;
-  const m=/^(GET|POST) \/api\/v1\/studies\/([\w.:@-]+)(\/generation)?$/.exec(route);
+  const m=/^(GET|POST) \/api\/v1\/studies\/([\w.:@-]+)(\/generation|\/semantic)?$/.exec(route);
   if(!m)reject(404,'ROUTE_NOT_FOUND');
   const id=m[2];
   if(m[1]==='GET')return studies(db,id);
-  const generation=!!m[3];
+  const generation=m[3]==='/generation';
   const body=await context.read();
+  if(m[3]==='/semantic')return transaction(db,()=>{
+    const s=required(db,id);
+    if(!isObject(body)||s.binding!==body.binding)reject(409,'STALE_EVIDENCE');
+    if(json(context.redactor.object(body))!==json(body))reject(400,'REDACTED_EVIDENCE');
+    return semanticRecheck(context,s,body,studyResults(db,s));
+  });
   requireValue(isObject(body)&&Object.keys(body).length===2&&isObject(body.change),'SINGLE_VARIABLE_REQUIRED');
   return transaction(db,()=>{
     const s=required(db,id);
@@ -95,6 +103,7 @@ export async function studiesRoute(context) {
       if(hash(control.receipt.trim())===hash(variant.receipt.trim()))reject(409,'REUSED_GENERATION');
       for(const run of [control,variant]){
         const receipt=hash(run.receipt.trim());
+        if(db.prepare('SELECT 1 FROM archived_votes WHERE receipt=?').get(receipt))reject(409,'REUSED_GENERATION');
         db.prepare('INSERT OR IGNORE INTO study_receipts VALUES(?,?)').run(receipt,saved);
         if(db.prepare('SELECT study_id FROM study_receipts WHERE receipt=?').get(receipt).study_id!==saved)
           reject(409,'REUSED_GENERATION');

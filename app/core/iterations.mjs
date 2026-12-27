@@ -49,7 +49,8 @@ export function iteration(db,id){
   const last=history[0],decision=last?.action==='withdraw'?null:last;
   const trial=output?.trials.find(t=>t.id===decision?.trialId);
   const locked=!!trace.regressionId&&reviewLock(db,id);
-  const stale=!!decision&&(binding!==decision.binding||!trial||!output.approved);
+  const stale=!!decision&&(binding!==decision.binding||!trial||!output.approved||
+    (decision.action!=='reject'&&trial.status!=='ready_for_review'));
   const target=decision?.action==='track'?decision:null;
   const comparison=target&&!stale?compareBuild(db,current,trial,target):null;
   const release=target?releaseEvidence(db,trace,target):null;

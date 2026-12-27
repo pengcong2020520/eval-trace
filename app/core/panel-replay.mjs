@@ -115,6 +115,7 @@ export function savePanel(context,t,body,refresh){
   }
   db.prepare('INSERT INTO archived_panels VALUES(?,?,?,?)').run(id,json(result),user.id,Date.now());
   for(const v of result.evidence){
+    if(db.prepare('SELECT 1 FROM study_receipts WHERE receipt=?').get(v.receipt))reject(409,'REUSED_PANEL_RECEIPT');
     const saved=db.prepare('INSERT OR IGNORE INTO archived_votes VALUES(?,?)').run(v.receipt,id);
     if(!saved.changes)reject(409,'REUSED_PANEL_RECEIPT');
   }

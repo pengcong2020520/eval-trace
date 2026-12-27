@@ -9,7 +9,7 @@ import {snapshot} from './review-material.mjs';
 function pair(db,trace,trial){
   const target=trial.rows[0],reply=message(trace.output);
   if(!trace.trusted||!target?.changed||!target.variant?.trim()||target.variant.trim()===reply.trim())return;
-  const source=decode(db.prepare(`SELECT material_json FROM review_queue
+  const source=trace.reviewMaterial??decode(db.prepare(`SELECT material_json FROM review_queue
     WHERE id=? AND trace_id=? AND kind='single' AND status<>'archived'`).get(trace.queueId,trace.traceId))?.material;
   if(!source||source.truncated||source.outputs?.[0]!==reply||!source.messages?.length||
     json([source.messages,reply,target.variant]).includes('[REDACTED]'))return;
@@ -50,8 +50,24 @@ function preference(db,{row,left,right}){
   return choice===(swap?'A':'B')?'variant':'delivered';
 }
 
+export function comparisonStatus(db,trace,variant){
+  const item=pair(db,trace,{rows:[{changed:true,variant}]});
+  return item?preference(db,item):null;
+}
+
 export function withComparisons(db,trace,job){
   for(const trial of job.output.trials){
+    const variant=trial.rows[0]?.variant;
+    const evalRow=trial.rows[0]?.changed&&variant&&db.prepare('SELECT result_json FROM semantic_rechecks WHERE trace_id=? AND target=?')
+      .get(trace.traceId,hash(variant));
+    if(evalRow){
+      const result=JSON.parse(evalRow.result_json);
+      trial.semantic=result.status;
+      if(!['recovered','clear_pair'].includes(result.status)||!['recovered','clear_pair'].includes(result.rules.candidate.status)){
+        trial.blockers.push('semantic_unresolved');
+        if(trial.status==='ready_for_review')trial.status='blocked';
+      }
+    }
     const item=pair(db,trace,trial);
     if(!item||!item.row&&trial.status==='ready_for_review')continue;
     const status=preference(db,item);
