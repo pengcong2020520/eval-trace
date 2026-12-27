@@ -66,6 +66,9 @@ export function withComparisons(db,trace,job){
       if(!['recovered','clear_pair'].includes(result.status)||!['recovered','clear_pair'].includes(result.rules.candidate.status)){
         trial.blockers.push('semantic_unresolved');
         if(trial.status==='ready_for_review')trial.status='blocked';
+      }else if(result.judgeOverlap&&comparisonStatus(db,trace,variant)!=='variant'){
+        trial.blockers.push('independent_review_needed');
+        if(trial.status==='ready_for_review')trial.status='blocked';
       }
     }
     const item=pair(db,trace,trial);

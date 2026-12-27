@@ -288,6 +288,7 @@ function detail(db,id,user) {
   const replay=studies(db,id);
   const diagnosis={...explainTrace(t,row.report,replay.results,replay.reproduction),stability:stabilityEvidence(db,t),
     reproduction:{...replay.reproduction,series:replay.reproduction.series.map(({trials,...s})=>s)},
+    answer:replay.answer,evaluator:replay.trust,
     outputEffects:replay.rechecks.filter(r=>r.projection).map(r=>({id:r.id,spanId:r.projection.writerId,
       assemblyId:r.projection.assemblyId,status:r.projection.check.status,fixed:r.projection.check.fixed,
       sameText:r.projection.sameText,semantic:r.projection.sameText?r.status:null,admission:'diagnostic_only'}))};

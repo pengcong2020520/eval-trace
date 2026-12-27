@@ -1,5 +1,7 @@
 import {decode,hash,isObject,json,reject,requireValue} from './contracts.mjs';
 import {initRechecks,rechecks,semanticRecheck} from './semantic-recheck.mjs';
+import {answerEvidence} from './answer-evidence.mjs';
+import {initCalibration,evaluatorTrust,calibrate} from './evaluator-trust.mjs';
 import {repetition,reproduction} from './generation-reproduction.mjs';
 import {generationStudy} from './generation-study.mjs';
 import {transaction} from './sql.mjs';
@@ -7,6 +9,7 @@ import {importedStudies,intervene,loadStudy} from './counterfactual.mjs';
 
 export function initStudies(db) {
   initRechecks(db);
+  initCalibration(db);
   db.exec(`CREATE TABLE IF NOT EXISTS cause_studies (
     id TEXT PRIMARY KEY,trace_id TEXT NOT NULL REFERENCES badcase_index ON DELETE CASCADE,
     binding TEXT NOT NULL,result_json TEXT NOT NULL,actor TEXT NOT NULL,created_ms INTEGER NOT NULL);
@@ -74,24 +77,26 @@ export function studyResults(db,study) {
 }
 
 export function studies(db,id) {
-  const s=required(db,id),results=studyResults(db,s);
-  return {binding:s.binding,reproduction:reproduction(db,s,results),plans:s.analysis.plans.map(p=>({...p,max:s.path.steps.find(n=>n.spanId===p.spanId)?.input?.items?.length})),
-    results:results.filter(r=>r.kind!=='replication'),rechecks:rechecks(db,s)};
+  const s=required(db,id),results=studyResults(db,s),ratings=rechecks(db,s);
+  return {binding:s.binding,answer:answerEvidence(s),reproduction:reproduction(db,s,results),plans:s.analysis.plans.map(p=>({...p,max:s.path.steps.find(n=>n.spanId===p.spanId)?.input?.items?.length})),
+    results:results.filter(r=>r.kind!=='replication'),rechecks:ratings,trust:evaluatorTrust(db,results,ratings)};
 }
 
 export async function studiesRoute(context) {
   const {route,db,user,platform}=context;
-  const m=/^(GET|POST) \/api\/v1\/studies\/([\w.:@-]+)(\/generation|\/semantic|\/reproduce)?$/.exec(route);
+  const m=/^(GET|POST) \/api\/v1\/studies\/([\w.:@-]+)(\/generation|\/semantic|\/reproduce|\/calibration)?$/.exec(route);
   if(!m)reject(404,'ROUTE_NOT_FOUND');
   const id=m[2];
   if(m[1]==='GET')return studies(db,id);
   const repeat=m[3]==='/reproduce',generation=repeat||m[3]==='/generation';
   const body=await context.read();
-  if(m[3]==='/semantic')return transaction(db,()=>{
+  if(m[3]==='/semantic'||m[3]==='/calibration')return transaction(db,()=>{
     const s=required(db,id);
     if(!isObject(body)||s.binding!==body.binding)reject(409,'STALE_EVIDENCE');
     if(json(context.redactor.object(body))!==json(body))reject(400,'REDACTED_EVIDENCE');
-    return semanticRecheck(context,s,body,studyResults(db,s));
+    const results=studyResults(db,s);
+    if(m[3]==='/calibration')return calibrate(context,s,body,evaluatorTrust(db,results,rechecks(db,s)));
+    return semanticRecheck(context,s,body,results);
   });
   requireValue(isObject(body)&&Object.keys(body).length===2&&isObject(body.change),'SINGLE_VARIABLE_REQUIRED');
   return transaction(db,()=>{
