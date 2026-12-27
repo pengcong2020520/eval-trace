@@ -97,7 +97,7 @@ function earliest(path,report,retrieved) {
   return findings.sort((a,b)=>a.sequence-b.sequence)[0]??null;
 }
 
-export function explainTrace(trace,report,results=[]) {
+export function explainTrace(trace,report,results=[],reproduction) {
   const path=evidencePath(trace.spans);
   const {steps,delivery,writer,context,record,assembly}=path;
   const analysis=diagnoseRequest(trace.spans,trace.metadata);
@@ -105,10 +105,11 @@ export function explainTrace(trace,report,results=[]) {
   for(const c of report.independent??[])if(!c.passed)failed.push(c);
   const retrieved=retrieval(path);
   const experiments=results.filter(r=>r.kind==='generation'&&r.spanId===writer?.spanId);
-  const verified=experiments.find(e=>e.status==='reproduced_effect'&&!e.pending.length&&!e.remaining.length&&
-    e.baselineMatches&&e.fixed.some(id=>failed.some(c=>c.id===id)&&e.localChecks.includes(id)));
+  // A single imported pair is only a local observation, even if its control matched.
+  const verified=reproduction?.series.find(e=>e.status==='replicated'&&e.spanId===writer?.spanId&&
+    e.verified.some(id=>failed.some(c=>c.id===id)));
   const effect=verified?{spanId:writer.spanId,stage:'generate',sequence:writer.attributes.sequence,code:'generation_effect',
-    level:'reproduced',origin:'isolated_replay',studyId:verified.id}:null;
+    level:'reproduced',origin:'isolated_replay',studyId:verified.trials[0].id,series:verified.series}:null;
   const first=[earliest(path,report,retrieved),reproducedFinding(path,report,results),effect]
     .filter(Boolean).sort((a,b)=>a.sequence-b.sequence)[0]??null;
   const alternatives=report.causes.filter(c=>c.level==='hypothesis').map(c=>({

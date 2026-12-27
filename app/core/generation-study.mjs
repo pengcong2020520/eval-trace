@@ -36,12 +36,13 @@ export function observe(study,packet,texts){
   });
 }
 
-function pairFor(path,probe){
+export function pairFor(path,probe,allowEarlier=false){
   if(!fields(probe,['input','output'])||!isObject(probe.input)||!isObject(probe.output))reject(400,'INVALID_PAIR');
   const step={...probe,spanId:'external',status:'OK',
     attributes:{stage:'contrast',operator:'paired_generation',sequence:path.steps.at(-1).attributes.sequence+1}};
   const [p]=contrastEvidence([...path.steps.filter(s=>s.attributes.stage!=='contrast'),step]);
-  if(!p?.reported||p.writerId!==path.writer.spanId||p.reason==='missing_link')reject(409,'UNBOUND_GENERATION');
+  const delivered=p?.writerId===path.writer.spanId;
+  if(!p?.reported||(delivered?p.reason==='missing_link':!allowEarlier))reject(409,'UNBOUND_GENERATION');
   const {control,variant}=probe.output;
   if(control.receipt!==control.receipt.trim()||variant.receipt!==variant.receipt.trim())reject(409,'INVALID_RECEIPT');
   for(const n of path.steps.filter(s=>s.attributes.stage==='contrast')){
@@ -79,13 +80,13 @@ function plan(study,change){
     control:wrap(p.before.text),variant:wrap(p.after.text),criteria:p.criteria};
 }
 
-export function generationStudy(study,change){
+export function generationStudy(study,change,allowUnchanged=false){
   const {trace,path,checks}=study;
   const paired=!!change.pair;
   const keys=['writerId',...(paired?['pair','scope']:['edit']),...(change.observations?['observations']:[])];
   requireValue(fields(change,keys)&&(!paired||['raw','assembled'].includes(change.scope)),'SINGLE_VARIABLE_REQUIRED');
   const {field,original,value,before,control,variant,criteria}=plan(study,change);
-  requireValue(clean(variant,16384)&&variant!==before,'INEFFECTIVE_CHANGE');
+  requireValue(clean(variant,16384)&&(allowUnchanged||variant!==before),'INEFFECTIVE_CHANGE');
   const texts=paired?[before,control,variant]:[before,variant];
   const external=observe(study,change.observations,texts);
   const grades=texts.map(t=>scoreText(t,checks.rules));

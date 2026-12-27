@@ -1,3 +1,4 @@
+import {GenerationReplays,type Reproduction} from './GenerationReplays';
 import {SemanticRechecks,type Recheck} from './SemanticRechecks';
 import {useState} from 'react';
 import {api,message} from '../lib/api';
@@ -19,7 +20,7 @@ interface Result {
   reported?:string;skipped?:string[];frozenWriter?:boolean;baselineMatches?:boolean;overlap?:string[];
   steps?:{spanId:string;stage:string;changed:boolean}[];added?:string[];removed?:string[];
 }
-interface Studies {binding:string;rechecks:Recheck[];plans:Plan[];results:Result[]}
+interface Studies {binding:string;reproduction:Reproduction;rechecks:Recheck[];plans:Plan[];results:Result[]}
 
 const terms:Record<string,[string,string]>={
   wording_sensitive:['措辞改变了规则结果','Wording changes the score'],control_drift:['相同条件复跑就已变分','Control drift'],
@@ -125,6 +126,7 @@ export function CauseStudies({trace:c}:{trace:Case}){
         <label className={styles.panelFile}>{t('生成实验文件','Generation evidence file')}<input type="file" accept=".json" disabled={waiting}
           onChange={e=>{void ingest(e.target.files?.[0]);e.target.value='';}}/></label>
       </details>
+      <GenerationReplays path={path} data={d.reproduction} binding={d.binding} reload={retry}/>
       {c.report.panel&&<SemanticRechecks path={path} binding={d.binding} items={d.rechecks} answer={c.output} reload={retry}/>}
       {!d.plans.length&&!d.results.length&&<p>{t('缺少可重放节点或配对证据。','No replayable step or pair.')}</p>}
       {seen&&d.results.some(r=>r.id===seen)&&<p role="status">{t('已复验，相同实验只保留一份。','Verified. Identical experiments share one result.')}</p>}
