@@ -10,16 +10,22 @@ import styles from './BadCases.module.css';
 
 type Value=number|string;
 type Plan={spanId:string;operator:string;etag:string;field:string;original:Value;suggested:Value;max?:number;reason?:string};
-type Answer={text?:string;status?:string;checks?:{id:string;label?:string;passed:boolean}[];failed?:string[]};
+type Answer={text?:string;status?:string;checks?:{id:string;label?:string;passed:boolean|null}[];failed?:string[]};
 interface Result {
   id:string;automatic:boolean;kind:string;spanId:string;operator?:string;field?:string;original?:Value;value?:Value;
   status:string;reason?:string;before?:Answer;after?:Answer;fixed?:string[];regressions?:string[];pending?:string[];
+  mode?:string;control?:Answer;unstable?:string[];remaining?:string[];localChecks?:string[];scoreVersion?:string;
   reported?:string;skipped?:string[];frozenWriter?:boolean;baselineMatches?:boolean;overlap?:string[];
   steps?:{spanId:string;stage:string;changed:boolean}[];added?:string[];removed?:string[];
 }
 interface Studies {binding:string;plans:Plan[];results:Result[]}
 
 const terms:Record<string,[string,string]>={
+  wording_sensitive:['措辞改变了规则结果','Wording changes the score'],control_drift:['相同条件复跑就已变分','Control drift'],
+  directional:['仅有方向性线索','Directional evidence only'],no_effect:['未复现改善','No improvement reproduced'],
+  reported_effect:['外部评分显示改善','Reported improvement'],reproduced_effect:['复现生成字段的局部影响','Local field effect reproduced'],
+  control_blocked:['原条件复跑被拦截','Control blocked'],variant_blocked:['变更组被拦截','Variant blocked'],
+  baseline_mismatch:['未复现原文','Original text not reproduced'],
   locally_fixed:['局部验证改善','Local improvement'],unchanged:['结果未变','Unchanged'],
   no_oracle:['缺少可执行检查','No executable checks'],control_probe:['仅检查规则敏感性','Rule sensitivity only'],
   still_failed:['仍有失败项','Checks still failing'],preserved:['可复算项仍通过','Replayed checks still pass'],
@@ -37,9 +43,19 @@ function Decision({r,traceId}:{r:Result;traceId:string}){
   const jump=(span:string)=>go('traces',{trace:traceId,span});
   return <details className={styles.finding}>
     <summary><Badge tone={r.status==='regressed'||r.status==='stopped'?'warn':'neutral'}>{display(r.status,t)}</Badge>
-      {' · '}{paired?t('历史模型对照','Imported pair'):r.automatic?t('自动实验','Automatic'):t('手动实验','Manual')}
+      {' · '}{r.kind==='generation'?t('生成实验','Generation experiment'):paired?t('历史模型对照','Imported pair'):r.automatic?t('自动实验','Automatic'):t('手动实验','Manual')}
       {' · '}{r.operator?display(r.operator,t):r.field}
-      {r.value!=null&&r.field!=='prefix'&&' '+name(String(r.original),t)+' → '+name(String(r.value),t)}</summary>
+      {r.kind!=='generation'&&r.value!=null&&r.field!=='prefix'&&' '+name(String(r.original),t)+' → '+name(String(r.value),t)}</summary>
+    {r.kind==='generation'&&<>
+      <p>{t('只改动这一项','Single change')} · {r.original} → {r.value}</p>
+      {r.control&&<p>{t('原条件复跑','Repeat under original conditions')} · {r.control.text}</p>}
+      {r.control&&!r.baselineMatches&&<p>{t('复跑原文不一致，不能确认单条根因。','The control differs from delivery. Causality remains open.')}</p>}
+      {!!r.unstable?.length&&<p>{t('复跑变分','Changed on repeat')} · {r.unstable.join(', ')}</p>}
+      {!!r.fixed?.length&&<p>{t('失败转通过','Recovered checks')} · {r.fixed.join(', ')}</p>}
+      {!!r.regressions?.length&&<p>{t('新增失败或未定','New failures or unknowns')} · {r.regressions.join(', ')}</p>}
+      {r.scoreVersion&&<p>{t('外部评分版本','External scorer')} · {r.scoreVersion.slice(0,12)}</p>}
+      <small>{t('本机复算的检查','Locally executable checks')} · {r.localChecks?.join(', ')||'—'}</small>
+    </>}
     {r.reason&&<p>{display(r.reason,t)}</p>}
     {paired&&r.reported&&r.status==='unverified'&&<p>{t('原实验上报','Reported by the experiment')} · {display(r.reported,t)}</p>}
     {paired&&<p>{r.baselineMatches?t('对照文本与原生成一致','Control matches the original generation'):
@@ -48,7 +64,7 @@ function Decision({r,traceId}:{r:Result;traceId:string}){
     {r.before&&r.after&&<div className={styles.compare}>
       {[r.before,r.after].map((v,i)=><div key={i}><b>{i?t('实验答复 · 未发送','Variant · unsent'):t('对照答复','Control')}</b>
         <p>{v.text||display(v.status||'unverified',t)}</p>
-        {v.checks?.map((c,j)=><p key={j}>{c.passed?'✓':'×'} {c.label||c.id}</p>)}
+        {v.checks?.map((c,j)=><p key={j}>{c.passed==null?'?':c.passed?'✓':'×'} {c.label||c.id}</p>)}
         {v.failed?.map(id=><p key={id}>× {id}</p>)}
       </div>)}
     </div>}
@@ -80,6 +96,16 @@ export function CauseStudies({trace:c}:{trace:Case}){
   const [waiting,set]=useState(false),[seen,select]=useState('');
   const path='/api/v1/studies/'+encodeURIComponent(c.traceId);
   const {data:d,error,retry}=useAbortableFetch<Studies>(path);
+  async function ingest(file?:File){
+    if(!file)return;
+    set(true);
+    try{
+      const change=JSON.parse(await file.text());
+      const next=await api<{id:string}>(path+'/generation',{body:{binding:d?.binding,change}});
+      select(next.id);retry();
+    }catch(e){toast({text:message(e,t),error:true});}
+    finally{set(false);}
+  }
   async function run(p:Plan,value:Value){
     set(true);
     try{
@@ -93,6 +119,11 @@ export function CauseStudies({trace:c}:{trace:Case}){
     <Problem error={error} retry={retry}/>
     {d&&<>
       <span className="quiet">{t('只读历史证据，不调用外部服务。局部结果不计为回归通过。','Historical evidence only. No external calls. Local results do not clear regression gates.')}</span>
+      <details><summary>{t('验证生成节点的影响','Verify a generation step')}</summary>
+        <p>{t('导入一次生成字段对照，或只替换生成原文中的一处措辞。对照偏移和拦截会单列。','Import a one-field experiment or a single wording edit. Control drift and blocked attempts stay separate.')}</p>
+        <label className={styles.panelFile}>{t('生成实验文件','Generation evidence file')}<input type="file" accept=".json" disabled={waiting}
+          onChange={e=>{void ingest(e.target.files?.[0]);e.target.value='';}}/></label>
+      </details>
       {!d.plans.length&&!d.results.length&&<p>{t('缺少可重放节点或配对证据。','No replayable step or pair.')}</p>}
       {seen&&d.results.some(r=>r.id===seen)&&<p role="status">{t('已复验，相同实验只保留一份。','Verified. Identical experiments share one result.')}</p>}
       {d.results.map(r=><Decision key={r.id} r={r} traceId={c.traceId}/>)}

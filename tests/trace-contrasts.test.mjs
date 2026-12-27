@@ -51,7 +51,8 @@ test('paired evidence checks the recorded input, distinct receipts and same scor
     delete v.text;delete v.checks;
     Object.assign(v,{status:'blocked',reason:'invalid record'});
     const blocked=(await upload(more)).analysis.contrasts[0];
-    assert.equal(blocked.outcome,'neither');
+    assert.equal(blocked.outcome,'unverified');assert.equal(blocked.reason,'variant_blocked');
+    assert.equal(blocked.reported,'neither');
     assert.equal(blocked.after.status,'blocked');
     const series=await get('diagnostics');
     assert.equal(series.sessions.length,2);

@@ -52,7 +52,8 @@ function readPair(probe,steps,receipts) {
     (!sent.input?.assemblyId||sent.input.assemblyId===assembly.spanId)&&
     text(assembly.output?.text,32768)&&sent.output.text===assembly.output.text;
   const exact=text(before.text,4096)&&before.text===writer.output?.text;
-  const reason=!bound?'missing_link':!exact?'baseline_mismatch':undefined;
+  const reason=!bound?'missing_link':before.status==='blocked'?'control_blocked':
+    after.status==='blocked'?'variant_blocked':!exact?'baseline_mismatch':undefined;
   return {...base,writerId:writer.spanId,field,original:request[field],replacement,criteria,before,after,
     reported,reason,outcome:reason?'unverified':reported};
 }

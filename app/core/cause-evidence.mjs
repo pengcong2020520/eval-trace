@@ -104,7 +104,12 @@ export function explainTrace(trace,report,results=[]) {
   const failed=analysis.checks.filter(c=>c.passed===false);
   for(const c of report.independent??[])if(!c.passed)failed.push(c);
   const retrieved=retrieval(path);
-  const first=[earliest(path,report,retrieved),reproducedFinding(path,report,results)]
+  const experiments=results.filter(r=>r.kind==='generation'&&r.spanId===writer?.spanId);
+  const verified=experiments.find(e=>e.status==='reproduced_effect'&&!e.pending.length&&!e.remaining.length&&
+    e.baselineMatches&&e.fixed.some(id=>failed.some(c=>c.id===id)&&e.localChecks.includes(id)));
+  const effect=verified?{spanId:writer.spanId,stage:'generate',sequence:writer.attributes.sequence,code:'generation_effect',
+    level:'reproduced',origin:'isolated_replay',studyId:verified.id}:null;
+  const first=[earliest(path,report,retrieved),reproducedFinding(path,report,results),effect]
     .filter(Boolean).sort((a,b)=>a.sequence-b.sequence)[0]??null;
   const alternatives=report.causes.filter(c=>c.level==='hypothesis').map(c=>({
     code:c.code,spanId:c.spanId,checkId:c.checkId,level:c.level
@@ -124,6 +129,7 @@ export function explainTrace(trace,report,results=[]) {
       usable(s)&&(s.spanId===ref||s.output?.eventId===ref)))};
   });
   return {traceId:trace.traceId,sessionId:trace.sessionId,taskId:trace.metadata.requestTrace.businessTaskId,
+    experiments:experiments.map(({id,status,spanId,fixed,unstable,regressions})=>({id,status,spanId,fixed,unstable,regressions})),
     knowledge:knowledgeLink(path),quoteSources:quoteSources(path,report.panel),guidance:contextSignal(path),
     impact:report.impact,targets,first,alternatives,checkpoints,missing:path.missing,retrieved,
     generationAttempts:byStage('generate').length,controls,receiptId:delivery?.spanId,
