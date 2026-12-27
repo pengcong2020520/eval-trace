@@ -1,5 +1,6 @@
 import {decode,hash,isObject,json,reject,requireValue} from './contracts.mjs';
 import {initRechecks,rechecks,semanticRecheck} from './semantic-recheck.mjs';
+import {repetition,reproduction} from './generation-reproduction.mjs';
 import {generationStudy} from './generation-study.mjs';
 import {transaction} from './sql.mjs';
 import {importedStudies,intervene,loadStudy} from './counterfactual.mjs';
@@ -33,9 +34,10 @@ const limits={automatic:12,manual:20};
 function save(db,study,result,actor) {
   // One physical result per intervention and sealed evidence revision.
   const id=hash(json([study.binding,result.kind,result.spanId,result.field,result.value,
-    ...(result.kind==='generation'?[result.mode,result.original]:[])]));
+    ...(result.kind==='generation'?[result.mode,result.original]:[]),
+    ...(result.kind==='replication'?[result.series,result.slot]:[])]));
   const snapshot=json(result);
-  if(result.kind==='generation'){
+  if(['generation','replication'].includes(result.kind)){
     const prior=db.prepare('SELECT result_json FROM cause_studies WHERE id=?').get(id);
     if(prior&&prior.result_json!==snapshot)reject(409,'STUDY_CONFLICT');
   }
@@ -72,18 +74,18 @@ export function studyResults(db,study) {
 }
 
 export function studies(db,id) {
-  const s=required(db,id);
-  return {binding:s.binding,plans:s.analysis.plans.map(p=>({...p,max:s.path.steps.find(n=>n.spanId===p.spanId)?.input?.items?.length})),
-    results:studyResults(db,s),rechecks:rechecks(db,s)};
+  const s=required(db,id),results=studyResults(db,s);
+  return {binding:s.binding,reproduction:reproduction(db,s,results),plans:s.analysis.plans.map(p=>({...p,max:s.path.steps.find(n=>n.spanId===p.spanId)?.input?.items?.length})),
+    results:results.filter(r=>r.kind!=='replication'),rechecks:rechecks(db,s)};
 }
 
 export async function studiesRoute(context) {
   const {route,db,user,platform}=context;
-  const m=/^(GET|POST) \/api\/v1\/studies\/([\w.:@-]+)(\/generation|\/semantic)?$/.exec(route);
+  const m=/^(GET|POST) \/api\/v1\/studies\/([\w.:@-]+)(\/generation|\/semantic|\/reproduce)?$/.exec(route);
   if(!m)reject(404,'ROUTE_NOT_FOUND');
   const id=m[2];
   if(m[1]==='GET')return studies(db,id);
-  const generation=m[3]==='/generation';
+  const repeat=m[3]==='/reproduce',generation=repeat||m[3]==='/generation';
   const body=await context.read();
   if(m[3]==='/semantic')return transaction(db,()=>{
     const s=required(db,id);
@@ -95,7 +97,7 @@ export async function studiesRoute(context) {
   return transaction(db,()=>{
     const s=required(db,id);
     if(s.binding!==body.binding)reject(409,'STALE_EVIDENCE');
-    const result=generation?generationStudy(s,body.change):intervene(s,body.change);
+    const result=repeat?repetition(s,body.change,studyResults(db,s)):generation?generationStudy(s,body.change):intervene(s,body.change);
     if(generation&&json(context.redactor.object(result))!==json(result))reject(400,'REDACTED_EVIDENCE');
     const saved=save(db,s,result,user.id);
     if(generation&&body.change.pair){

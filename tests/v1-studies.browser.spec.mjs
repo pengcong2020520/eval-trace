@@ -3,6 +3,24 @@ import {test,expect,apiClient,button,signIn,fits} from './v1-browser.mjs';
 import {note,selection} from './study-support.mjs';
 import {recorded,ballots} from './generation-support.mjs';
 
+test('inspect every repetition including both blocked arms',async({page,request})=>{
+  const client=await apiClient(request);
+  const {doc,change}=recorded({input:randomUUID()});
+  await client('traces',doc);
+  await signIn(page,'/review?tab=badcases&id='+doc.traceId);
+  const panel=page.getByRole('region',{name:'Single-variable experiments'});
+  await panel.locator('summary').filter({hasText:'Can this generation be repeated?'}).click();
+  for(const [k,v] of Object.entries(change.pair.output)){
+    delete v.text;delete v.checks;v.status='blocked';v.reason=k.toUpperCase()+'_STOP';
+  }
+  const file={scope:'raw',slot:1,repeat:3,pair:change.pair};
+  await panel.getByLabel('Import a repeat pair').setInputFiles({name:'pair.json',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify(file))});
+  await expect(panel.getByText(/CONTROL_STOP/)).toBeVisible();
+  await expect(panel.getByText(/VARIANT_STOP/)).toBeVisible();
+  await fits(page);
+});
+
 test('compare a re-rated candidate and request blinded human review',async({page,request})=>{
   const client=await apiClient(request);
   const input=randomUUID();

@@ -4,7 +4,7 @@ import {run} from './iteration-support.mjs';
 import {recorded} from './generation-support.mjs';
 import {generationObservation} from '../app/core/generation-study.mjs';
 
-test('only an exact repeat on the delivered writer supports an executable field effect',()=>run(async(db,api,bob)=>{
+test('one exact control supports a local effect but cannot establish a reproducible cause',()=>run(async(db,api,bob)=>{
   const {doc,path,change,variant,original}=recorded();
   await api('/traces',doc);
   const {binding}=await api(path);
@@ -18,7 +18,7 @@ test('only an exact repeat on the delivered writer supports an executable field 
   assert.equal(result.externalCalls,0);assert.equal((await send()).id,result.id);
   const detail=await api('/badcases/'+doc.traceId);
   assert.equal(detail.output,original);assert.equal(detail.report.business,'failed');
-  assert.equal(detail.diagnosis.first.studyId,result.id);
+  assert.equal(detail.diagnosis.first,null);assert.equal(detail.diagnosis.experiments[0].id,result.id);
   assert.deepEqual(await api('/repairs/'+doc.traceId),existing);
   await api(path+'/generation',{binding:'stale',change},409);
   const other=recorded();await api('/traces',other.doc);
