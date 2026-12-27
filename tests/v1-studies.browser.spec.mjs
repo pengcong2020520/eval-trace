@@ -1,7 +1,26 @@
 import {randomUUID} from 'node:crypto';
 import {test,expect,apiClient,button,signIn,fits} from './v1-browser.mjs';
 import {note,selection} from './study-support.mjs';
-import {recorded} from './generation-support.mjs';
+import {recorded,ballots} from './generation-support.mjs';
+
+test('compare a re-rated candidate and request blinded human review',async({page,request})=>{
+  const client=await apiClient(request);
+  const input=randomUUID();
+  const {doc,original,variant}=recorded({input,prefix:''});
+  await client('traces',doc);
+  const before=await client('detection/'+doc.traceId+'/panel',ballots(original,[[0,2],[0,2]],input));
+  await signIn(page,'/review?tab=badcases&id='+doc.traceId);
+  const panel=page.getByRole('region',{name:'Semantic rechecks'});
+  const file={source:{archive:{input:before.input,text:variant,receipt:randomUUID(),model:'candidate'}},
+    panel:ballots(variant,undefined,input)};
+  await panel.getByLabel('Import candidate and two ratings').setInputFiles({name:'review.json',
+    mimeType:'application/json',buffer:Buffer.from(JSON.stringify(file))});
+  await panel.locator('summary').filter({hasText:'Archived candidate'}).click();
+  await expect(panel.getByText('Candidate · unsent')).toBeVisible();
+  await panel.getByRole('button',{name:'Send for two blind reviews'}).click();
+  await expect(panel.getByRole('status')).toContainText('Awaiting two reviewers');
+  await fits(page);
+});
 
 test('an isolated generation probe shows the actual control separately from an unsent variant',async({page,request})=>{
   const client=await apiClient(request);

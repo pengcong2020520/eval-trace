@@ -22,3 +22,10 @@ export function recorded({prefix='[x] ',input='What time?',goal='keep',text='Tue
     output:{control:arm(goal,text),variant:arm(replacement,value)}}};
   return {doc,change,path:'/studies/'+doc.traceId,original:rendered,variant:prefix+value};
 }
+
+export function ballots(text,scores=[[2,2],[2,2]],question='What time?'){
+  const rubric='Blind rubric',task='Review the answer';
+  const input=hash(json([rubric,{task,dialogue:[['user',question],['ai',text]]}]));
+  return {rubric,task,maxScore:2,dimensions:['detail','accuracy'].map(name=>({name,minimum:2,blocking:true})),
+    votes:scores.map((v,i)=>({model:i?'reviewer':'test-only',input,receipt:randomUUID(),quote:text,scores:v}))};
+}

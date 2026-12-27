@@ -13,7 +13,7 @@ export function generationObservation(traceId,writerId,version,text,checks){
   return {input:hash(json([traceId,writerId,version,text])),checks};
 }
 
-function observe(study,packet,texts){
+export function observe(study,packet,texts){
   if(!packet)return null;
   const {trace,path}=study,{version,rows}=packet;
   requireValue(fields(packet,['version','rows'])&&digest(version)&&Array.isArray(rows)&&rows.length===texts.length,
