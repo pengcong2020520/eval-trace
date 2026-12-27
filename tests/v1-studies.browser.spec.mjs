@@ -1,7 +1,20 @@
+import {calibratedExample} from './evaluator-support.mjs';
 import {randomUUID} from 'node:crypto';
 import {test,expect,apiClient,button,signIn,fits} from './v1-browser.mjs';
 import {note,selection} from './study-support.mjs';
 import {recorded,ballots} from './generation-support.mjs';
+
+test('a rule flip can be calibrated without changing the original answer',async({page,request})=>{
+  const client=await apiClient(request);
+  const {doc,rate,original}=await calibratedExample((url,body)=>client(url.slice(1),body),randomUUID());
+  await rate({repeat:true},original);
+  await signIn(page,'/review?tab=badcases&id='+doc.traceId);
+  const panel=page.getByRole('region',{name:'Evaluator reliability'});
+  await panel.locator('summary').filter({hasText:'Check calibration'}).click();
+  await panel.getByRole('button',{name:'Both pass'}).click();
+  await expect(panel.getByRole('status')).toContainText('Conflicts with human rating');
+  await fits(page);
+});
 
 test('inspect every repetition including both blocked arms',async({page,request})=>{
   const client=await apiClient(request);
