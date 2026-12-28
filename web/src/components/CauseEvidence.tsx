@@ -1,7 +1,7 @@
 import type {Translate} from '../lib/i18n';
 import {useLang} from '../lib/i18n';
 import {go,useQueryState} from '../lib/router';
-import {name} from '../lib/badcases';
+import {gateLabel,name} from '../lib/badcases';
 import {Badge} from './Shared';
 import styles from './BadCases.module.css';
 
@@ -40,10 +40,11 @@ const names:Record<string,[string,string]>={
 };
 const label=(s:string,t:Translate)=>Object.hasOwn(names,s)?t(...names[s]):name(s,t);
 
-export function CauseEvidence({data:a}:{data:Explanation}){
+export function CauseEvidence({data:a,gates}:{data:Explanation;gates:[string,string][]}){
   const {t}=useLang(),{update}=useQueryState();
   const open=(span?:string)=>go('traces',{trace:a.traceId,span});
   const l3=a.stability,r=a.retrieved;
+  const diagnostic=(layer:string)=><p>{t('本轮诊断','Request diagnostic')} · {gateLabel(gates.find(([key])=>key===layer)?.[1],t)}</p>;
   return <section>
     <h2>{t('答复从哪里开始偏离','Where the response diverged')}</h2>
     {a.first?<div className="actions"><Badge tone="warn">{label(a.first.level!,t)}</Badge>
@@ -73,11 +74,14 @@ export function CauseEvidence({data:a}:{data:Explanation}){
     </details>
     <h2>{t('评测有没有发现问题','What the gates detected')}</h2>
     <div className={styles.compare}>
-      {a.controls.map(g=><div key={g.layer}><b>{g.layer} · {g.layer==='L1'?t('规则','Rules'):t('模型裁判','Model judge')}</b> · {label(g.verdict,t)}
+      {a.controls.map(g=><div key={g.layer}><b>{g.layer} · {g.layer==='L1'?t('规则','Rules'):t('模型裁判','Model judge')}</b>
+        {diagnostic(g.layer)}
+        <p>{t('上报结论','Reported')} · {label(g.verdict,t)}</p>
         {g.rows.map((v,i)=><p key={i}><button className="link" onClick={()=>open(v.spanId)}>{v.label}</button> · {label(v.reason,t)}</p>)}
         {!!g.invalid.length&&<button className="link" onClick={()=>open(g.invalid[0])}>{t('评分或引文存疑','Unverified rating or quote')} · {g.invalid.length}</button>}
       </div>)}
       <div><b>L3 · {t('重复试验','Repeated trials')}</b>
+        {diagnostic('L3')}
         <p>{t('上报结论','Reported')} · {label(l3.reported,t)}</p>
         <p>{t('本轮业务复算','Recomputed for this turn')} · {label(l3.reason||l3.status,t)} {l3.repeat&&l3.trials.length+'/'+l3.repeat}</p>
         <div className="actions">{l3.trials.map(v=><button key={v.traceId} className={styles.signal} onClick={()=>update({id:v.traceId,issue:null,group:null})}>#{v.trial} {label(v.business,t)}</button>)}</div>

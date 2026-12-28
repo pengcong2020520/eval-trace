@@ -32,6 +32,11 @@ test('archived consensus can send a silent miss to review without certifying gro
   assert.equal(result.report.business,'unknown');assert.equal(result.tier,'anomaly');
   assert.ok(result.flags.includes('panel_failure'));assert.equal(result.report.panel.rows.length,2);
   assert.equal(result.diagnosis.first,null);
+  const l2=result.report.evaluation.gates[1];
+  assert.equal(l2.votes,2);assert.equal(l2.observed,'failed');
+  assert.equal(l2.reported,'passed');assert.equal(l2.reason,'disagreement');
+  assert.equal(l2.status,'unknown');
+  assert.deepEqual(l2,(await api('/traces/'+d.traceId)).evaluation.gates[1]);
   assert.doesNotMatch(json(await bob(queue+'/'+result.queueId)),/location|reviewer-0|panel_failure|flagged/);
   const other=target('2.0.0');await api('/traces',other);
   await api(path(other),pair(),409);
@@ -65,5 +70,8 @@ test('full conversation includes trailing user utterances and archived agreement
   const data=pair(2,[['user',input],['ai',text],['user','done']]);data.votes[0].scores[0]=2;
   const panel=await api(path(first),data);
   assert.equal(panel.status,'clear');assert.equal(panel.rows[1].status,'flagged');
-  const row=await api(get(first));assert.equal(row.tier,'coverage');assert.equal(row.report.business,'unknown');
+  const row=await api(get(first));
+  assert.equal(row.report.evaluation.gates[1].status,'passed');
+  assert.equal(row.report.evaluation.gates[1].votes,2);
+  assert.equal(row.tier,'coverage');assert.equal(row.report.business,'unknown');
 }));

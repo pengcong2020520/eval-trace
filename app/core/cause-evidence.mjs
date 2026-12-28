@@ -146,6 +146,7 @@ export function stabilityEvidence(db,t) {
   const rows=db.prepare(`SELECT r.trace_id,r.trial,r.session_id,t.agent_id,t.agent_hash,t.agent_version,t.environment,
     json_extract(t.metadata_json,'$.requestTrace.evaluation.topic') topic,
     json_extract(t.metadata_json,'$.requestTrace.evaluation.channel') channel,
+    json_extract(b.report_json,'$.proof.context') fixture,
     json_extract(b.report_json,'$.proof.receipt') receipt,json_extract(b.report_json,'$.proof.rubric') rubric,
     json_extract(b.report_json,'$.business') business,b.eligible,b.trusted,
     json_extract(r.result_json,'$.repeat') repeat
@@ -153,11 +154,11 @@ export function stabilityEvidence(db,t) {
     WHERE r.owner_id=? AND r.source=? AND r.series=? AND r.case_id=? AND r.cohort=? AND r.position=?
     ORDER BY r.trial`).all(t.ownerId,t.source,ev.series,ev.caseId,ev.cohort,t.metadata.requestTrace.position).map(decode);
   const repeat=plannedRepeat(rows[0]?.repeat??undefined);
-  const different=new Set(rows.map(r=>json([r.agentId,r.agentHash,r.agentVersion,r.environment,r.topic,r.channel,r.rubric]))).size!==1;
+  const different=new Set(rows.map(r=>json([r.agentId,r.agentHash,r.agentVersion,r.environment,r.topic,r.channel,r.rubric,r.fixture]))).size!==1;
   const duplicates=new Set(rows.map(r=>r.receipt)).size!==rows.length;
   const trials=rows.map(r=>({trial:r.trial,traceId:r.traceId,business:r.business}));
   const reason=!completeTrials(rows,repeat)?'partial_panel':different?'mixed_conditions':
-    rows.some(r=>!r.eligible||!r.trusted||!completeSession(db,r.traceId))?'incomplete_session':
+    rows.some(r=>!r.fixture||!r.eligible||!r.trusted||!completeSession(db,r.traceId))?'incomplete_session':
     rows.some(r=>!r.receipt)?'missing_receipt':duplicates?'duplicate_receipt':
     rows.some(r=>r.business==='unknown')?'no_verdict':null;
   const failed=rows.filter(r=>r.business==='failed').length;

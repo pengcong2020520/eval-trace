@@ -54,6 +54,8 @@ const names:Record<string,[string,string]>={
   plan_mismatch:['复测轮次计划不一致','Different trial plans'],expired:['原记录已过期','Trace expired']
 };
 export const name=(key:string,t:Translate)=>Object.hasOwn(names,key)?t(...names[key]):label(key,t);
+export const gateLabel=(status:string|undefined,t:Translate)=>status==='passed'?t('通过','Passed'):
+  status==='failed'?t('未通过','Failed'):t('证据不足','Insufficient');
 export function advice(code:string,t:Translate) {
   switch(code){
     case 'record_truncated':return t('优先保留关键事实，再比较扩大记录上限后的结果。','Keep essential facts first and compare a higher record limit.');
