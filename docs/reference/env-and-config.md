@@ -71,6 +71,10 @@ Incomplete rates leave cost unknown and fail priced comparisons. Cost is `(uncac
 
 ## Tier 2 — calibrated L2 Judge and optional Langfuse OTEL
 
+### Local request scoring
+
+Set `EVAL_TRACE_LOCAL_JUDGE` to an operator-owned JSON file to enable [per-reply scoring](request-traces.md#score-a-delivered-reply-locally). The default is off. Use a loopback Ollama installation with cloud features disabled. This diagnostic uses no gateway credentials and does not publish a calibration.
+
 ### Binary judge and live evaluation
 
 The [calibration API](evaluation-api.md) uses the three explicit server settings `EVAL_JUDGE_URL`, `EVAL_JUDGE_API_KEY` and `EVAL_JUDGE_MODEL`. Keep credentials on the server. With any setting absent, you can still import an offline report for inspection. A published calibration binds its rubric to the model and revision. It takes precedence over file-based calibration in the running console. The separate live dataset and baseline are still required for release checks.

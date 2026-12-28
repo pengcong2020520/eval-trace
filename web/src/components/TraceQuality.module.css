@@ -1,4 +1,9 @@
 .quality { margin-bottom:16px; }
+.ballot { line-height:1.55; min-width:0; }
+.ballot>div { margin-top:7px; padding:9px 12px; border-radius:6px; background:var(--rail); }
+.ballot q { display:block; padding:2px 0 2px 10px; border-left:2px solid #7caea3; color:var(--muted); }
+.ballot details { margin-top:9px; overflow-wrap:anywhere; }
+.ballot summary { cursor:pointer; }
 .summary { font-size:12px; color:var(--muted); margin:0 0 8px; flex-wrap:wrap; }
 .gates { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
 .gate { display:flex; flex-direction:column; padding:10px 12px; align-items:stretch; gap:7px; text-align:left;

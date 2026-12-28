@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { api, message } from '../lib/api';
 import { Check, ChevronDown, X } from 'lucide-react';
 import { number, object, pretty, useLang } from '../lib/i18n';
 import type { Trace, Receipt } from '../lib/types';
@@ -55,7 +56,17 @@ function list(value:unknown) { return Array.isArray(value)?value:[]; }
 export function TraceQuality({trace}:{trace:Trace}) {
   const {t}=useLang(),[selected,show]=useState('');
   const metadata=object(trace.metadata);
-  const projection=trace.evaluation;
+  const [fresh,update]=useState<Trace>(),[busy,pending]=useState(false),[error,fail]=useState('');
+  const changed=fresh?.traceId===trace.traceId&&fresh?.evaluation?.evidenceHash===trace.evaluation?.evidenceHash;
+  const projection=changed&&!trace.evaluation?.gates[1]?.receipt?fresh.evaluation:trace.evaluation;
+  async function judge() {
+    pending(true);fail('');
+    try {
+      const path='/api/v1/traces/'+encodeURIComponent(trace.traceId);
+      await api(path+'/judge',{body:{evidenceHash:trace.evaluation?.evidenceHash}});
+      update(await api<Trace>(path));
+    }catch(e){fail(message(e,t))}finally{pending(false)}
+  }
   const producer=list(metadata.gates).map(object);
   const gates=projection?.gates??producer;
   const titles=[t('规则检查','Rules'),t('模型裁判','Model judge'),t('稳定性','Stability')];
@@ -87,6 +98,7 @@ export function TraceQuality({trace}:{trace:Trace}) {
   const active=rows.find(row=>row.layer===selected);
   const reason=reasons[pretty(active?.data.reason)];
   const receipt=object(active?.data.receipt);
+  const capture=object(receipt.capture);
   const additional=trace.scores.filter(s=>!/^L[123]$/i.test(s.name));
   return <section className={styles.quality} aria-label={t('三层评测','Evaluation layers')}>
     {projection&&<div className={'row spread '+styles.summary}>
@@ -103,7 +115,7 @@ export function TraceQuality({trace}:{trace:Trace}) {
       <div className="row spread"><strong>{active.layer} · {active.title}</strong>
         <Badge tone={active.tone}>{active.label}</Badge></div>
       {active.runtime&&<p>{t('以下检查只验证产物是否生成和格式是否符合要求。','These runtime checks cover file creation and format only.')}</p>}
-      {active.checks.map((check,i)=><div className="row" key={i}>
+      {active.checks.filter(check=>!check.segment).map((check,i)=><div className="row" key={i}>
         {check.passed===true?<Check size={14} className="positive"/>:check.passed===false?<X size={14} className="danger"/>:'—'}
         <span>{check.name==='file-exists'?t('产物存在','File exists'):check.name==='format'?t('格式检查','Format'):
           projection&&!check.title&&check.id==='execution'?t('执行过程无错误','No execution errors'):
@@ -120,7 +132,28 @@ export function TraceQuality({trace}:{trace:Trace}) {
         {Number(active.data.missing)>0&&' · '+t('还需采样 ','Additional trials needed ')+pretty(active.data.missing)}</p>}
       {active.data.reason!=null&&<p>{projection&&reason?t(...reason):pretty(active.data.reason)}</p>}
       {projection&&active.data.observed!=null&&<p>{t('复算结论','Observed verdict')} · {state(pretty(active.data.observed),t)[1]}</p>}
-      {projection&&receipt.quote!=null&&<p>{pretty(receipt.evaluator)} · {pretty(receipt.model)} · {pretty(receipt.rubric)} · “{pretty(receipt.quote)}”</p>}
+      {trace.localJudge&&selected==='L2'&&active.data.reason==='missing_judge'&&<div>
+        <button type="button" disabled={busy} onClick={judge} className="button">
+          {busy?t('本机评分中…','Scoring locally…'):t('用本机模型评测本轮','Judge this reply locally')}</button>
+        {error&&<p role="alert">{error}</p>}
+      </div>}
+      {projection&&capture.type==='local-model'&&<section data-testid="local-ballot" className={styles.ballot}>
+        <strong>{t('本机裁判','Local judge')} · {pretty(receipt.model)} · {pretty(receipt.rubric)}</strong>
+        {active.checks.filter(c=>c.segment!=null).map((c,i)=><div key={i}>
+          <div className="row spread wrap"><strong>{pretty(c.id)}　{pretty(c.score)} / {pretty(receipt.max)}</strong>
+            <span>{t('达标线 ','Minimum ')}{pretty(c.threshold)}　<Badge tone={c.passed?'good':'bad'}>
+              {c.passed?t('通过','Pass'):t('未通过','Fail')}</Badge></span></div>
+          <p>{pretty(c.comment)}</p><q>{pretty(c.quote)}</q>
+        </div>)}
+        <details><summary>{t('查看裁判回执与评分标准','Receipt and criteria')}</summary>
+          <p>{t('送达步骤','Delivered at')} · {pretty(receipt.spanId)}　{t('回执','Receipt')} · {pretty(receipt.receiptId)}</p>
+          <p>{t('模型版本','Model digest')} · {pretty(capture.revision)}</p>
+          <p>{t('评测配置','Profile digest')} · {pretty(capture.digest)}</p>
+          <p>{pretty(capture.createdAt)} · {pretty(capture.elapsedMs)} ms · {pretty(capture.inputTokens)} / {pretty(capture.outputTokens)} tokens</p>
+          {active.checks.filter(c=>c.criterion).map((c,i)=><p key={i}>{pretty(c.id)} · {pretty(c.criterion)}</p>)}
+        </details>
+      </section>}
+      {projection&&capture.type!=='local-model'&&receipt.quote!=null&&<p>{pretty(receipt.evaluator)} · {pretty(receipt.model)} · {pretty(receipt.rubric)} · “{pretty(receipt.quote)}”</p>}
       {projection&&list(active.data.samples).map(s=><p key={s.traceId}>
         #{s.trial} · {state(s.business,t)[1]} · {s.traceId}</p>)}
       {projection&&producer.filter(g=>g.layer===selected).map((g,i)=><p className="quiet" key={i}>

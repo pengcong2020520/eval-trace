@@ -32,10 +32,10 @@ export interface Receipt {
   checks:{id:string;applicable?:boolean;score?:number;threshold?:number;passed?:boolean}[];
 }
 export interface RequestEvaluation {
-  complete:boolean; gates:Record<string,unknown>[]; session:Receipt|null;
+  evidenceHash?:string; complete:boolean; gates:Record<string,unknown>[]; session:Receipt|null;
 }
 export interface Trace extends TraceRow {
-  evaluation?:RequestEvaluation;
+  evaluation?:RequestEvaluation; localJudge?:boolean;
   analysis?:Analysis; related?:Related;
   input:unknown;output:unknown;metadata:Record<string,unknown>;endMs:number|null;queueWaitMs:number|null;
   scores:Score[]; spans:Span[]; datasets:{id:string;slug:string;name:string}[];

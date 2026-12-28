@@ -110,7 +110,7 @@ export function checkDemoHost(host,allowDemoAccounts) {
 }
 
 /** A durable, loopback-first demonstrator. It provides no Linux uid sandbox. */
-export function createApplication({ dataDir, provider, accounts = null, allowDemoAccounts = true, services = null, transport = null, annotationQueueId = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,applicationLock=null, triage = {} }) {
+export function createApplication({ dataDir, provider, accounts = null, allowDemoAccounts = true, services = null, transport = null, annotationQueueId = null, tokenLimit = 1000000, evaluationJobs = undefined,liveRunner=null,localJudge=null,applicationLock=null, triage = {} }) {
   if (!dataDir || typeof provider?.generate !== 'function') throw new TypeError('dataDir and provider.generate are required');
   const policy = triagePolicy(triage);
   dataDir = path.resolve(dataDir);
@@ -198,7 +198,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   }
   const releases = createReleaseControl({ db, rollout, platform, transaction, jobs: evaluationJobs });
   const core = createCore({ db, authenticate, body, platform, releases, rollout, jobs:evaluationJobs, provider,
-    baseUrl:()=>appBaseUrl, demo:allowDemoAccounts, triagePolicy:policy, liveRunner });
+    baseUrl:()=>appBaseUrl, demo:allowDemoAccounts, triagePolicy:policy, liveRunner, localJudge });
   let watchdog, maintenance;
   function checkSafety() {
     try { releases.monitor(); }

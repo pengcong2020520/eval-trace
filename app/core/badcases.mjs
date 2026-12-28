@@ -83,7 +83,7 @@ function receiptFor(db,id) {
   return row?.status!=='ERROR'?row?.output:null;
 }
 
-function conversation(db,t) {
+export function conversation(db,t) {
   const request=t.metadata.requestTrace;
   const rows=db.prepare(`SELECT r.trigger,r.position,t.input_json,t.truncated,
       (SELECT output_json FROM spans s WHERE s.trace_id=r.trace_id AND s.status<>'ERROR'

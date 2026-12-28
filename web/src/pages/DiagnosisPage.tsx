@@ -121,7 +121,7 @@ function Inspector({id,session,other,open}:{id:string;session:Session;other?:Tur
     <div className={styles.reminder}>
       <Badge tone="teal">{label(session.cohort,t)} · {t('第 '+session.trial+' 次','Trial '+session.trial)}</Badge>
       <b>{label(turn.trigger,t)}</b> {turn.input||t('自动触发','Automatic trigger')}
-      <span>{t('以下三层按整场会话评估','Layers below evaluate the session')}</span>
+      <span>{trace.evaluation?t('以下三层对应本轮请求','Layers below evaluate this request'):t('以下三层按整场会话评估','Layers below evaluate the session')}</span>
     </div>
     {turn.matched&&other&&<div className={styles.sibling}>
       <div className="row spread wrap">
