@@ -37,7 +37,7 @@ export async function useJudge(fn) {
   const profile={port:server.address().port,model:'stand-in',revision:mock.revision,max:3,rubric:'excerpt v2',
     dimensions:[{id:'Match',criterion:'Includes requested line',threshold:3},{id:'Form',criterion:'One line',threshold:2}]};
   try {
-    await withApplication(async({baseUrl})=>{
+    await withApplication(async({baseUrl,app,dataDir})=>{
       const {token}=await login(baseUrl,'admin');
       const api=(path,body,status=200)=>request(baseUrl,'/api/v1'+path,{body,status,token,method:body?'POST':'GET'});
       async function save(doc=fixture()){
@@ -46,7 +46,7 @@ export async function useJudge(fn) {
         const {evidenceHash}=requests[0];
         return {url,doc,requests,body:{evidenceHash},judge:(status)=>api(url+'/judge',{evidenceHash},status)};
       }
-      await fn({baseUrl,api,save,mock,profile});
+      await fn({baseUrl,api,save,mock,profile,app,dataDir});
     },{localJudge:profile});
   } finally {server.closeAllConnections();await new Promise(r=>server.close(r))}
 }

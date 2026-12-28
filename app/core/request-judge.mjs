@@ -75,5 +75,5 @@ export function requestJudging({db,config,redactor,platform,conversation}) {
     await task;
     return reply(false);
   }
-  return {run,available:!!profile,close(){stop.abort();return Promise.allSettled([...jobs.values()])}};
+  return {run,available:!!profile,digest:profile?.digest,close(){stop.abort();return Promise.allSettled([...jobs.values()])}};
 }

@@ -56,6 +56,7 @@ export function delivered(t) {
 
 export function recordEvaluation(db,t,input,capture) {
   const {scope,requests,sessionId}=input;
+  if(scope==='request'&&t.metadata.requestTrace.evaluation?.planId&&!capture)reject(409,'MANAGED_JUDGE_REQUIRED');
   requireValue(['request','session'].includes(scope)&&Array.isArray(requests)&&requests.length>0&&
     requests.length<=limit&&requests.every(isObject),'INVALID_EVALUATION_RECEIPT');
   const rows=scope==='session'?sessionRows(db,t):requestBindings(db,[t.traceId]);

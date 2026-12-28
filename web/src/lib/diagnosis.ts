@@ -37,13 +37,13 @@ export interface Related {session:Reference[];task:Reference[];limit?:number;par
 export interface Turn {
   startMs:number|null;
   traceId:string; position:number; trigger:Trigger; taskId:string; input:string; output:string;
-  elapsedMs:number|null; impact:Impact; l1:Verdict; l2:Verdict; execution:string;
+  elapsedMs:number|null; impact:Impact; l1:Verdict; l2:Verdict; l3?:Verdict; trialResult?:Verdict; execution:string;
   business:Verdict; checks:number; findings:Finding[]; incomplete:boolean;
   matched?:{spanId:string;otherTraceId:string;trial:number;count:number};
   contrasts?:{spanId:string;outcome:string;before?:string;after?:string}[];
 }
 export interface Session {
-  caseId:string; series:string; trial:number; repeat:number; panelComplete:boolean; cohort:string; topic:string; channel?:string;
+  planId?:string; caseId:string; series:string; trial:number; repeat:number; panelComplete:boolean; cohort:string; topic:string; channel?:string;
   origin?:'reconstructed'|'observed'; eligible:boolean; total:number;
   sessionId:string; agentVersion:string|null; focus:string; requests:Turn[]; complete:boolean;
   l1:Verdict; l2:Verdict; joint:Verdict; business:Verdict; execution:string;
@@ -102,9 +102,10 @@ export function repeated(sessions:Session[],field:'joint'|'business') {
     groups.get(s.caseId)!.push(s);
   }
   const full = [...groups.values()].filter(g=>g.length===g[0].repeat&&g.every(s=>s.panelComplete));
-  return {total:full.length,passed:full.filter(g=>g.every(s=>s[field]==='passed')).length};
+  return {total:full.length,passed:full.filter(g=>g.every(s=>s[field]==='passed'&&
+    (field!=='joint'||!s.planId||s.requests.every(r=>r.l3==='passed')))).length};
 }
-export function rate(rows:Session[], field:'business'|'l1'|'l2'='business') {
+export function rate(rows:Session[], field:'business'|'l1'|'l2'|'joint'='business') {
   const passed=rows.filter(s=>s[field]==='passed').length;
   return {passed,total:rows.length,unknown:rows.filter(s=>s[field]==='unknown').length,
     percent:rows.length?(100*passed/rows.length).toFixed(1)+'%':'—'};

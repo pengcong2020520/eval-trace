@@ -4,6 +4,7 @@ import { replaySpan } from './trace-replay.mjs';
 import { diagnoseRequest } from './trace-diagnosis.mjs';
 import { reject, requireValue, isObject } from './contracts.mjs';
 import { recordEvaluation,requestBindings } from './evaluation-receipts.mjs';
+import {registerTrials} from './trial-plans.mjs';
 import {requestJudging} from './request-judge.mjs';
 import { requestEvaluation } from './request-gates.mjs';
 import { manageKeys, principal, traceConfig } from './keys.mjs';
@@ -64,6 +65,12 @@ export function createCore({ db, triagePolicy=defaults.triage, authenticate, bod
     if (url.pathname.startsWith('/api/v1/review/')) return reviewRoute(context);
     if (user.role === 'reviewer') reject(403,'REVIEW_ONLY');
     if (url.pathname.startsWith('/api/v1/keys')) return manageKeys(context);
+    if(route==='POST /api/v1/trial-plans'){
+      if(user.role!=='admin')reject(403,'ADMIN_REQUIRED');
+      const input=await read();
+      requireValue(JSON.stringify(input)===JSON.stringify(redactor.object(input)),'INVALID_TRIAL_PLAN');
+      return transaction(db,()=>registerTrials(db,user.id,input,judging.digest));
+    }
     if (route === 'POST /v1/traces' || route === 'POST /api/v1/traces') {
       if (!['admin','key'].includes(user.role)) reject(403,'ADMIN_REQUIRED');
       const otlp = route === 'POST /v1/traces';

@@ -1,3 +1,6 @@
+import {observeStability} from './request-observations.mjs';
+import {trialStability} from './trial-stability.mjs';
+import {bindTrial,installTrialPlans} from './trial-plans.mjs';
 import {validateLineage} from '../observability/lineage.mjs';
 import { decode, hash, isObject, json, parse, reject, requireValue } from './contracts.mjs';
 import { diagnoseRequest } from './trace-diagnosis.mjs';
@@ -20,6 +23,7 @@ export function installRequests(db) {
     'UNIQUE(owner_id,source,session_id,position));' +
     'CREATE INDEX IF NOT EXISTS idx_request_cases ON trace_requests(series,owner_id,source,case_id,trial);' +
     'CREATE INDEX IF NOT EXISTS idx_request_tasks ON trace_requests(owner_id,source,business_task_id)');
+  installTrialPlans(db);
 }
 
 const id = value => typeof value === 'string' && /^[\w:.@-]{1,160}$/.test(value);
@@ -94,6 +98,7 @@ export function prepareRequest(db, batch, {ownerId,source}, count) {
     'AND cohort=? AND case_id=? AND trial=? AND session_id<>? LIMIT 1')
     .get(ownerId,source,ev.series,ev.cohort,ev.caseId,ev.trial,root.sessionId)) reject(409,'DUPLICATE_EVALUATION_TRIAL');
   checkLinks(db,root,request,ownerId,source);
+  const commitTrial=bindTrial(db,ownerId,source,root,steps);
   // Bind every trial in a cohort to the plan recorded on first ingestion.
   // Older uploads need not include a plan. Do not infer one from max(trial).
   const previousPlan = ev && db.prepare("SELECT json_extract(result_json,'$.repeat') repeat, " +
@@ -114,6 +119,7 @@ export function prepareRequest(db, batch, {ownerId,source}, count) {
     db.prepare('INSERT INTO trace_requests VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(root.traceId,ownerId,source,root.sessionId,request.position,request.businessTaskId,request.trigger,
         ev?.series??null,ev?.cohort??null,ev?.caseId??null,ev?.trial??null,identity,evidenceHash,json(result));
+    commitTrial?.();
   }};
 }
 
@@ -165,7 +171,7 @@ export function investigation(db,user,params) {
     ORDER BY r.case_id,r.cohort,r.trial,r.position LIMIT ?`).all(owner_id,source,series,investigationLimit+1);
   // A partial sample cannot become the denominator of a comparison.
   if (rows.length > investigationLimit) reject(413,'INVESTIGATION_TOO_LARGE');
-  const grouped = new Map();
+  const grouped = new Map(),measurements=new Map();
   const spans=db.prepare('SELECT * FROM spans WHERE trace_id=? ORDER BY rowid');
   for (const r of rows) {
     const result=parse(r.result_json);
@@ -179,9 +185,19 @@ export function investigation(db,user,params) {
       agentId:r.agent_id, agentVersion:r.agent_version, agentHash:r.agent_hash, requests:[],
     });
     const trace = grouped.get(r.session_id);
+    let measured;
+    if(ev.planId){
+      const key=json([ev.planId,ev.caseId,r.position]);
+      if(!measurements.has(key))measurements.set(key,trialStability(db,owner_id,m.requestTrace));
+      const panel=measurements.get(key);
+      const sample=panel.trials.find(a=>a.traceId===r.trace_id);
+      measured={l1:sample?.l1??'unknown',l2:sample?.l2??'unknown',trialResult:sample?.result??'unknown',
+        l3:observeStability({metadata:m},panel).status};
+      trace.planId=ev.planId;
+    }
     trace.requests.push({ traceId:r.trace_id, position:r.position, taskId:r.business_task_id, trigger:r.trigger,
       input:r.input_preview, output:r.output_preview, startMs:r.start_ms, elapsedMs:r.elapsed_ms,
-      l1:gate(m,'L1'), l2:gate(m,'L2'), ...result });
+      l1:gate(m,'L1'), l2:gate(m,'L2'), ...result,...measured });
   }
   const sessions = [...grouped.values()];
   for (const s of sessions) {
@@ -190,7 +206,9 @@ export function investigation(db,user,params) {
     for (const k of ['l1','l2']) s[k] = s.complete ? outcome(s.requests.map(r=>r[k])) : 'unknown';
     s.business = s.complete ? outcome(checked.map(r=>r.business)) : 'unknown';
     s.execution = s.requests.some(r=>r.execution==='error') ? 'error' : s.complete ? 'ok' : 'unknown';
-    s.joint = outcome([s.l1,s.l2]);
+    s.joint = s.planId
+      ? s.complete ? outcome(s.requests.map(r=>r.trialResult)) : 'unknown'
+      : outcome([s.l1,s.l2]);
     s.focus = (s.requests.find(r=>r.business==='failed') ??
       s.requests.find(r=>r.findings.some(f=>f.kind==='control')) ??
       s.requests.find(r=>r.findings.length) ?? s.requests[0]).traceId;

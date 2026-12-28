@@ -5,6 +5,7 @@ import { number, object, pretty, useLang } from '../lib/i18n';
 import type { Trace, Receipt } from '../lib/types';
 import type { Tone } from './Shared';
 import { Badge } from './Shared';
+import { href } from '../lib/router';
 import styles from './TraceQuality.module.css';
 
 function state(value:string,t:(a:string,b:string)=>string):[Tone,string] {
@@ -33,7 +34,8 @@ const reasons:Record<string,[string,string]>={
   incomplete_session:['会话不完整或样本不符合条件。','An incomplete or ineligible session was found.'],
   missing_receipt:['缺少独立执行回执。','Missing execution receipt.'],
   duplicate_receipt:['重复使用了同一次执行的回执。','Execution receipt reused.'],
-  no_verdict:['部分试验缺少业务判定。','Missing business verdicts.'],
+  missing_local_judge:['部分试验缺少同一配置的本机评分。','A trial lacks a matching local ballot.'],
+  no_verdict:['部分试验缺少一致判定。','Some trials lack a consistent verdict.'],
   duplicate_claim:['同层收到多份上报，需核对。','Multiple claims for the same layer.'],
   disagreement:['评分与上报结果或不同裁判之间存在分歧。','Conflicting verdicts.'],
   unstable:['多次试验结果不一致。','Trial outcomes differ.'],
@@ -154,8 +156,27 @@ export function TraceQuality({trace}:{trace:Trace}) {
         </details>
       </section>}
       {projection&&capture.type!=='local-model'&&receipt.quote!=null&&<p>{pretty(receipt.evaluator)} · {pretty(receipt.model)} · {pretty(receipt.rubric)} · “{pretty(receipt.quote)}”</p>}
-      {projection&&list(active.data.samples).map(s=><p key={s.traceId}>
-        #{s.trial} · {state(s.business,t)[1]} · {s.traceId}</p>)}
+      {projection&&(active.data.planId?<section className={styles.ballot} data-testid="local-trials">
+        <strong>{t('同一轮问题，每次单独会话','Same turn, independent sessions')}</strong>
+        <p>{t('每次都要有独立回执，且 L1、L2 都通过，稳定性才通过。',
+          'Every trial needs distinct receipts and a pass at both L1 and L2.')}</p>
+        {list(active.data.samples).map(s=><div key={s.traceId}>
+          <div className="row spread wrap">
+            <strong>#{s.trial}　<Badge tone={state(s.result,t)[0]}>{state(s.result,t)[1]}</Badge></strong>
+            <span>L1 {state(s.l1,t)[1]}　 L2 {state(s.l2,t)[1]}</span>
+            <a className="link" href={href('traces',{trace:s.traceId,wide:1})}>
+              {s.traceId===trace.traceId?t('当前请求','Current request'):t('查看回答','View answer')}</a>
+          </div>
+          {s.reason&&reasons[s.reason]&&<p>{t(...reasons[s.reason])}</p>}
+          <details><summary>{t('会话与回执','Session and receipts')} · {t('随机种子','Seed')} {s.seed}</summary>
+            <p>{t('会话','Session')} · {s.sessionId}</p><p>Trace · {s.traceId}</p>
+            <p>{t('生成','Generation')} · {pretty(s.generationReceipt)||'—'}</p>
+            <p>{t('裁判','Judge')} · {pretty(s.judgeReceipt)||'—'}</p>
+            <p>{t('试验计划','Trial plan')} · {pretty(active.data.planId)}</p>
+          </details>
+        </div>)}
+      </section>:list(active.data.samples).map(s=><p key={s.traceId}>
+        #{s.trial} · {state(s.business,t)[1]} · {s.traceId}</p>))}
       {projection&&producer.filter(g=>g.layer===selected).map((g,i)=><p className="quiet" key={i}>
         {t('原始上报','Producer claim')} · {state(pretty(g.status),t)[1]}
         {list(g.checks).map((c,j)=><span key={j}> · {pretty(c?.title??c?.name??c?.id)}</span>)}</p>)}
