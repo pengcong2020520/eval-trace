@@ -1,5 +1,6 @@
 import { demo } from '../eval/demo-accounts.mjs';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { loadVersionedCatalogue } from '../agents/catalogue.mjs';
 import { acquireApplicationLock } from './application-lock.mjs';
@@ -65,7 +66,12 @@ try {
     annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID,
   }) : null;
   const liveRunner = mode === 'native' ? createLiveEvaluationRunner({ config: liveEvaluationConfig({ catalogue: provider.catalogue }) }) : null;
-  app = createApplication({ dataDir, applicationLock, provider, accounts, allowDemoAccounts, transport,
+  let localJudge;
+  if(process.env.EVAL_TRACE_LOCAL_JUDGE) {
+    try {localJudge=JSON.parse(await readFile(process.env.EVAL_TRACE_LOCAL_JUDGE,'utf8'))}
+    catch {throw Error('INVALID_LOCAL_JUDGE_PROFILE')}
+  }
+  app = createApplication({ localJudge, dataDir, applicationLock, provider, accounts, allowDemoAccounts, transport,
     annotationQueueId: process.env.LANGFUSE_ANNOTATION_QUEUE_ID || null, liveRunner,
     tokenLimit: Number(process.env.APP_TOKEN_LIMIT || 1000000) });
   const port = Number(process.env.APP_PORT || 4317);

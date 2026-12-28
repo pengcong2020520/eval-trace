@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import { createApplication } from '../app/server/application.mjs';
 import { createReplayProvider } from '../app/runtime/replay-provider.mjs';
 
-export async function withApplication(fn) {
+export async function withApplication(fn,{localJudge}={}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'eval-trace-e2e-'));
   const provider = await createReplayProvider();
-  const app = await createApplication({ dataDir, provider });
+  const app = await createApplication({ dataDir, provider, localJudge });
   await app.listen(0);
   try { return await fn({ app, provider, dataDir, baseUrl: app.baseUrl }); }
   finally {

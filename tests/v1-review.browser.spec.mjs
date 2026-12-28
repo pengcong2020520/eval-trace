@@ -211,7 +211,11 @@ test('a configured protocol double scores both orders and publication clears onl
     expect(await page.content()).not.toContain(env.EVAL_JUDGE_API_KEY);
     await button(page,'Publish judge').click();
     await expect(page.getByText('L2 calibration cleared')).toBeVisible();
+    // The gates endpoint also runs the bundled meta-evaluation. Wait for
+    // its response before starting the UI visibility assertion.
+    const refresh=page.waitForResponse(r=>r.url()===baseUrl+'/api/v1/experiments/gates'&&r.request().method()==='GET');
     await button(page,'View gates').click();
+    expect((await refresh).status()).toBe(200);
     await expect(page.getByText('Published',{exact:true})).toBeVisible();
     await expect(button(page,'Run L2')).toBeDisabled();
     const gates=await admin('/experiments/gates');

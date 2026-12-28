@@ -4,6 +4,7 @@ import { replaySpan } from './trace-replay.mjs';
 import { diagnoseRequest } from './trace-diagnosis.mjs';
 import { reject, requireValue, isObject } from './contracts.mjs';
 import { recordEvaluation,requestBindings } from './evaluation-receipts.mjs';
+import {requestJudging} from './request-judge.mjs';
 import { requestEvaluation } from './request-gates.mjs';
 import { manageKeys, principal, traceConfig } from './keys.mjs';
 import { migrate } from './migration.mjs';
@@ -23,9 +24,9 @@ import { iterationRoute } from './iterations.mjs';
 import { repairRoute } from './repair-runner.mjs';
 import { studiesRoute } from './cause-studies.mjs';
 import { issueRoute } from './issues.mjs';
-import { initializeCases, observeCases, badcaseRoute, handleDetection } from './badcases.mjs';
+import { conversation, initializeCases, observeCases, badcaseRoute, handleDetection } from './badcases.mjs';
 
-export function createCore({ db, triagePolicy=defaults.triage, authenticate, body, platform, releases, rollout, jobs, provider, baseUrl, demo, liveRunner, env = process.env }) {
+export function createCore({ db, triagePolicy=defaults.triage, authenticate, body, platform, releases, rollout, jobs, provider, baseUrl, demo, liveRunner, localJudge, env = process.env }) {
   const config = traceConfig(env);
   const local = createRedactor({ secrets: [env.EVAL_TRACE_INGEST_KEY, env.EVAL_JUDGE_API_KEY, env.AGENT_GATEWAY_KEY].filter(Boolean) });
   const redactor = {
@@ -37,6 +38,7 @@ export function createCore({ db, triagePolicy=defaults.triage, authenticate, bod
   upgradeSaturation(db);
   protectVersions(db);
   initializeCases(db,triagePolicy);
+  const judging=requestJudging({db,config:localJudge,redactor,platform,conversation});
   const evaluators=createEvaluators({db,env,redactor,demo});
   liveRunner?.usePublishedCalibration?.(evaluators.publication);
   const experiments=createExperiments({db,provider,baseUrl,rollout,jobs,redactor,evaluators});
@@ -84,6 +86,12 @@ export function createCore({ db, triagePolicy=defaults.triage, authenticate, bod
       return otlp ? {} : receipt;
     }
     if (route === 'GET /api/v1/diagnostics') return investigation(db,user,url.searchParams);
+    const judge=/^POST \/api\/v1\/traces\/([\w:.@-]+)\/judge$/.exec(route);
+    if(judge)return judging.run({user,traceId:judge[1],read,current(){
+      const actor=principal(db,req,route,authenticate,config);
+      if(actor.role!=='admin'||actor.id!==user.id)reject(403,'ADMIN_REQUIRED');
+      return traceDetail(db,actor,judge[1]);
+    }});
     const assessment = /^POST \/api\/v1\/traces\/([\w:.@-]+)\/evaluation$/.exec(route);
     if (assessment) {
       if (!['admin','key'].includes(user.role)) reject(403,'ADMIN_REQUIRED');
@@ -120,6 +128,7 @@ export function createCore({ db, triagePolicy=defaults.triage, authenticate, bod
       const trace = traceDetail(db,user,traceId);
       audit(user,[trace.traceId]);
       if (trace.metadata.requestTrace) {
+        if(judging.available&&user.role==='admin')trace.localJudge=true;
         trace.analysis = diagnoseRequest(trace.spans,trace.metadata);
         trace.related = relatedRequests(db,trace);
         trace.evaluation = requestEvaluation(db,trace,{analysis:trace.analysis});
@@ -144,5 +153,5 @@ export function createCore({ db, triagePolicy=defaults.triage, authenticate, bod
     reject(404,'ROUTE_NOT_FOUND');
   }
   return { handle, redactor, maintain: () => pruneTraces(db, config),
-    close:()=>Promise.all([experiments.close(),evaluators.close()]) };
+    close:()=>Promise.all([experiments.close(),evaluators.close(),judging.close()]) };
 }

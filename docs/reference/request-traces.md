@@ -68,6 +68,30 @@ Send `{spanId, etag, set: {limit: 2}}` from a returned plan to `POST /api/v1/tra
 
 Missing, clipped, masked or contradictory operator evidence blocks replay. A reproduced transformation establishes only that local effect. A transport failure locates a boundary. A competing explanation remains a hypothesis until independently tested. These findings do not grant approval to release a version or label a regression case.
 
+## Score a delivered reply locally
+
+Open a sealed request in **Traces → L2 → Judge this reply locally** as an administrator. Enable this action by pointing [the server setting](env-and-config.md#local-request-scoring) at a JSON file. Replace the model and revision below with the installed name and full digest from your local Ollama `/api/tags`. Keep the file outside Git.
+
+```json
+{
+  "port": 11434,
+  "model": "installed-model:local",
+  "revision": "<64 lowercase hex digits>",
+  "rubric": "reply-quality-v1",
+  "max": 2,
+  "dimensions": [
+    {"id": "task", "criterion": "Answer every part of the last request.", "threshold": 2},
+    {"id": "context", "criterion": "Respect prior corrections and constraints.", "threshold": 2}
+  ]
+}
+```
+
+Supply 1–8 distinct dimensions and an integer maximum of 1–10. Each threshold must be between 1 and that maximum. Changing the profile requires a server restart. The server calls only its loopback port, checks the installed digest before and after inference, and never pulls a model. Enable it only for material cleared for the local service.
+
+For an integration, get `evaluation.evidenceHash` from the trace and send `{"evidenceHash":"…"}` to `POST /api/v1/traces/{traceId}/judge` using an admin session. The server builds the input from the conversation through this turn, matching excerpts and the delivered reply. Each score identifies an exact segment of that reply. All dimensions must reach their thresholds. Inspect `evaluation.gates[1].receipt` for scores, excerpts, comments, delivery span, model identity, timestamps, input and output digests and usage.
+
+Retries return the same receipt. An existing external vote or a different profile cannot be replaced. A missing delivery, stale binding, invalid vote or changed model leaves the layer unscored. Each captured vote is diagnostic evidence only. A separate blind review and calibration are needed for claims about judge accuracy.
+
 ## Score recorded conversations
 
 Run `node scripts/assess-conversations.mjs profile.json < batch.json` to audit recorded responses offline. Keep the profile under operator control. It sets the topics, rule checks, scoring dimensions, scale, reviewer count and trial plan. The [example profile](../../examples/consultation/evaluation.json) shows how to give a failed prerequisite a specific meaning.

@@ -31,6 +31,9 @@ test('recorded task → verified artifact → feedback → current answer → re
     await signIn(page,baseUrl+'/sandbox');
     await button(page,'Run sample').click();
     await button(page,'Confirm and continue').click();
+    // The draft can already be previewed while confirmation is pending.
+    // Adoption belongs to the final artifact, which replaces the draft.
+    await expect(page.getByTestId('sandbox-task').first()).toContainText('Completed');
     await button(page,'Verify & preview').click();
     await expect(page.getByRole('dialog')).toContainText('500');
     await button(page,'Adopt artifact').click();

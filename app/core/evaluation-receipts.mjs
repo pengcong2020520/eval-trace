@@ -54,7 +54,7 @@ export function delivered(t) {
   return {node,text,readable:!!readable,matches:!!readable&&text===message(t.output)};
 }
 
-export function recordEvaluation(db,t,input) {
+export function recordEvaluation(db,t,input,capture) {
   const {scope,requests,sessionId}=input;
   requireValue(['request','session'].includes(scope)&&Array.isArray(requests)&&requests.length>0&&
     requests.length<=limit&&requests.every(isObject),'INVALID_EVALUATION_RECEIPT');
@@ -74,6 +74,16 @@ export function recordEvaluation(db,t,input) {
       'UNVERIFIED_JUDGE_QUOTE');
     grade.spanId=node.spanId;
     grade.quote=quote;
+    // Only server-executed calls can attach provider provenance. The
+    // public receipt import never forwards a client-supplied capture.
+    if(capture) {
+      grade.capture=capture;
+      grade.checks.forEach((c,i)=>{
+        const {quote,comment,segment,criterion}=input.dimensions[i];
+        requireValue(typeof quote==='string'&&quote.trim()&&text.includes(quote),'UNVERIFIED_JUDGE_QUOTE');
+        Object.assign(c,{quote,comment,segment,criterion});
+      });
+    }
   }
   // A session receipt describes exactly the ordered snapshot ending here.
   // New turns, retention and re-imports cannot silently rebind that grade.
