@@ -1,5 +1,6 @@
 import {knowledgeLink,quoteSources,reproducedFinding,contextSignal} from './path-signals.mjs';
 import {decode,json} from './contracts.mjs';
+import {trialStability} from './trial-stability.mjs';
 import {completeTrials,plannedRepeat} from '../eval/stability.mjs';
 import {diagnoseRequest} from './trace-diagnosis.mjs';
 import {evidencePath,message,retrieval} from './retrieval-evidence.mjs';
@@ -103,6 +104,7 @@ export function stabilityEvidence(db,t) {
   const gate=array(t.metadata.gates).filter(g=>g?.layer==='L3');
   const reported=gate.length!==1?'unknown':yes(gate[0].status)?'passed':no(gate[0].status)?'failed':'unknown';
   if(!ev)return {reported,status:'not_scheduled',trials:[]};
+  if(ev.planId)return {reported,...trialStability(db,t.ownerId,t.metadata.requestTrace)};
   const rows=db.prepare(`SELECT r.trace_id,r.trial,r.session_id,t.agent_id,t.agent_hash,t.agent_version,t.environment,
     json_extract(t.metadata_json,'$.requestTrace.evaluation.topic') topic,
     json_extract(t.metadata_json,'$.requestTrace.evaluation.channel') channel,

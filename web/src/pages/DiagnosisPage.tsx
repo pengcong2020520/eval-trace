@@ -16,6 +16,9 @@ function Status({value,prefix=''}:{value:Verdict;prefix?:string}) {
   const {t}=useLang();
   return <Badge tone={value==='passed'?'good':value==='failed'?'bad':'neutral'}>{prefix}{label(value,t)}</Badge>;
 }
+const managed=(rows:Session[])=>rows.length>0&&rows.every(s=>s.planId);
+const primary=(rows:Session[])=>rate(rows,managed(rows)?'joint':'business');
+
 function Metrics({sessions,cohorts,topic,filter}:{sessions:Session[];cohorts:string[];topic:string;filter:(k:string)=>void}) {
   const {t}=useLang();
   const topics=distinct(sessions.filter(s=>s.eligible).map(s=>s.topic));
@@ -25,7 +28,7 @@ function Metrics({sessions,cohorts,topic,filter}:{sessions:Session[];cohorts:str
     const failed=eligible.filter(s=>s.business==='failed');
     const located=failed.filter(s=>findings(s).some(f=>f.kind==='business'&&!!f.spanId&&['observed','reproduced'].includes(f.level)));
     const joint=repeated(all,'joint'),consistent=repeated(eligible,'business');
-    const b=rate(eligible),l1=rate(all,'l1'),l2=rate(all,'l2');
+    const b=primary(eligible),l1=rate(all,'l1'),l2=rate(all,'l2');
     return {name,b,l1,l2,all,eligible,failed,located,joint,consistent};
   });
   const experiments=sessions.filter(s=>!topic||s.topic===topic).flatMap(s=>s.requests.flatMap(r=>r.contrasts??[]));
@@ -35,16 +38,23 @@ function Metrics({sessions,cohorts,topic,filter}:{sessions:Session[];cohorts:str
       {groups.map(({name,b,l1,l2,all,failed,located,joint,consistent})=><div key={name}>
         <div className="row wrap">
           <Badge tone={name==='candidate'?'teal':'neutral'}>{label(name,t)}</Badge>
-          <strong>{topic||t('同类型问题','In-scope questions')} · {t('答对率','Correct')}</strong>
+          <strong>{topic||t('同类型问题','In-scope questions')} · {managed(all)?t('L1 与 L2 同时通过','L1 and L2 passed'):t('答对率','Correct')}</strong>
           <span className="small quiet">{all.length} {t('场','sessions')}</span>
         </div>
         <div className={styles.score}><b>{b.percent}</b> {b.passed} / {b.total}
           {b.unknown>0&&<span>{t('其中待核验','unverified')} {b.unknown}</span>}</div>
         <div className={styles.rates}>
+          {managed(all)?<>
+            <div><span>{t('三层已评的请求','Fully measured requests')}</span>
+              <b>{all.flatMap(s=>s.requests).filter(r=>r.l3&&r.l3!=='unknown'&&r.trialResult!=='unknown').length} / {all.flatMap(s=>s.requests).length}</b></div>
+            <div><span>{t('L3 待核验场景','Pending scenarios')}</span>
+              <b>{distinct(all.filter(s=>s.requests.some(r=>r.l3==='unknown')).map(s=>s.caseId)).length}</b></div>
+          </>:<>
           <div><span>{t('问题定位到节点','Located failures')}</span><b>{located.length} / {failed.length}</b></div>
           <div><span>{consistent.total&&new Set(all.map(s=>s.repeat)).size===1
             ?t(all[0].repeat+' 次全对',all[0].repeat+'/'+all[0].repeat+' correct')
             :t('全部轮次答对','All trials correct')}</span><b>{consistent.passed} / {consistent.total}</b></div>
+          </>}
           <div><span>{t('执行异常','Execution errors')}</span><b>{all.filter(s=>s.execution==='error').length}</b></div>
         </div>
         <div className={styles.gates}>
@@ -64,13 +74,15 @@ function Metrics({sessions,cohorts,topic,filter}:{sessions:Session[];cohorts:str
     </details>}
     <details className={styles.topics}>
       <summary>{t('分题型看答对率和统计口径','Correctness by topic and metric definitions')}</summary>
+      {sessions.some(s=>s.planId)&&<p>{t('自动试验按已记录会话统计。每轮规则和本机裁判都通过，才计一次通过。结果仅供诊断，业务答对率需要独立标注。',
+        'For recorded trial sessions, every turn must pass both rules and the local judge. This diagnostic rate does not establish answer accuracy.')}</p>}
       <p>{t('每场按该题的全部业务条件判断。分母含执行失败和待核验，排除无关请求。定位仅计算有直接观测或局部复现的业务问题，不含假设和检索信号。','A session must pass all answer checks. Errors and unknowns stay in the denominator. Out-of-scope sessions are excluded. Located failures require observed or locally reproduced business evidence.')}</p>
       <p>{t('L1、L2 覆盖当前题型的全部会话。L3 按每个案例的计划轮次统计，要求同一版本每轮同时通过 L1 和 L2。全部轮次答对只看业务条件。缺轮或混用版本的组不计入这两项。结果仅供诊断。','L3 requires both gates on every scheduled trial of one revision. All trials correct counts business checks separately. Incomplete and mixed revisions are excluded from both repeat metrics. Diagnostic only.')}</p>
       {topics.map(k=><button key={k} onClick={()=>filter(k)} aria-pressed={topic===k}>
         <strong>{k}</strong>
         {cohorts.map(name=>{
-          const val=rate(sessions.filter(s=>s.cohort===name&&s.eligible&&s.topic===k));
-          return <span key={name}>{label(name,t)} {val.percent} · {val.passed}/{val.total}</span>;
+          const scoped=sessions.filter(s=>s.cohort===name&&s.eligible&&s.topic===k),val=primary(scoped);
+          return <span key={name}>{label(name,t)} {managed(scoped)&&'L1 + L2 '}{val.percent} · {val.passed}/{val.total}</span>;
         })}
       </button>)}
     </details>
@@ -82,7 +94,7 @@ function Conversation({session,cohort,active,choose}:{session?:Session;cohort:st
   return <section className={'card '+styles.thread} aria-label={label(cohort,t)}>
     <header>
       <div className="row wrap"><h3>{label(cohort,t)}</h3>
-        {session&&<Status prefix={t('业务 ','Answer ')} value={session.business}/>}</div>
+        {session&&(session.planId?<Status prefix="L1 + L2 " value={session.joint}/>:<Status prefix={t('业务 ','Answer ')} value={session.business}/>)}</div>
       {session&&<div className="tiny quiet">{session.agentVersion} {session.origin==='reconstructed'?t('历史重建','Reconstructed'):
         session.origin==='observed'?t('本轮采集','Observed'):''} · {session.requests.length}/{session.total} {t('次请求','requests')}</div>}
     </header>
@@ -92,7 +104,8 @@ function Conversation({session,cohort,active,choose}:{session?:Session;cohort:st
         <span className={styles.turnHeader}>
           <span>#{r.position} · {duration(r.elapsedMs)}</span>
           {r.execution==='error'?<Badge tone="bad">{t('执行异常','Error')}</Badge>:
-            r.business!=='unknown'||r.checks?<Status value={r.business}/>:null}
+            r.trialResult?<Status prefix="L1 + L2 " value={r.trialResult}/>:
+              r.business!=='unknown'||r.checks?<Status value={r.business}/>:null}
         </span>
         {r.trigger==='user'?<span className={styles.user}>
           <b>{t('用户','User')}</b><span>{r.input}</span></span>:
@@ -231,14 +244,14 @@ export default function DiagnosisPage() {
         <nav ref={list} className={'card '+styles.cases} aria-label={t('选择案例','Choose case')}>
           {visible.map(([key,rows])=>{
             const current=rows.filter(s=>s.cohort===cohorts[cohorts.length-1]);
-            const missed=rows.some(s=>s.business==='failed');
+            const missed=rows.some(s=>(s.planId?s.joint:s.business)==='failed');
             return <button key={key} aria-current={key===entry[0]?'true':undefined}
               onClick={()=>{
                 update({case:key,...clear});
                 if(top.current&&top.current.getBoundingClientRect().top<0)top.current.scrollIntoView({block:'start'});
               }}>
               <span><b>{key}</b> {rows[0].topic}</span>
-              <span className="tiny quiet">{rows[0].channel} {current.length>0&&<span>{label(current[0].cohort,t)} {rate(current).passed}/{current.length}</span>}
+              <span className="tiny quiet">{rows[0].channel} {current.length>0&&<span>{label(current[0].cohort,t)} {managed(current)&&'L1 + L2 '}{primary(current).passed}/{current.length}</span>}
                 {missed&&<i aria-label={t('有未通过的场次','Includes a failure')}/>}</span>
             </button>;
           })}

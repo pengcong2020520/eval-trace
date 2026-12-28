@@ -17,7 +17,7 @@ export interface Explanation {
   retrieved?:{selectionId?:string;contextId?:string;writerId?:string;provided:number|null;selected:number|null;
     cited:number|null;omitted:string[]|null;unsupported:string[]|null};
   controls:{layer:string;verdict:string;rows:{reason:string;id:string;label:string;spanId:string}[];invalid:string[]}[];
-  stability:{status:string;reported:string;repeat?:number;reason?:string;failed:number;trials:{trial:number;business:string;traceId:string}[]};
+  stability:{planId?:string;status:string;reported:string;repeat?:number;reason?:string;failed:number;trials:{trial:number;result?:string;business?:string;traceId:string}[]};
 }
 
 const names:Record<string,[string,string]>={
@@ -35,6 +35,9 @@ const names:Record<string,[string,string]>={
   not_delivered:['未确认送达','Delivery not confirmed'],
   all_passed:['每次均通过','All runs passed'],all_failed:['每次均失败','All runs failed'],
   unstable:['结果不稳定','Mixed results'],not_scheduled:['未设置重复试验','No trial plan'],
+  missing_local_judge:['缺少本机评分','Missing local ballot'],duplicate_receipt:['回执重复','Reused receipt'],
+  missing_receipt:['缺少生成回执','Missing generation receipt'],unverified_delivery:['送达未核实','Unverified delivery'],
+  incomplete_session:['会话不完整','Incomplete session'],
   partial_panel:['轮次未收齐','Incomplete trial panel'],mixed_conditions:['运行条件不一致','Mixed trial conditions'],
   judge:['裁判','Judge'],assessment:['业务检查','Assessment'],policy:['发送前检查','Policy'],select:['知识筛选','Selection']
 };
@@ -83,8 +86,8 @@ export function CauseEvidence({data:a,gates}:{data:Explanation;gates:[string,str
       <div><b>L3 · {t('重复试验','Repeated trials')}</b>
         {diagnostic('L3')}
         <p>{t('上报结论','Reported')} · {label(l3.reported,t)}</p>
-        <p>{t('本轮业务复算','Recomputed for this turn')} · {label(l3.reason||l3.status,t)} {l3.repeat&&l3.trials.length+'/'+l3.repeat}</p>
-        <div className="actions">{l3.trials.map(v=><button key={v.traceId} className={styles.signal} onClick={()=>update({id:v.traceId,issue:null,group:null})}>#{v.trial} {label(v.business,t)}</button>)}</div>
+        <p>{l3.planId?t('同轮独立试验','Independent trials'):t('本轮业务复算','Recomputed for this turn')} · {label(l3.reason||l3.status,t)} {l3.repeat&&l3.trials.length+'/'+l3.repeat}</p>
+        <div className="actions">{l3.trials.map(v=><button key={v.traceId} className={styles.signal} onClick={()=>update({id:v.traceId,issue:null,group:null})}>#{v.trial} {label(v.result??v.business??'unknown',t)}</button>)}</div>
       </div>
     </div>
   </section>;

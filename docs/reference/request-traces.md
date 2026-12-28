@@ -92,6 +92,31 @@ For an integration, get `evaluation.evidenceHash` from the trace and send `{"evi
 
 Retries return the same receipt. An existing external vote or a different profile cannot be replaced. A missing delivery, stale binding, invalid vote or changed model leaves the layer unscored. Each captured vote is diagnostic evidence only. A separate blind review and calibration are needed for claims about judge accuracy.
 
+## Run an independent trial plan
+
+Use the [trial runner](../../app/eval/trial-runner.mjs) when you can run your agent again. Configure local scoring first. From a trusted Node integration, pass your in-memory administrator session, fixed inputs and a function that opens an isolated agent session.
+
+```js
+import { localTrialApi } from './app/eval/local-trial-api.mjs';
+import { runTrialPlan } from './app/eval/trial-runner.mjs';
+
+export async function evaluate({ port, token, definition, openSession }) {
+  const api = localTrialApi({ port, token });
+  const run = await runTrialPlan({ api, definition, openSession });
+  console.log(run.planned, run.complete, run.passed);
+  return run;
+}
+```
+
+Build `definition` from your evaluation dataset. Supply `series`, `cohort`, `agent` (id, version, hash and optional environment), generation `model`, immutable `revision`, `conditions`, `repeat` and `scenarios`. Include the prompt, index and decoding configuration fingerprints in `conditions`. Each scenario has a unique `caseId`, a `topic`, ordered string `inputs` and optional `initialHistory` of user and assistant messages. The runner accepts 2–100 repeats and up to 100 turns per scenario within the [investigation limit](../../app/eval/defaults.json).
+
+1. The runner registers input fingerprints with `POST /api/v1/trial-plans`. The server reserves a session and a different seed for every trial before any agent call. Changed conditions require a fresh cohort.
+2. `openSession({sessionId, seed})` returns an adapter with `turn` and optional `close`. Apply the seed in the actual generator. Each `turn({input, history, position, previous, sessionId, seed})` returns one recorder document. Use the supplied history and previous link. Only earlier delivered answers in that session enter the history. Keep private agent state isolated by session ID.
+3. Link `delivery.input.assemblyId` to the assembly and `assemble.input.generationId` to the writer. Record the writer's `model` and its observed `attributes.modelRevision`, `attributes.seed` and unique provider `attributes.receipt`. Preserve failed requests with their actual status. The runner adds the trial metadata, seals the trace and requests a local ballot for each delivered answer.
+4. Inspect **Traces → L3** to compare the same position across sessions. Follow an answer link to see its L1 checks and L2 quotes. A complete negative counts as measured. Mixed outcomes or consistent failures fail L3. Missing calls, missing ballots, repeated receipts and inconsistent conditions leave L3 unverified.
+
+Use one worker per plan. Restart with the identical definition to read sealed turns and continue missing work. If the adapter keeps additional state, restore it by session and predecessor. Generation receipts are supplied by the adapter. The server verifies their links and uniqueness and captures the judge calls itself. The diagnostic pass rate is separate from independent answer labels and release authorization. For a working protocol test, run `node --test tests/trial-runner.test.mjs`. It uses a local test double.
+
 ## Score recorded conversations
 
 Run `node scripts/assess-conversations.mjs profile.json < batch.json` to audit recorded responses offline. Keep the profile under operator control. It sets the topics, rule checks, scoring dimensions, scale, reviewer count and trial plan. The [example profile](../../examples/consultation/evaluation.json) shows how to give a failed prerequisite a specific meaning.

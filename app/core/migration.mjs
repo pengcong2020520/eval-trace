@@ -54,7 +54,7 @@ export function migrate(db, redactor) {
     const latest = db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version;
     if (latest > 2) throw new Error('Unsupported newer database version');
     if (latest === 2) {
-      if (!hasTable(db,'trace_requests')) transaction(db,()=>installRequests(db));
+      if (!hasTable(db,'trace_requests')||!hasTable(db,'trial_executions')) transaction(db,()=>installRequests(db));
       // The first writer may have been an offline CLI without the runtime tables.
       if (hasTable(db,'triage') && !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='pin_triage_trace_id_INSERT'").get()) {
         transaction(db,()=>installPinning(db));
