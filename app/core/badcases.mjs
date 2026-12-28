@@ -3,6 +3,7 @@ import { plannedRepeat } from '../eval/stability.mjs';
 import { randomUUID } from 'node:crypto';
 import { decode, hash, json, paging, reject } from './contracts.mjs';
 import { transaction } from './sql.mjs';
+import {citationCause,citationReport} from './retrieval-evidence.mjs';
 import { inspectCase, message } from './badcase-analysis.mjs';
 import {initIterations} from './iterations.mjs';
 import {initRepairs,autoRepair,repairEngine} from './repair-runner.mjs';
@@ -62,6 +63,7 @@ export function initializeCases(db,rate) {
     const missing=db.prepare(`SELECT r.trace_id FROM trace_requests r LEFT JOIN badcase_index b USING(trace_id)
       WHERE b.trace_id IS NULL ORDER BY r.rowid`).all();
     for(const row of missing) observeCases(db,[row.trace_id],rate);
+    reconcileCitations(db,rate);
     const legacy=db.prepare("SELECT trace_id FROM badcase_index WHERE json_type(report_json,'$.independent') IS NULL").all();
     for(const {trace_id:id} of legacy)refreshCase(db,id,rate);
     const pending=db.prepare(`SELECT b.trace_id FROM badcase_index b LEFT JOIN study_inputs i USING(trace_id)
@@ -133,15 +135,18 @@ export function queueCase(db,id,priority) {
   if(history.incomplete||!history.inputs.length||(!reply.trim()&&receipt?.status!=='stopped'))return null;
   const material=snapshot({messages:history.messages,reply,silent:!reply.trim(),followup:[],
     truncated:false,environment:t.environment});
-  const queueId='case:'+hash(id);
+  const standard='case:'+hash(id);
+  // An archived automatic candidate remains a historical record. A new,
+  // explicit request for review must get a fresh identity.
+  const queueId=db.prepare('SELECT 1 FROM review_queue WHERE id=?').get(standard)?randomUUID():standard;
   db.prepare(`INSERT INTO review_queue(id,trace_id,priority,material_json,created_by,created_ms)
     VALUES(?,?,?,?,?,?)`).run(queueId,id,priority,json(material),'system',Date.now());
   return queueId;
 }
 
-function assess(db,t,history,rate) {
-  const result=inspectCase(t,history,rate), scores=screen(db,t);
-  applyChecks(result,scores,coverageTarget(db,t.traceId)===t.traceId);
+function assess(db,t,history,rate,prior) {
+  const result=inspectCase(t,history,rate), scores=prior?.independent??screen(db,t);
+  applyChecks(result,scores,prior?.coverageGap??(coverageTarget(db,t.traceId)===t.traceId));
   flagPanel(db,t.traceId,result);
   const rank=defaults.triage.priority;
   if(result.report.panel?.status==='flagged')result.priority=Math.max(result.priority,rank.failure);
@@ -152,17 +157,66 @@ function assess(db,t,history,rate) {
   return result;
 }
 
-function refreshCase(db,id,rate) {
+// Only the derived index used the old ID decoder. Repair it in the startup
+// transaction, without changing the sealed evidence or requesting new reviews
+// from a model. Keep user-managed queues, work in progress and review history.
+function reconcileCitations(db,rate) {
+  const stale=db.prepare(`SELECT b.trace_id FROM badcase_index b
+    WHERE json_type(report_json,'$.retrieval')='object'
+      AND json_extract(report_json,'$.retrieval.version') IS NULL`).all();
+  const load=db.prepare('SELECT * FROM badcase_index WHERE trace_id=?');
+  const steps=db.prepare('SELECT * FROM spans WHERE trace_id=? ORDER BY rowid');
+  const save=db.prepare('UPDATE badcase_index SET report_json=? WHERE trace_id=?');
+  const managed=db.prepare(`SELECT 1 FROM badcase_index b WHERE b.trace_id=? AND (
+    b.active_json IS NOT NULL OR b.regression_id IS NOT NULL OR b.state NOT IN ('pending','investigate')
+    OR EXISTS(SELECT 1 FROM review_decisions WHERE queue_id=b.queue_id)
+    OR EXISTS(SELECT 1 FROM badcase_runs WHERE candidate_id=b.trace_id OR source_id=b.trace_id)
+    OR EXISTS(SELECT 1 FROM iteration_events WHERE trace_id=b.trace_id)
+    OR EXISTS(SELECT 1 FROM issue_split WHERE trace_id=b.trace_id)
+    OR EXISTS(SELECT 1 FROM issue_alias WHERE origin=b.group_key OR target=b.group_key)
+    OR EXISTS(SELECT 1 FROM issue_events WHERE issue_id=b.group_key)
+    OR (b.queue_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM review_queue q WHERE q.id=b.queue_id
+      AND q.trace_id=b.trace_id AND q.created_by='system' AND q.kind='single' AND q.status='pending')))`);
+  for(const {trace_id:id} of stale) {
+    const {report,queueId}=decode(load.get(id));
+    const old=report.flags.includes('citation_gap');
+    const r=citationReport(steps.all(id).map(decode));
+    report.retrieval=r;
+    const gap=!!r?.missing?.length;
+    if(old!==gap&&(!queueId||queueId==='case:'+hash(id))&&!managed.get(id)) {
+      refreshCase(db,id,rate,true);
+      continue;
+    }
+    if(old&&gap) {
+      report.causes=report.causes.map(c=>c.code==='citation_gap'?citationCause(r):c);
+    } else if(old) {
+      report.flags=report.flags.filter(f=>f!=='citation_gap');
+      report.causes=report.causes.filter(c=>c.code!=='citation_gap');
+    } else if(gap) {
+      report.flags.push('citation_gap');
+      report.causes.push(citationCause(r));
+    }
+    save.run(json(report),id);
+  }
+}
+
+function refreshCase(db,id,rate,repairCitations=false) {
   const t=decode(db.prepare(`SELECT t.*,b.queue_id,b.tier,b.report_json FROM traces t
     JOIN badcase_index b USING(trace_id) WHERE trace_id=?`).get(id));
   if(!t)return;
   t.spans=db.prepare('SELECT * FROM spans WHERE trace_id=? ORDER BY rowid').all(id).map(decode);
-  const result=assess(db,t,conversation(db,t),rate);
+  const result=assess(db,t,conversation(db,t),rate,repairCitations?t.report:null);
   if(t.report.flags.includes('recurrence')) {
     result.report.flags.push('recurrence');
     result.tier='anomaly';result.priority=defaults.triage.priority.recurrence;
   }
-  if(t.queueId&&t.tier==='anomaly')result.tier='anomaly';
+  if(repairCitations&&t.queueId&&t.report.flags.includes('citation_gap')&&
+    ['clear','coverage'].includes(result.tier)) {
+    db.prepare("UPDATE review_queue SET status='archived' WHERE id=?").run(t.queueId);
+    db.prepare("UPDATE badcase_index SET queue_id=NULL,state='investigate' WHERE trace_id=?").run(id);
+    t.queueId=null;
+  }
+  if(t.queueId&&t.tier==='anomaly'&&!repairCitations)result.tier='anomaly';
   const {tier,group,priority,report,assertions}=result;
   const queue=t.queueId??(['sample','anomaly'].includes(tier)?queueCase(db,id,priority):null);
   if(queue)db.prepare('UPDATE review_queue SET priority=max(priority,?) WHERE id=?').run(priority,queue);

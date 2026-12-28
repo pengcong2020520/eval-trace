@@ -18,7 +18,7 @@ export interface Case extends Row {
   active:Record<string,string[]>|null;
   evidence?:{note:string;correction:string;failureId:string;datasetId:string};
   report:{panel?:{status:string;rows:{name:string;scores:number[];minimum:number;status:string;blocking:boolean}[];evidence:{quote:string}[]};coverageGap?:boolean;independent?:{id:string;label:string;source:string;phrase?:string;passed:boolean;quotes?:string[]}[];business:string;impact:string;gate:[string,string][];causes:Cause[];sample?:{rate:number};
-    retrieval?:{selected:number;provided:number;cited:number;missing:string[];spanId:string};
+    retrieval?:{selected:number|null;provided:number|null;cited:number|null;missing:string[]|null;spanId:string};
     proposal?:{spanId:string;operator:string;from:number;to:number;before:{text:string};after:{text:string};preview?:{text:string;total:number;before:number;after:number;regressions:string[]}}};
   attempts:{candidateId:string;revision:string;trial:number|null;cohort:string;latest:boolean;version:string;status:string;reason:string;reply:string}[];
 }

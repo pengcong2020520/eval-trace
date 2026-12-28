@@ -68,8 +68,9 @@ function Investigation({data:c,refresh}:{data:Case;refresh:()=>void}) {
       <div className="actions">{c.flags.map(k=><Badge key={k}>{k==='L1'||k==='L2'?k+t(' 未通过',' failed'):display(k)}</Badge>)}</div>
       <CheckResults trace={c}/>
       {retrieval&&<button className={styles.knowledge} onClick={()=>open(retrieval.spanId)}>
-        {t('知识检索','Retrieval')}　{t('选中片段','Selected')} {retrieval.selected}　{t('上下文资料','Supplied')} {retrieval.provided}　{t('生成引用','Citations')} {retrieval.cited}
-        {!!retrieval.missing.length&&<span className="danger">　{t('待核对','Check')} {retrieval.missing.join(' · ')}</span>}</button>}
+        {t('知识检索','Retrieval')}　{t('选中片段','Selected')} {retrieval.selected??'—'}　{t('上下文资料','Supplied')} {retrieval.provided??'—'}　{t('生成引用','Citations')} {retrieval.cited??'—'}
+        {retrieval.missing==null&&<span>　{t('资料标识无法核对','Source IDs could not be checked')}</span>}
+        {!!retrieval.missing?.length&&<span className="danger">　{t('待核对','Check')} {retrieval.missing.join(' · ')}</span>}</button>}
       {causes.map((a,i)=><div key={i} className={styles.finding}>
         <div className="actions"><Badge tone={a.level==='reproduced'?'teal':a.level==='hypothesis'?'warn':'neutral'}>{display(a.level)}</Badge>
           <strong>{display(a.code)}</strong>{a.label&&<span className="quiet">{a.label}</span>}

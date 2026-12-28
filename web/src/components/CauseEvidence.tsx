@@ -15,7 +15,7 @@ export interface Explanation {
   targets:{id:string;spanId:string;label:string;linked:string[];unbound:boolean}[];
   missing:{stage:string;spanId:string;field:string}[];
   retrieved?:{selectionId?:string;contextId?:string;writerId?:string;provided:number|null;selected:number|null;
-    cited:number;omitted:string[]|null;unsupported:string[]|null};
+    cited:number|null;omitted:string[]|null;unsupported:string[]|null};
   controls:{layer:string;verdict:string;rows:{reason:string;id:string;label:string;spanId:string}[];invalid:string[]}[];
   stability:{status:string;reported:string;repeat?:number;reason?:string;failed:number;trials:{trial:number;business:string;traceId:string}[]};
 }

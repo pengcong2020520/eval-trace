@@ -4,9 +4,9 @@ import { comparisonProof } from './regression-evidence.mjs';
 import { diagnoseRequest } from './trace-diagnosis.mjs';
 import { replaySpan } from './trace-replay.mjs';
 import { hash, json } from './contracts.mjs';
+import {citationCause,citationReport,message} from './retrieval-evidence.mjs';
 
-export const message = x => typeof x === 'string' ? x :
-  [x?.text,x?.content,x?.answer,x?.reply,x?.prompt].find(v=>typeof v==='string') ?? '';
+export {message};
 const safe = s => !!s && !s.truncated && s.status!=='ERROR';
 const includes = (s,v) => message(s).includes(v);
 const list = x => Array.isArray(x)?x:[];
@@ -99,19 +99,10 @@ export function inspectCase(trace,history,policy) {
   const unclear=analysis.checks.filter(c=>c.passed===null);
   const request=trace.metadata.requestTrace, ev=request?.evaluation;
   const flags=new Set(),causes=[];
-  const selected=steps.findLast(n=>stage(n)==='select'&&safe(n));
-  const context=steps.findLast(n=>stage(n)==='context'&&safe(n));
-  const writer=steps.findLast(n=>stage(n)==='generate'&&safe(n));
-  const citations=list(writer?.output?.citations).filter(id=>typeof id==='string');
-  const evidence=list(context?.output?.evidence).map(e=>e?.id).filter(id=>typeof id==='string');
-  const missing=citations.filter(id=>!evidence.includes(id));
-  const retrieval=context&&Array.isArray(context.output?.evidence)?{
-    selected:list(selected?.output?.ids).length,provided:evidence.length,cited:citations.length,
-    spanId:context.spanId,missing:missing.slice(0,8),
-  }:null;
-  if(retrieval&&missing.length&&writer?.input?.context===context.spanId){
+  const retrieval=citationReport(trace.spans);
+  if(retrieval?.missing?.length){
     flags.add('citation_gap');
-    causes.push({code:'citation_gap',level:'observed',spanId:writer.spanId,refs:[context.spanId,writer.spanId]});
+    causes.push(citationCause(retrieval));
   }
   const blocked=analysis.impact==='withheld';
   const error=analysis.execution==='error'||trace.status==='error';
