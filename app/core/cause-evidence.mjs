@@ -2,56 +2,16 @@ import {knowledgeLink,quoteSources,reproducedFinding,contextSignal} from './path
 import {decode,json} from './contracts.mjs';
 import {completeTrials,plannedRepeat} from '../eval/stability.mjs';
 import {diagnoseRequest} from './trace-diagnosis.mjs';
-import {message} from './badcase-analysis.mjs';
+import {evidencePath,message,retrieval} from './retrieval-evidence.mjs';
 import {completeSession} from './regression-evidence.mjs';
+import {stageOf as stage,usable} from '../observability/lineage.mjs';
+
+export {evidencePath};
 
 const array=x=>Array.isArray(x)?x:[];
-const stage=s=>s?.attributes?.stage;
-const usable=s=>!!s&&s.status!=='ERROR'&&!s.truncated;
 const visible=s=>typeof s==='string'&&s.trim()&&!s.includes('[REDACTED]');
-const ids=x=>[...new Set(array(x).map(v=>v?.id??v).filter(visible))];
 const yes=x=>['pass','passed'].includes(x);
 const no=x=>['fail','failed','blocked'].includes(x);
-
-// A parent-child edge alone does not show which retry produced the delivered
-// text. Walk explicit data references backwards from that text.
-export function evidencePath(spans) {
-  const steps=spans.filter(s=>s.parentSpanId).sort((a,b)=>a.attributes.sequence-b.attributes.sequence);
-  const last=k=>steps.findLast(s=>stage(s)===k);
-  const missing=[];
-  const link=(downstream,key,kind)=>{
-    if(!downstream)return;
-    const value=downstream.input?.[key];
-    const ref=steps.find(s=>s.spanId===value&&stage(s)===kind&&usable(s)&&
-      s.attributes.sequence<downstream.attributes.sequence);
-    if(!ref&&(value!=null||last(kind)))missing.push({stage:kind,spanId:downstream.spanId,field:key});
-    return ref;
-  };
-  const delivery=last('delivery'),sent=usable(delivery)&&delivery.output?.status==='sent'&&visible(message(delivery.output));
-  const assemblies=steps.filter(s=>stage(s)==='assemble'&&s.attributes.sequence<delivery?.attributes.sequence);
-  const candidates=assemblies.filter(n=>usable(n)&&message(n.output)===message(delivery.output));
-  const assembly=delivery?.input?.assemblyId!=null?link(delivery,'assemblyId','assemble'):
-    candidates.length===1?candidates[0]:assemblies.length===1?assemblies[0]:undefined;
-  if(candidates.length>1&&delivery.input?.assemblyId==null)
-    missing.push({stage:'assemble',spanId:delivery.spanId,field:'assemblyId'});
-  const delivered=!!(sent&&usable(assembly)&&message(assembly.output)===message(delivery.output));
-  if(sent&&!delivered)missing.push({stage:'assemble',spanId:delivery.spanId,field:'delivered_text'});
-  const writer=link(assembly,'generationId','generate'),record=link(assembly,'recordId','record');
-  const context=link(writer,'context','context');
-  const selection=link(context,'selectionId','select');
-  return {steps,delivery,assembly,writer,record,context,selection,delivered,missing};
-}
-
-function retrieval(path) {
-  const {selection,context,writer}=path;
-  if(!context&&!writer)return null;
-  const selected=ids(selection?.output?.ids),provided=ids(context?.output?.evidence),cited=ids(writer?.output?.citations);
-  const canCompare=Array.isArray(context?.output?.evidence);
-  return {selectionId:selection?.spanId,contextId:context?.spanId,writerId:writer?.spanId,
-    selected:selection?selected.length:null,provided:canCompare?provided.length:null,cited:cited.length,
-    omitted:selection&&canCompare?selected.filter(id=>!provided.includes(id)).slice(0,40):null,
-    unsupported:canCompare?cited.filter(id=>!provided.includes(id)).slice(0,40):null};
-}
 
 function gateReview(gates,layer,checks,ratings,impact) {
   const matches=gates.filter(g=>g?.layer===layer),gate=matches[0];
