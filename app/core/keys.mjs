@@ -18,7 +18,8 @@ export function traceConfig(env) {
 }
 
 function requiredScope(route) {
-  if (route === 'POST /v1/traces' || route === 'POST /api/v1/traces') return 'traces:write';
+  if (route === 'POST /v1/traces' || route === 'POST /api/v1/traces' ||
+      /^POST \/api\/v1\/traces\/[^/]+\/evaluation$/.test(route)) return 'traces:write';
   if (route === 'GET /api/v1/diagnostics' || /^POST \/api\/v1\/traces\/[^/]+\/replay$/.test(route)) return 'read';
   if (route === 'POST /api/v1/experiments') return 'experiments:write';
   if (/^GET \/api\/v1\/(?:traces|experiments|datasets)(?:\/|$)/.test(route)) return 'read';

@@ -7,6 +7,8 @@ import { inspectCase, message } from './badcase-analysis.mjs';
 import {initIterations} from './iterations.mjs';
 import {initRepairs,autoRepair,repairEngine} from './repair-runner.mjs';
 import {initStudies,autoStudy,studies} from './cause-studies.mjs';
+import {installReceipts} from './evaluation-receipts.mjs';
+import {requestEvaluation} from './request-gates.mjs';
 import {explainTrace,stabilityEvidence} from './cause-evidence.mjs';
 import {flagPanel} from './panel-replay.mjs';
 import {initIssues,issueFilter,issueKey} from './issues.mjs';
@@ -51,6 +53,7 @@ export function initializeCases(db,rate) {
       UPDATE badcase_index SET state='inconclusive' WHERE state='verified' AND
         trace_id IN (SELECT source_id FROM badcase_runs WHERE candidate_id=old.trace_id);
     END;`);
+    installReceipts(db);
     initChecks(db);
     initStudies(db);
     initRepairs(db);
@@ -292,6 +295,11 @@ function detail(db,id,user) {
     outputEffects:replay.rechecks.filter(r=>r.projection).map(r=>({id:r.id,spanId:r.projection.writerId,
       assemblyId:r.projection.assemblyId,status:r.projection.check.status,fixed:r.projection.check.fixed,
       sameText:r.projection.sameText,semantic:r.projection.sameText?r.status:null,admission:'diagnostic_only'}))};
+  // The stored gate tuples remain the producer's original claims. Project
+  // late evidence only into the detail response, never into triage inputs.
+  row.report.evaluation=requestEvaluation(db,t,{stability:diagnosis.stability,report:row.report});
+  row.report.producerGate=row.report.gate;
+  row.report.gate=row.report.evaluation.gates.map(g=>[g.layer,g.status]);
   const reviewable=!!row.queueId&&['pending','second_review'].includes(row.state)&&!db.prepare(`SELECT 1
     FROM review_decisions WHERE queue_id=? AND status='confirmed' AND (reviewer_id=? OR updated_ms>?)`)
     .get(row.queueId,user.id,Date.now()-5000);

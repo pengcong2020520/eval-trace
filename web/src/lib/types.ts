@@ -26,7 +26,16 @@ export interface Span {
   inputTokens:number|null;outputTokens:number|null;input:unknown;output:unknown;attributes:Record<string,unknown>;
   links:{traceId?:string;spanId?:string}[];costAmount:number|null;costCurrency:string|null;
 }
+export interface Receipt {
+  evaluator:string; rubric:string; receiptId:string; scope:'request'|'session'; turns:number;
+  focusTraceId:string; status:string; max:number; quote?:string;
+  checks:{id:string;applicable?:boolean;score?:number;threshold?:number;passed?:boolean}[];
+}
+export interface RequestEvaluation {
+  complete:boolean; gates:Record<string,unknown>[]; session:Receipt|null;
+}
 export interface Trace extends TraceRow {
+  evaluation?:RequestEvaluation;
   analysis?:Analysis; related?:Related;
   input:unknown;output:unknown;metadata:Record<string,unknown>;endMs:number|null;queueWaitMs:number|null;
   scores:Score[]; spans:Span[]; datasets:{id:string;slug:string;name:string}[];

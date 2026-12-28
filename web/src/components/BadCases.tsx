@@ -5,7 +5,7 @@ import { useToast } from '../lib/context';
 import { useAbortableFetch } from '../lib/hooks';
 import { useLang } from '../lib/i18n';
 import { go, useQueryState } from '../lib/router';
-import { advice, name, states, type Case, type List } from '../lib/badcases';
+import { advice, gateLabel, name, states, type Case, type List } from '../lib/badcases';
 import { Badge, Busy, Pager, Problem } from './Shared';
 import {RepairPanel} from './RepairPanel';
 import {CauseStudies} from './CauseStudies';
@@ -47,7 +47,8 @@ function Investigation({data:c,refresh}:{data:Case;refresh:()=>void}) {
       <div className="actions">
         <Badge tone="info">{display(c.state)}</Badge>
         <Badge>{display(impact)}</Badge>
-        {c.report.gate.map(([g,s],i)=><Badge key={i} tone={s==='passed'?'good':s==='failed'?'bad':'warn'}>{g} · {display(s)}</Badge>)}
+        <span className="quiet tiny">{t('诊断门禁','Diagnostic gates')}</span>
+        {c.report.gate.map(([g,s],i)=><Badge key={i} tone={s==='passed'?'good':s==='failed'?'bad':'warn'}>{g} · {gateLabel(s,t)}</Badge>)}
         <Badge tone={c.report.business==='failed'?'bad':'neutral'}>{t('业务','Business')} · {display(c.report.business)}</Badge>
         {sample&&<Badge>{display('sample')} · {sample.rate*100}%</Badge>}
       </div>
@@ -56,7 +57,7 @@ function Investigation({data:c,refresh}:{data:Case;refresh:()=>void}) {
       <div className={styles.answer}><b>{impact==='sent'?'AI':t('输出记录','Output')}</b>
         <span>{c.output||display(impact)}</span></div>
     </section>
-    <CauseEvidence data={c.diagnosis}/>
+    <CauseEvidence data={c.diagnosis} gates={c.report.gate}/>
     <RepairPanel trace={c} refresh={refresh}/>
     <IterationPanel trace={c} refresh={refresh}/>
     <CauseStudies key={JSON.stringify([c.traceId,c.state,c.report.independent,c.active])} trace={c}/>

@@ -2,7 +2,9 @@ import { createRedactor } from '../observability/redaction.mjs';
 import { investigation, relatedRequests, runtimeRequests } from './request-store.mjs';
 import { replaySpan } from './trace-replay.mjs';
 import { diagnoseRequest } from './trace-diagnosis.mjs';
-import { reject } from './contracts.mjs';
+import { reject, requireValue, isObject } from './contracts.mjs';
+import { recordEvaluation,requestBindings } from './evaluation-receipts.mjs';
+import { requestEvaluation } from './request-gates.mjs';
 import { manageKeys, principal, traceConfig } from './keys.mjs';
 import { migrate } from './migration.mjs';
 import { trackGateJobs } from './legacy.mjs';
@@ -73,11 +75,29 @@ export function createCore({ db, triagePolicy=defaults.triage, authenticate, bod
           ownerId:user.id, source:otlp ? 'otlp' : 'http', provenance:'external-agent',
         });
         observeCases(db,saved.traceIds,triagePolicy);
+        if (!otlp) {
+          const requests=requestBindings(db,saved.traceIds);
+          if (requests.length) saved.requests=requests;
+        }
         return saved;
       });
       return otlp ? {} : receipt;
     }
     if (route === 'GET /api/v1/diagnostics') return investigation(db,user,url.searchParams);
+    const assessment = /^POST \/api\/v1\/traces\/([\w:.@-]+)\/evaluation$/.exec(route);
+    if (assessment) {
+      if (!['admin','key'].includes(user.role)) reject(403,'ADMIN_REQUIRED');
+      const input=redactor.object(await read());
+      requireValue(isObject(input),'INVALID_EVALUATION_RECEIPT');
+      return transaction(db,()=>{
+        const t=traceDetail(db,user,assessment[1]);
+        if (user.role==='key'&&t.ownerId!==user.id) reject(404,'TRACE_NOT_FOUND');
+        if (!t.metadata.requestTrace) reject(409,'SEALED_REQUEST_REQUIRED');
+        const result=recordEvaluation(db,t,input);
+        if (!result.duplicate) platform.audit(user.id,'evaluation_received',result);
+        return result;
+      });
+    }
     const replay = /^POST \/api\/v1\/traces\/([\w:.@-]+)\/replay$/.exec(route);
     if (replay) {
       const input = await read();
@@ -102,6 +122,7 @@ export function createCore({ db, triagePolicy=defaults.triage, authenticate, bod
       if (trace.metadata.requestTrace) {
         trace.analysis = diagnoseRequest(trace.spans,trace.metadata);
         trace.related = relatedRequests(db,trace);
+        trace.evaluation = requestEvaluation(db,trace,{analysis:trace.analysis});
       } else if (trace.source==='runtime') {
         trace.related = runtimeRequests(db,trace);
         trace.analysis = diagnoseRequest(trace.spans,trace.metadata);
