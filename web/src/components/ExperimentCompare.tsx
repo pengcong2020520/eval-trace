@@ -1,6 +1,7 @@
 import { ArrowLeftRight, ChevronRight } from 'lucide-react';
 import type { Comparison, Experiment, Runs } from '../lib/experiments';
 import { useAbortableFetch } from '../lib/hooks';
+import { message } from '../lib/api';
 import { dateTime, duration, number, shortId, useLang } from '../lib/i18n';
 import { useQueryState } from '../lib/router';
 import { EvidenceBadge } from './Identity';
@@ -9,11 +10,13 @@ import { bucketNames, CaseStatus, Metrics, Outcome } from './ExperimentMetrics';
 import ComparisonDrawer from './ComparisonDrawer';
 import styles from '../pages/Experiments.module.css';
 
-function label(run:Experiment){
-  return run.name+' · '+(run.agentVersion||shortId(run.id))+' · '+dateTime(run.createdMs);
-}
 export default function ExperimentCompare({runs,create,importReport}:{runs:Runs;create:()=>void;importReport:()=>void}){
   const {t}=useLang(),{get,update}=useQueryState();
+  function label(run:Experiment) {
+    const version=run.agentVersion==='baseline'?t('基线','baseline'):run.agentVersion==='candidate'?
+      t('候选','candidate'):run.agentVersion;
+    return [run.name,version,dateTime(run.createdMs)].filter(Boolean).join(' · ');
+  }
   const completed=runs.items.filter(i=>i.status==='completed');
   const first=completed[0],lastGroup=first?.config.groupId;
   const left=lastGroup&&completed.find(m=>m.config.groupId===lastGroup&&m.config.arm==='baseline');
@@ -27,8 +30,7 @@ export default function ExperimentCompare({runs,create,importReport}:{runs:Runs;
   const issues:Record<string,string>={
     DATASET_CHANGED:t('评测集有改动。','Dataset changed.'),REPEAT_COUNT_CHANGED:t('两版采样次数不同。','Repeat counts differ.'),
     PROVENANCE_MISMATCH:t('证据来源不同。','Evidence sources differ.'),
-    UNPAIRED_ITEMS_EXCLUDED:t('输入不一致或缺少对照的用例已排除在配对统计外。','Unpaired or changed inputs are excluded from paired statistics.'),
-    INPUT_UNVERIFIED:t('部分用例只能按标识匹配，未核实输入内容。','Some pairs rely on case keys without verified inputs.'),
+    UNPAIRED_ITEMS_EXCLUDED:message('UNPAIRED_ITEMS_EXCLUDED',t),
   };
   const names=bucketNames(t);
   const entries=['all','regressed','fixed','stillFailing','highVariance','disagreement',
@@ -72,9 +74,9 @@ export default function ExperimentCompare({runs,create,importReport}:{runs:Runs;
         <EvidenceBadge source={data.baseline.provenance}/>→<EvidenceBadge source={data.candidate.provenance}/>
         <EvidenceBadge source={data.admission}/>
         <span>{t('配对用例','Paired cases')} {number(data.statistics.binary.pairs)} / {number(data.buckets.all)}</span>
-        <span>{t('指标卡展示两版全量结果，统计检验仅使用配对数据。','Cards show all results. Statistical tests use paired data.')}</span>
+        <span>{t('指标和检验只使用有效配对。','Metrics and tests use eligible pairs only.')}</span>
       </div>
-      {data.warnings.length>0&&<div className={styles.warning}>{data.warnings.map(code=><span key={code}>{issues[code]||code}</span>)}</div>}
+      {data.warnings.length>0&&<div className={styles.warning}>{data.warnings.filter(code=>issues[code]).map(code=><span key={code}>{issues[code]}</span>)}</div>}
       <Metrics data={data}/>
       <section className={'card '+styles.matrix}>
         <div className={styles.buckets}>
@@ -89,7 +91,8 @@ export default function ExperimentCompare({runs,create,importReport}:{runs:Runs;
               <td><button className="link break">{c.after?.title||c.before?.title||c.id}</button>
                 <div className="small quiet break">{c.id}</div></td>
               <td><div className="row wrap"><Outcome bucket={c.bucket}/>{c.highVariance&&<Badge tone="purple">{names.highVariance}</Badge>}
-                {c.disagreement&&<Badge tone="warn">{names.disagreement}</Badge>}</div></td>
+                {c.disagreement&&<Badge tone="warn">{names.disagreement}</Badge>}</div>
+                {c.bucket==='unknown'&&c.reasons?.length>0&&<div className="small quiet">{message(c.reasons[0],t)}</div>}</td>
               <td><CaseStatus item={c.before}/></td><td><CaseStatus item={c.after}/></td>
               <td>{duration(c.before?.elapsedMs)} → {duration(c.after?.elapsedMs)}</td><td><ChevronRight size={15}/></td>
             </tr>)}

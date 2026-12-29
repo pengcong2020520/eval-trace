@@ -19,6 +19,8 @@ import { validateCalibrationArtifact, validateRubric } from '../eval/calibration
 import { validateRevisionList, validateRetentionList } from '../eval/revise-simulator.mjs';
 import { digest, fail, finite, nonempty } from '../eval/validation.mjs';
 import { parseJsonOrJsonlText } from './eval-calibrate.mjs';
+import { rejectConsoleSnapshot } from './console-snapshot.mjs';
+import { requireCandidateRule } from '../eval/dataset.mjs';
 
 const DEFAULT_DATASET_FILE = fileURLToPath(new URL('../eval/golden-dataset/core-l1.json', import.meta.url));
 
@@ -54,14 +56,16 @@ function resolveJudgeEnv(env = process.env) {
   return { baseUrl, apiKey, model, modelRevision, revisionPolicy };
 }
 
-function normalizeDatasetRows(rows, allowExample) {
+function normalizeDatasetRows(rows, allowExample, live) {
   if (!Array.isArray(rows) || !rows.length) fail('EVAL_DATASET_EMPTY', 'Dataset must contain at least one case');
+  rejectConsoleSnapshot(rows);
   const seenIds = new Set();
   return rows.map((row, index) => {
     nonempty(row?.id, `dataset[${index}].id`, 100);
     if (seenIds.has(row.id)) fail('EVAL_DATASET_DUPLICATE_ID', `Duplicate case id: ${row.id}`);
     seenIds.add(row.id);
 
+    const candidate = requireCandidateRule(row, {live});
     const prompt = row.input?.text ?? row.prompt;
     nonempty(prompt, `dataset[${index}].prompt`);
     const revision = row.input?.revision ?? row.revision ?? '';
@@ -79,6 +83,7 @@ function normalizeDatasetRows(rows, allowExample) {
     }
 
     const normalized = {
+      ...candidate,
       id: row.id,
       ...(typeof row.title === 'string' && row.title.trim() ? { title: row.title.trim() } : {}),
       prompt,
@@ -288,6 +293,7 @@ async function evaluateVariant({
             : null;
 
         caseResults.push({
+          ...(scenario.source==='crewos-candidate'?{source:scenario.source,metadata:scenario.metadata}:{}),
           id: scenario.id,
           ...(scenario.title ? { title: scenario.title } : {}),
           prompt: scenario.prompt,
@@ -418,18 +424,12 @@ async function computeOptionalCalibratedL2({
   baseline,
   candidate,
   dataset,
-  calibrationFile,
+  calibration,
   env = process.env,
   fetchImpl = globalThis.fetch,
 }) {
-  if (!calibrationFile) {
+  if (calibration === undefined) {
     return { available: false, reasonCodes: ['CALIBRATION_NOT_SUPPLIED'] };
-  }
-  let calibration;
-  try {
-    calibration = JSON.parse(await readFile(calibrationFile, 'utf8'));
-  } catch {
-    fail('EVAL_CALIBRATION_READ_FAILED', `Cannot read calibration file: ${calibrationFile}`);
   }
   finite(calibration?.tpr, 'calibration.tpr', { min: 0.9, max: 1 });
   finite(calibration?.tnr, 'calibration.tnr', { min: 0.9, max: 1 });
@@ -495,21 +495,16 @@ async function computeOptionalCalibratedL2({
     });
   }
 
+  // Calibration estimates judge error. It supplies no votes for these outputs.
   return {
-    available: true,
-    source: 'fixture-calibrated-projection',
+    available: false,
+    reasonCodes: [calibration.source === 'live-model' ? 'JUDGE_NOT_CONFIGURED' : 'LIVE_CALIBRATION_REQUIRED'],
     calibrationSha256: calibration.artifactSha256 || null,
     rubricId: calibration.rubric?.id || null,
     tpr: calibration.tpr,
     tnr: calibration.tnr,
-    baseline: {
-      observedRate: baseline.l1PassRate,
-      correctedRate: roganGladen(baseline.l1PassRate, calibration.tpr, calibration.tnr),
-    },
-    candidate: {
-      observedRate: candidate.l1PassRate,
-      correctedRate: roganGladen(candidate.l1PassRate, calibration.tpr, calibration.tnr),
-    },
+    baseline: { observedRate: null, correctedRate: null },
+    candidate: { observedRate: null, correctedRate: null },
   };
 }
 
@@ -517,7 +512,7 @@ function buildParetoSummary(baseline, candidate, l2, calibration = null) {
   const sameName = baseline.variant === candidate.variant;
   const entries = [baseline, candidate].map((item) => {
     const id = sameName ? `${item.variant} (${item.role})` : item.variant;
-    const accuracy = l2.available ? l2[item.role].correctedRate : item.l1PassRate;
+    const accuracy = l2.available ? l2[item.role].correctedRate : null;
     return {
       id,
       role: item.role,
@@ -525,19 +520,19 @@ function buildParetoSummary(baseline, candidate, l2, calibration = null) {
       source: item.source,
       sampleCount: item.sampleCount,
       accuracy,
-      accuracyBasis: l2.available ? l2.source : 'L1-pass-rate',
+      accuracyBasis: l2.available ? l2.source : null,
       coverage: item.passAllK,
       p95LatencyMs: item.p95LatencyMs,
       costPerValid: item.costPerValid,
       currency: item.currency,
-      ...(l2.calibrationSha256 ? { calibrationFingerprint: l2.calibrationSha256 } : {}),
+      ...(l2.available ? { calibrationFingerprint: l2.calibrationSha256 } : {}),
     };
   });
 
-  const reasonCodes = [];
+  const reasonCodes = l2.available ? [] : [...l2.reasonCodes];
   if (entries.some((row) => !Number.isFinite(row.p95LatencyMs))) reasonCodes.push('P95_LATENCY_MISSING');
   if (entries.some((row) => !Number.isFinite(row.costPerValid) || !row.currency)) reasonCodes.push('COST_PER_VALID_MISSING');
-  if (entries.some((row) => row.source === 'live-model' && !row.calibrationFingerprint)) {
+  if (!l2.calibrationSha256 && entries.some((row) => row.source === 'live-model')) {
     reasonCodes.push('LIVE_CALIBRATION_REQUIRED_FOR_PARETO');
   }
 
@@ -563,6 +558,23 @@ function buildParetoSummary(baseline, candidate, l2, calibration = null) {
   };
 }
 
+export async function compareMetrics({ baseline, candidate, dataset, calibrationFile, env, fetchImpl }) {
+  let calibration;
+  if (calibrationFile) {
+    try { calibration = JSON.parse(await readFile(calibrationFile, 'utf8')); }
+    catch { fail('EVAL_CALIBRATION_READ_FAILED', 'Cannot read calibration file'); }
+  }
+  const l2 = await computeOptionalCalibratedL2({ baseline, candidate, dataset, calibration, env, fetchImpl });
+  const pareto = buildParetoSummary(baseline, candidate, l2, calibration);
+  const delta = {
+    l1PassRate: candidate.l1PassRate - baseline.l1PassRate,
+    passAllK: candidate.passAllK - baseline.passAllK,
+    passAtK: candidate.passAtK - baseline.passAtK,
+    ...(l2.available ? { calibratedL2: l2.candidate.correctedRate - l2.baseline.correctedRate } : {}),
+  };
+  return { l2, pareto, delta };
+}
+
 function formatPct(value) {
   return Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : 'N/A';
 }
@@ -581,7 +593,7 @@ export function renderComparisonMarkdown(report) {
     `- **Provenance**: \`${provenance}\` (provider: \`${provider}\`)`,
     `- **Cases**: ${datasetCount} | **Repeats ($k$)**: ${repeat} | **Total trials per variant**: ${datasetCount * repeat}`,
     `- **Baseline**: \`${baseline.variant}\` | **Candidate**: \`${candidate.variant}\``,
-    `- **Calibrated L2**: ${l2.available ? `${l2.source} (TPR=${formatPct(l2.tpr)}, TNR=${formatPct(l2.tnr)})` : 'not configured'}`,
+    `- **Calibrated L2**: ${l2.available ? `${l2.source} (TPR=${formatPct(l2.tpr)}, TNR=${formatPct(l2.tnr)})` : `unavailable (${l2.reasonCodes?.join(', ') || 'not configured'})`}`,
     `- **4D Pareto Frontier** (\`accuracy\`, \`coverage/pass^k\`, \`p95LatencyMs\`, \`costPerValid\`): ${
       pareto.available ? pareto.frontierIds.map((id) => `\`${id}\``).join(', ') : `unavailable (${pareto.reasonCodes.join(', ')})`
     }`,
@@ -720,7 +732,7 @@ export async function compareVariants({
       rawRows = catalogue.l1Cases;
     }
   }
-  const normalizedDataset = normalizeDatasetRows(rawRows, catalogue.exampleOnly);
+  const normalizedDataset = normalizeDatasetRows(rawRows, catalogue.exampleOnly, providerName==='native' || !!calibrationFile);
   const explicitTimeout = timeoutMs !== null && timeoutMs !== undefined;
   const externalConfigured = providerName === 'external' && env.EXTERNAL_AGENT_TIMEOUT_MS !== undefined;
   const externalTimeoutMs = providerName === 'external'
@@ -841,8 +853,7 @@ export async function compareVariants({
     reviseSimulator,
   });
 
-  const calibrationData = calibrationFile ? JSON.parse(await readFile(calibrationFile, 'utf8')) : null;
-  const l2 = await computeOptionalCalibratedL2({
+  const metrics = await compareMetrics({
     baseline: baselineSummary,
     candidate: candidateSummary,
     dataset: normalizedDataset,
@@ -850,7 +861,6 @@ export async function compareVariants({
     env,
     fetchImpl,
   });
-  const pareto = buildParetoSummary(baselineSummary, candidateSummary, l2, calibrationData);
   const provenance = provenanceFor(baselineSummary, candidateSummary);
 
   const report = {
@@ -870,14 +880,7 @@ export async function compareVariants({
     datasetSha256,
     baseline: baselineSummary,
     candidate: candidateSummary,
-    l2,
-    pareto,
-    delta: {
-      l1PassRate: candidateSummary.l1PassRate - baselineSummary.l1PassRate,
-      passAllK: candidateSummary.passAllK - baselineSummary.passAllK,
-      passAtK: candidateSummary.passAtK - baselineSummary.passAtK,
-      ...(l2.available ? { calibratedL2: l2.candidate.correctedRate - l2.baseline.correctedRate } : {}),
-    },
+    ...metrics,
   };
 
   const markdown = renderComparisonMarkdown(report);

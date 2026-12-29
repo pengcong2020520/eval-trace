@@ -210,6 +210,7 @@ export function createReplayProvider({
     : [];
 
   return {
+    supportsHistory: true,
     replayProfile: resolvedCatalogue ? packReplayProfile(resolvedCatalogue,tapeDir)
       : tapeDir || scenario !== undefined ? null : bundledReplayProfile(),
     agentId: selected.agentId,
@@ -220,7 +221,7 @@ export function createReplayProvider({
     workflow: stable.workflow,
     observability,
     scenario: scenario === undefined ? structuredClone(!resolvedCatalogue && tapeDir ? null : selected.scenario) : scenarioFromData(scenario),
-    async generate({ prompt, step, revision = '', attachments = [], variant = null, observationContext = null, signal }) {
+    async generate({ prompt, history, step, revision = '', attachments = [], variant = null, observationContext = null, signal }) {
       if (closed) throw replayError('REPLAY_PROVIDER_CLOSED');
       const activeVariant = resolvedCatalogue
         ? variant
@@ -238,7 +239,7 @@ export function createReplayProvider({
 
       const options = activeVariant ? variantRequestOptions(activeVariant) : {};
       const requiredSkills = options.skills ?? demoSkills;
-      const effectiveBody = await buildReplayRequest({ prompt, step, revision, attachments, ...options });
+      const effectiveBody = await buildReplayRequest({ prompt, history, step, revision, attachments, ...options });
       started ||= tap.listen();
       const port = await started;
       const response = await fetchImpl(`http://127.0.0.1:${port}/v1/responses`, {

@@ -1,4 +1,5 @@
 import { isObject, json, parse, reject, requireValue } from './contracts.mjs';
+import { normalizeMessages } from './replay-input.mjs';
 
 export const MAX_PAYLOAD = 32 * 1024;
 const MAX_BATCH = 2048;
@@ -161,7 +162,10 @@ export function normalize(raw, redactor) {
   const events = Array.isArray(span.events) ? span.events : [];
   for (const key of Object.keys(a)) {
     if (/(?:^|\.)(?:reasoning|thinking|chain_of_thought|reasoning_content)$/i.test(key)) delete a[key];
-    else a[key] = redactor.object(structured(a[key]));
+    else {
+      const value=redactor.object(structured(a[key]));
+      a[key]=['gen_ai.input.messages','gen_ai.output.messages'].includes(key)?normalizeMessages(value):value;
+    }
   }
   const kind = operation(span.kind ?? a['openinference.span.kind'] ?? a['langfuse.observation.type'] ?? a['gen_ai.operation.name'], a);
   const input = span.input ?? a['gen_ai.input.messages'] ?? a['gen_ai.tool.call.arguments'] ?? a['tool.parameters']

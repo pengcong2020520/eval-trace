@@ -27,7 +27,9 @@ function Details({run}:{run:Experiment}) {
     <Problem error={error} retry={retry}/>{loading&&!data&&<Busy/>}
     {data&&<>
       <div className="row wrap">
-        <Badge>{t('L1 通过','L1 passed')} {number(data.summary?.passed)} / {number(data.summary?.samples)}</Badge>
+        <Badge>{t('L1 通过','L1 passed')} {number(data.summary.passed)} / {number(data.summary.validSamples??data.summary.samples)}</Badge>
+        {data.summary.validSamples!=null&&data.summary.samples!==data.summary.validSamples&&
+          <span className="small">{t('已排除证据不完整的试次。','Trials with incomplete evidence are excluded.')}</span>}
         <span className="small">pass@{data.summary.k} · {percent(data.summary.passAtK)}</span>
         <span className="small">pass^{data.summary.k} · {percent(data.summary.passHatK)}</span>
         <span className="small">{number(data.summary.tokens)} tokens · {data.summary.currency} {number(data.summary.cost,5)}</span>
@@ -35,7 +37,7 @@ function Details({run}:{run:Experiment}) {
       {data.items.length>0?<div className="table-wrap">
         <table><thead><tr><th>{t('用例','Case')}</th><th>{t('通过与区间','Outcome / CI')}</th><th>{t('平均耗时','Mean latency')}</th><th>{t('证据','Evidence')}</th></tr></thead>
           <tbody>{data.items.map(item=><tr key={item.id}>
-            <td className="break"><b>{item.title}</b>{item.failureCode&&<div className="small danger">{item.failureCode}</div>}</td>
+            <td className="break"><b>{item.title}</b>{item.failureCode&&<div className="small danger">{message(item.failureCode,t)}</div>}</td>
             <td><CaseStatus item={item}/></td><td>{duration(item.elapsedMs)}</td>
             <td>{item.traceId&&<a href={href('traces',{trace:item.traceId,tab:'path'})} className="link">
               {t('调用链','Spans')}<ArrowUpRight size={13}/></a>}</td>

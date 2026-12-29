@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -606,4 +606,88 @@ test('a custom manifest controls offline and server L1 and changing only its ass
   assert.equal(red.sampleCount, 1);
   assert.equal(red.status, 'failed');
   assert.equal(red.failed, 1);
+});
+
+test('a frozen reviewed conversation invalidates the green pack gate and runs against its own candidate tape',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'eval-reviewed-pack-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const versions={};
+  let agentId,roleText;
+  for(const [dir,version] of [['before','1.0.0'],['after','1.1.0']]) {
+    const folder=path.join(root,dir);
+    await mkdir(folder);
+    const pack=await createOneStepPack(folder);
+    agentId=pack.bundle.agent.id;
+    roleText=pack.roleText+' '+dir;
+    pack.bundle.agent.version=version;
+    await writeFile(path.join(folder,'role.md'),roleText);
+    await writeFile(path.join(folder,'agent.json'),JSON.stringify(pack.bundle));
+    versions[agentId+'@'+version]=dir+'/agent.json';
+  }
+  const [stable,candidate]=Object.keys(versions);
+  await writeFile(path.join(root,'catalogue.json'),JSON.stringify({
+    schemaVersion:'1.0',agentId,stable,candidate,variants:versions,l1Suite:'suite.json',
+  }));
+  const prompt='Which depot?',history=[{role:'user',content:'Use the south depot'},{role:'assistant',content:'Understood'}];
+  await writeFile(path.join(root,'suite.json'),JSON.stringify([{id:'core',prompt,l1Assertions:{mustInclude:['South']}}]));
+  for(const turns of [[],history]) {
+    const req=await buildReplayRequest({prompt,history:turns,step:'deliver',allowedSteps:['deliver'],instructions:roleText,skills:[]});
+    await writeReplayTape(path.join(root,'replay-tapes'),req,turns.length?'# Pickup\nNorth depot':'# Pickup\nSouth depot');
+  }
+  const accounts=['admin','reviewer'].map(role=>({username:role,role,password:randomUUID()}));
+  const app=createApplication({dataDir:path.join(root,'store'),provider:createReplayProvider({agentDir:root}),accounts,allowDemoAccounts:false});
+  t.after(()=>app.close());
+  await app.listen(0);
+  const [admin,reviewer]=await Promise.all(accounts.map(async body=>{
+    const {data:{token}}=await api(app,'/auth/login',{method:'POST',body});
+    return async (route,body,method=body?'POST':'GET')=>{
+      const res=await api(app,'/api/v1'+route,{token,body,method});
+      assert.equal(res.status,200,route+' '+JSON.stringify(res.data));
+      return res.data;
+    };
+  }));
+  const gate=async()=>(await admin('/rollout/overview')).stages.find(s=>s.stage==='L1');
+  const run=async()=>{
+    const {id}=await admin('/experiments/gates',{stage:'L1'});
+    const deadline=Date.now()+20000;
+    while(Date.now()<deadline) {
+      const job=(await admin('/experiments/gates')).runs.find(row=>row.id===id);
+      if(!['queued','running'].includes(job.status))return job;
+      await delay(25);
+    }
+    assert.fail('L1 did not settle');
+  };
+  const green=await run();
+  assert.equal(green.status,'passed',JSON.stringify(green.details));
+  assert.equal(green.candidateVariant,candidate);
+  assert.equal((await gate()).passed,true);
+  const messages=[...history,{role:'user',content:prompt}];
+  await admin('/traces',{traceId:'reviewed',spanId:'root',agentId,input:messages,output:[{role:'assistant',content:'North depot'}]});
+  const base='/review/queue/'+(await admin('/review/queue',{traceId:'reviewed'})).id;
+  for(const act of [admin,reviewer]) {
+    const {binding,revision}=await act(base);
+    const fields={verdict:'fail',note:'wrong depot',...(act===admin?{failureId:'F1',check:'include',phrase:'South',correctedOutput:'South depot'}:{})};
+    const receipt=await act(base+'/submit',{binding,revision,fields});
+    while(Date.now()<receipt.undoUntil)await delay(receipt.undoUntil-Date.now());
+  }
+  const ds='/datasets/'+(await admin('/datasets?kind=regression')).items[0].id;
+  assert.equal((await gate()).passed,true,'a draft does not change the active suite');
+  await admin(ds+'/versions',{});
+  assert.equal((await gate()).passed,false);
+  const item=ds+'/items/'+(await admin(ds+'/items')).items[0].id;
+  await admin(item,{split:'dev'},'PATCH');
+  await admin(ds+'/versions',{});
+  assert.equal((await gate()).passed,false,'removing the last required case cannot revive a pre-publication receipt');
+  await admin(item,{split:'regression'},'PATCH');
+  const frozen=await admin(ds+'/versions',{});
+  const red=await run();
+  assert.equal(red.status,'failed');
+  assert.equal(red.sampleCount,2);
+  assert.equal(red.blockedCaseCount,0,JSON.stringify(red.details));
+  assert.equal(red.details[0].passed,true);
+  assert.equal(red.details[1].versionId,frozen.id);
+  assert.equal(red.details[1].passed,false);
+  assert.ok(red.details[1].failures.some(f=>f.includes('South')));
+  assert.equal(red.modelApiCalls,0);
+  assert.equal((await gate()).passed,false);
 });

@@ -44,7 +44,16 @@ function harness(t) {
   const provider = { catalogue, evidenceMode: 'live-model' };
   const rollout = createRolloutEngine({ db, provider, instanceId: 'test', now });
   const audit = [];
+  function simulatedReport(variant, stage) {
+    const build = { agentHash:catalogue.hashFor(variant), selectedModel:'test-runtime' };
+    const repeats = stage === 'L3' ? 3 : 1;
+    return { ...build, variant, source:'live-model', liveEvidenceComplete:true, sampleCount:6,
+      results:Array.from({length:6/repeats},()=>({trials:Array.from({length:repeats},()=>({...build}))})) };
+  }
   const runs = ['L1','L2','L3','security'].map(stage => ({
+    ...(['L2','L3'].includes(stage) ? {reports:{
+      baseline:simulatedReport(catalogue.stable,stage), candidate:simulatedReport(catalogue.candidate,stage),
+    }} : {}),
     stage, id: stage, configurationSha256: stage, multiTurn: { passed: true, scenarios: 1, trials: 3, retained: 3 }, status: 'passed', source: 'live-model', sampleCount: 6, metrics: { candidate: { passHatK: 1 } },
     scope:'agent-pack', agentId:catalogue.agentId, agentHash:catalogue.hashFor(catalogue.candidate),
     baselineVariant: catalogue.stable, candidateVariant: catalogue.candidate, releaseGate: { passed: true },
@@ -90,6 +99,18 @@ function harness(t) {
   }
   return { admin, service, tick, tasks, advance, shadow, rollout, audit, restart, runs, db };
 }
+
+test('a pre-binding stage receipt cannot unlock a release without both actual builds',t=>{
+  const {runs,advance,shadow,tick}=harness(t);
+  shadow();tick(DAY);
+  for(const run of runs.filter(r=>r.reports)){
+    const reports=run.reports;
+    delete run.reports;
+    assert.throws(()=>advance('canary_5'),{code:'RELEASE_GATE_BLOCKED'});
+    run.reports=reports;
+  }
+  advance('canary_5');
+});
 
 test('a demonstration, another agent or stale L1 evidence cannot unlock a candidate',t=>{
   const {runs,advance,shadow,tick}=harness(t);

@@ -370,7 +370,7 @@ export function createExternalAdapter({ url = null, command = null, catalogue = 
   const variants = [trusted.stable, ...Object.keys(trusted.variants).filter((id) => id !== trusted.stable)];
   observability ||= createObservability();
   return {
-    mode: 'external', evidenceMode: 'external-agent', sandbox: 'directory-isolated-external', catalogue: trusted,
+    mode: 'external', evidenceMode: 'external-agent', sandbox: 'directory-isolated-external', catalogue: trusted, supportsHistory:true,
     agentId: trusted.agentId, availableVariants: variants, requiredSkills: trusted.variants[trusted.stable].requiredSkills,
     descriptorHashFor: (variant) => trusted.variants[variant]?.hash || null, observability,
     async generate(input) {
@@ -379,6 +379,7 @@ export function createExternalAdapter({ url = null, command = null, catalogue = 
       const attachments = normalizeAttachments(input.attachments || []);
       const payload = {
         prompt: input.prompt, step: input.step, stepConfig: input.stepConfig, revision: input.revision || '',
+        ...(input.history?.length?{history:input.history}:{}),
         attachments: attachments.map(({ path, content, sha256 }) => ({ path, content, sha256 })),
         agent: { id: descriptor.id, version: descriptor.version, variant: descriptor.variant, hash: descriptor.hash,
           instructions: descriptor.instructions, skills: descriptor.skills.map(({ id, text, sha256, required }) => ({ id, text, sha256, required })),

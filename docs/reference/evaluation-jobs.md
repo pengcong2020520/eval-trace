@@ -6,7 +6,7 @@ Wire the parent-owned driver in `app/server/evaluation-jobs.mjs` and its optiona
 
 Call `createEvaluationJobs({dataDir,listCases,liveRunner})` to obtain `list()`, `start(stage)` and `close()`. `liveRunner` defaults to `null`. The application passes its shared SQLite connection, while standalone callers can omit it and reuse the same `eval-trace.sqlite` path.
 
-`listCases` is a trusted server callback that returns a snapshot of persisted reviewed cases as an array or `{cases}`. The driver never reads a dataset URL or model credential from an HTTP request.
+`listCases` is a trusted server callback that returns a snapshot of persisted reviewed cases as an array or `{cases}`. The default application passes the authenticated administrator ID to both `listCases` and `caseRevision`. The latter reads only the identifiers and hashes needed to verify the selection. The driver never reads an owner, dataset URL or model credential from a job request body.
 
 | Method | Result |
 | --- | --- |
@@ -32,9 +32,13 @@ For a custom agent, set `l1Suite` in its `catalogue.json` to a JSON file inside 
 
 L1 identifies the evaluated agent, version and configuration. Changing a saved assertion or the suite invalidates old release evidence. The bundled replay and its document mutation tests carry the `bundled-example` scope. Only matching `agent-pack` L1 evidence can qualify a release.
 
-Each reviewed case runs its exact `assertionSpec`. L1 excludes calibration-only cases. The driver re-reads input and artifact bytes against their hashes and evaluates required skill names, included/excluded text, status and timing assertions. A changed saved assertion can fail a run even when the core cases still pass.
+The default driver keeps the core suite and existing reviewed cases. It also checks the latest frozen version published by the administrator for each [reviewed regression set](evaluation-api.md#review-and-calibrate). Only regression rows bound to a verified correction, two matching failure decisions and the authorized application qualify. The undo periods must have ended before publication. A draft, disputed review, calibration row or unrelated dataset cannot add a required case. Only the bundled example can include an administrator’s own unscoped HTTP examples.
 
-Runs expose `sampleCount`, `passed`, `failed`, source, dataset hash and per-case results. Counts start as `null` before execution and advance only as cases finish.
+`regressionVersions` lists the selected snapshot IDs, content hashes and required counts. Each frozen case in `details` links to its `versionId` and `itemId`. A new selected version invalidates an earlier receipt even when its content is unchanged. Check `current` against the active configuration. A version change during execution fails that job. Application-wide release checks require the full applicable revision.
+
+Each reviewed case runs its saved assertions. The driver re-reads input and artifact bytes against their hashes and evaluates required skill names, included/excluded text, status and timing assertions. A changed saved assertion can fail a run even when the core cases still pass.
+
+Compare `planned` with `sampleCount` for progress and use `evaluatedCaseCount` and `blockedCaseCount` to check coverage. A missing recording or an incomplete frozen input appears as a blocked case and prevents a passing L1 result. The receipt retains `passed`, `failed`, source, dataset hash and per-case results.
 
 ## Job state and bounds
 
@@ -82,6 +86,10 @@ Existing annotations never replace real calibration or a live baseline. L2/L3 ad
 
 Execution verifies the real native runtime and both variants first, then runs baseline and candidate afresh. The prior baseline file only establishes admission, and its outputs are never reused as the comparison. Each case is judged in both orders with exact quoted evidence and unique revision-bound request IDs.
 
+For rollout, the server checks `reports.baseline` and `reports.candidate` against both the rollout policy and the loaded catalogue. Each arm records the pack's `agentHash` and the generator's `selectedModel` from the task turns returned by the native runtime. Every trial must agree with its arm, and each arm must use the same generator across L2 and L3. The model ID identifies the runtime selection. The judge's revision evidence is separate.
+
+If either pack changes under the same version name, rerun **both L2 and L3**. A prior baseline that specifies a different build or generator also needs refreshing. Historical reports without runtime bindings remain readable but cannot authorize rollout, even when the job's quality and cost checks passed.
+
 - L2 runs one trial per arm.
 - L3 uses the [configured trial count](env-and-config.md) for each arm. Each trial gets a fresh account, workspace, session and native execution. The gate combines L1 with calibrated semantic verdicts before calculating `passHatK`.
 - `qualityGate` reports semantic accuracy corrected by the admitted judge's TPR/TNR, joint validity and L3 stability.
@@ -118,3 +126,5 @@ The command reads shared bootstrap configuration from `app/server/live-evaluatio
 
 > [!IMPORTANT]
 > The preflight report stores only admission reasons and digests, with zero credentials, artifact paths or reviewed content. Passing locally does not establish runtime health, live quality, reviewer authenticity, economic cost or production readiness. The subsequent live job revalidates artifacts and obtains fresh runtime and judge receipts.
+
+For a shared application, each administrator runs their own frozen regression sets. Release checks require every applicable owner's latest check to pass against the current build and snapshot. Freezing a replacement invalidates that owner's receipt. The release summary counts executions, including repeated core cases, without disclosing individual runs or answers. A missing, failed or outdated check blocks release.

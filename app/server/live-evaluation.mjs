@@ -9,6 +9,7 @@ import { passHatK, roganGladen, percentile, paretoFrontier, checkRegression } fr
 import { digest, finite, nonempty, endpoint, sha256, fail } from '../eval/validation.mjs';
 import { readBoundedJson } from '../eval/revision-evidence.mjs';
 import { createRedactor } from '../observability/redaction.mjs';
+import { matchesLiveBuild, observeLiveBuild } from './live-builds.mjs';
 
 const LIMIT = 32 * 1024 * 1024;
 function readArtifact(filename, missingCode) {
@@ -56,6 +57,12 @@ export function validateLiveReport(report, cases, variant, repeat = null) {
     if (row.total !== row.trials.length || row.successes !== row.trials.filter((t) => t.pass).length || row.passRate !== row.successes / row.total) fail('LIVE_BASELINE_COUNTS_INVALID');
   }
   if (report.sampleCount !== trials.length || report.passed !== trials.filter((t) => t.pass).length || report.failed !== trials.length - report.passed) fail('LIVE_BASELINE_COUNTS_INVALID');
+  // Plain runner archives predate build capture. If a binding is present it
+  // must cover every trial, including the admission baseline's own samples.
+  const hasBuild = row => row.agentHash !== undefined || row.selectedModel !== undefined;
+  if ((hasBuild(report) || trials.some(hasBuild)) && !matchesLiveBuild(report, variant, report.agentHash, trials.length)) {
+    fail('LIVE_BASELINE_BINDING_INVALID');
+  }
   const cost = trials.reduce((n,t) => n + t.usage.estimatedCost, 0);
   finite(cost, 'reported cost');
   if (report.totalCost !== cost || report.missingCostTrials !== 0 || new Set(trials.map((t) => t.usage.currency)).size !== 1 || report.currency !== trials[0].usage.currency) fail('LIVE_BASELINE_BILLING_INVALID');
@@ -143,8 +150,18 @@ export function createLiveEvaluationRunner({ config = {}, fetchImpl = globalThis
       emit();
       // Each arm uses fresh accounts, workspaces and sessions. Prior baseline outputs are admission evidence only.
       for (const [name,variant] of [['baseline',baselineVariant],['candidate',candidateVariant]]) {
-        nativeReports[name] = await runEvaluation({ ...app, dataset, mode: 'live', variant, repeat, k, timeoutMs, fetchImpl, signal });
-        emit(); validateLiveReport(nativeReports[name], cases, variant, repeat);
+        const observer = observeLiveBuild(fetchImpl, app.baseUrl);
+        const report = await runEvaluation({ ...app, dataset, mode: 'live', variant, repeat, k, timeoutMs, fetchImpl: observer.fetch, signal });
+        nativeReports[name] = report;
+        emit();
+        validateLiveReport(report, cases, variant, repeat);
+        observer.bind(report);
+        if (name === 'baseline') {
+          const prior = data.baseline.report;
+          if ((prior.agentHash !== undefined && prior.agentHash !== report.agentHash) ||
+              (prior.selectedModel !== undefined && prior.selectedModel !== report.selectedModel)) fail('LIVE_BASELINE_BINDING_INVALID');
+        } else if (Boolean(report.agentHash) !== Boolean(nativeReports.baseline.agentHash) ||
+            (report.agentHash && report.agentHash === nativeReports.baseline.agentHash)) fail('LIVE_BUILD_BINDING_INVALID');
       }
       if (stage === 'L3') {
         // Count only exercised multi-round cases with explicit retention checks.

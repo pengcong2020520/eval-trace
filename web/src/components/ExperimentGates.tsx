@@ -5,12 +5,14 @@ import type { Stage } from '../lib/experiments';
 import { isActive } from '../lib/experiments';
 import { useAbortableFetch, useActiveJobPolling } from '../lib/hooks';
 import { dateTime, duration, number, percent, useLang } from '../lib/i18n';
-import { go } from '../lib/router';
+import { go,href } from '../lib/router';
 import { EvidenceBadge } from './Identity';
 import { Badge, Busy, CodeBlock, Problem } from './Shared';
 import styles from '../pages/Experiments.module.css';
 
+interface RegressionVersion {datasetId:string;versionId:string;version:number;count:number}
 interface Capability {
+  regressionVersions?:RegressionVersion[];
   available:boolean;reasonCodes:string[];source?:string;
   scope?:string;configDigest?:string;candidateVariant?:string;
 }
@@ -18,6 +20,8 @@ interface Candidate {id:string;name?:string;accuracy:number;coverage:number;p95L
   currency?:string;sampleCount:number;isFrontier:boolean;dominatedBy?:string}
 interface Frontier extends Capability {candidates?:Candidate[];runId?:string}
 interface GateJob {
+  regressionVersions?:RegressionVersion[];current?:boolean;blockedCaseCount?:number;
+  details?:{versionId?:string;itemId?:string;status:string;passed:boolean;taskErrorCode?:string}[];
   id:string;stage:Stage;status:string;source:string;updatedAt:number;createdAt:number;reasonCodes:string[];
   configurationSha256?:string;
   modelApiCalls?:number;nativeModelApiCalls?:number;judgeApiCalls?:number;tokenEfficiency?:{cacheHitRate?:number};
@@ -68,6 +72,7 @@ const HistoryEntry=memo(function HistoryEntry({entry}:{entry:GateJob}){
     <summary>
       <b>{entry.stage}</b> · {dateTime(entry.createdAt)} · {entry.status}
       {entry.sampleCount!=null&&' · '+t('通过 ','Passed ')+number(entry.passed)+' / '+number(entry.sampleCount)}
+      {entry.current===false&&!isActive(entry.status)&&<Badge tone="warn">{t('已失效','Outdated')}</Badge>}
     </summary>
     {open&&<div className="column">
       <div className="row wrap small quiet">
@@ -80,11 +85,20 @@ const HistoryEntry=memo(function HistoryEntry({entry}:{entry:GateJob}){
       </div>
       {entry.releaseGate&&<Badge tone={entry.releaseGate.passed?'good':'warn'}>
         {entry.releaseGate.passed?t('满足发布条件','Release eligible'):t('尚未满足发布条件','Release held')}</Badge>}
-      {entry.reasonCodes?.map(reason=><p className="small" key={reason}>{message(reason,t)} <code>{reason}</code></p>)}
+      {entry.reasonCodes?.map(reason=><p className="small" key={reason}>{message(reason,t)}</p>)}
+      {entry.regressionVersions?.map(v=><div key={v.versionId} className="column">
+        <b>{t('复核回归集','Reviewed regressions')} v{v.version} · {number(v.count)}</b>
+        {entry.details?.filter(row=>row.versionId===v.versionId).map(row=><div className="row wrap small" key={row.itemId}>
+          <a className="link" href={href('datasets',{dataset:v.datasetId,version:v.versionId,item:row.itemId})}>
+            {t('查看冻结用例','Open frozen case')}</a>
+          {row.status==='blocked'?message(row.taskErrorCode??'INPUT_NOT_REPLAYABLE',t):
+            row.passed?t('通过','Passed'):t('未通过，请核对断言。','Failed. Check the assertions.')}
+        </div>)}
+      </div>)}
       <CodeBlock value={entry} label={t('执行记录','Run evidence')}/>
     </div>}
   </details>;
-},(a,b)=>a.entry.id===b.entry.id&&a.entry.status===b.entry.status&&a.entry.updatedAt===b.entry.updatedAt);
+},(a,b)=>a.entry.id===b.entry.id&&a.entry.status===b.entry.status&&a.entry.updatedAt===b.entry.updatedAt&&a.entry.current===b.entry.current);
 
 export default function ExperimentGates({refresh}:{refresh:()=>void}) {
   const {t}=useLang();
@@ -101,8 +115,9 @@ export default function ExperimentGates({refresh}:{refresh:()=>void}) {
   function card(stage:Stage) {
     if(!data)return null;
     const cap=data.capabilities[stage];
-    const run=data.runs.find(r=>r.stage===stage && (stage!=='L1'||isActive(r.status)||
-      (!!cap.configDigest&&r.configurationSha256===cap.configDigest)));
+    const latest=data.runs.find(r=>r.stage===stage);
+    const stale=stage==='L1'&&latest&&!isActive(latest.status)&&(!cap.configDigest||latest.configurationSha256!==cap.configDigest);
+    const run=stale?undefined:latest;
     const reason=cap.reasonCodes?.[0]??run?.reasonCodes?.[0];
     const busy=isActive(run?.status);
     const status=busy?t('执行中','Running'):run?.status==='passed'?t('通过','Passed'):run?.status==='failed'?t('未通过','Failed'):
@@ -117,6 +132,10 @@ export default function ExperimentGates({refresh}:{refresh:()=>void}) {
         {run.progress?.total!=null?number(run.progress.completed)+' / '+number(run.progress.total):
           run.sampleCount!=null?t('通过 ','Passed ')+number(run.passed)+' / '+number(run.sampleCount):null}</p>}
       {reason&&<p className="small quiet">{message(reason,t)}</p>}
+      {stale&&<p className="small danger">{t('配置或必测题已变，请重新运行。','Configuration or required cases changed. Run again.')}</p>}
+      {!!run?.blockedCaseCount&&<p className="small danger">{number(run.blockedCaseCount)} {t('题无法评测，请查看执行记录。','blocked cases. Check the run history.')}</p>}
+      {cap.regressionVersions?.map(v=><a className="link small" key={v.versionId} href={href('datasets',{dataset:v.datasetId,version:v.versionId})}>
+        {t('必测回归集','Required regressions')} v{v.version} · {number(v.count)} {t('题','cases')}</a>)}
       {stage==='L1'&&cap.scope==='bundled-example'&&<p className="small quiet">
         {t('内置示例只验证评测流程，不能用于上线。','The built-in example tests the evaluation process only. It cannot authorize a release.')}</p>}
       {stage==='L1'&&cap.candidateVariant&&<p className="small quiet">{t('评测版本','Evaluated version')} · {cap.candidateVariant}</p>}

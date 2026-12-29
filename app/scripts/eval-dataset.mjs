@@ -7,6 +7,7 @@ import { assertSafeExport, bundleDocuments, describeFiles, exportDatasetTarget, 
 import { validateDataset } from '../eval/dataset.mjs';
 import { assertDisjointSplits } from '../eval/split-identity.mjs';
 import { digest, fail } from '../eval/validation.mjs';
+import { rejectConsoleSnapshot } from './console-snapshot.mjs';
 
 const manifestName = 'dataset-manifest.json';
 
@@ -112,6 +113,7 @@ export async function runDatasetCli(argv = process.argv.slice(2)) {
     exported = input;
   } else {
     const cases = Array.isArray(input) ? input : input?.cases;
+    rejectConsoleSnapshot(cases ?? input?.items);
     if (!Array.isArray(cases)) fail('INVALID_DATASET_INPUT');
     if (input?.sha256 && input.sha256 !== digest(JSON.stringify({ schemaVersion: input.schemaVersion, source: input.source, cases }))) {
       fail('DATASET_SOURCE_HASH_MISMATCH');
@@ -136,5 +138,8 @@ export async function runDatasetCli(argv = process.argv.slice(2)) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try { console.log(JSON.stringify(await runDatasetCli(), null, 2)); }
-  catch (error) { cliFailure(error); }
+  catch (error) {
+    cliFailure(error);
+    if (error.code === 'EVAL_CONSOLE_SNAPSHOT') console.error(error.message);
+  }
 }

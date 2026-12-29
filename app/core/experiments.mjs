@@ -1,4 +1,5 @@
 import { independentReview } from './review-material.mjs';
+import { replayInput } from './replay-input.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { validateDataset } from '../eval/dataset.mjs';
 import { runEvaluation } from '../eval/runner.mjs';
@@ -12,6 +13,11 @@ import { transaction } from './sql.mjs';
 const kOf = run => run.config.k ?? run.repeatK;
 const publicRun = run => {
   const { createdBy, ...rest } = run;
+  if (run.status==='completed'&&run.summary?.samples!=null&&run.summary.validSamples==null&&!run.config.evidenceSha256) {
+    // Previous summaries counted trials whose actual inputs cannot be
+    // recovered. Preserve the reported size without displaying a valid rate.
+    rest.summary={...runMetrics([],kOf(run)),samples:run.summary.samples,cases:run.summary.cases};
+  }
   return rest;
 };
 function completed(db,id) {
@@ -37,7 +43,8 @@ function comparison(db,params,detail,user) {
         .all(json(trials.flatMap(refs))).map(row=>row.trace_id));
       for (const trial of trials) trial.sourceTraceIds=refs(trial).filter(id=>ids.has(id));
     }
-    return {itemKey,baseline,candidate};
+    const {cases:[item]}=compareCases(summarizeCases(baseline,1),summarizeCases(candidate,1));
+    return {itemKey,baseline,candidate,paired:item.paired,reasons:item.reasons};
   }
   const left=loadTrials(db,a.id),right=loadTrials(db,b.id);
   const k=integer(params.get('k'),Math.min(kOf(a),kOf(b)),1,Math.min(a.repeatK,b.repeatK));
@@ -52,14 +59,16 @@ function comparison(db,params,detail,user) {
   const filtered=cases.filter(c=>bucket==='all' || c.bucket===bucket ||
     (bucket==='highVariance' && c.highVariance) || (bucket==='disagreement' && c.disagreement));
   const {limit,offset}=paging(params);
-  const warnings=[
+  const warnings=[...new Set([
     ...(a.provenance!==b.provenance?['PROVENANCE_MISMATCH']:[]),
     ...(a.datasetSha256!==b.datasetSha256?['DATASET_CHANGED']:[]),
     ...(a.repeatK!==b.repeatK?['REPEAT_COUNT_CHANGED']:[]),
     ...(cases.some(c=>!c.paired)?['UNPAIRED_ITEMS_EXCLUDED']:[]),
-    ...(cases.some(c=>c.paired && (!c.before.inputHash || !c.after.inputHash))?['INPUT_UNVERIFIED']:[]),
-  ];
-  return {baseline:{...a,summary:runMetrics(left,k)},candidate:{...b,summary:runMetrics(right,k)},k,
+    ...cases.flatMap(c=>c.reasons),
+  ])];
+  const matched=new Set(cases.filter(c=>c.paired).map(c=>c.id));
+  const arm=(run,rows)=>({...run,summary:runMetrics(rows,k),pairedSummary:runMetrics(rows.filter(t=>matched.has(t.itemKey)),k)});
+  return {baseline:arm(a,left),candidate:arm(b,right),k,
     statistics,buckets,warnings,admission:'diagnostic_only',items:filtered.slice(offset,offset+limit),limit,offset,total:filtered.length};
 }
 
@@ -71,8 +80,9 @@ function diagnosticFrontiers(db) {
   for(const row of recent) {
     const e=decode(row), m=e.summary;
     if (!['replay-fixture','external-agent'].includes(e.provenance) || !e.datasetSha256 ||
-      !m?.passed || !m.currency || ![m.cost,m.p95Ms,m.l1?.rate].every(Number.isFinite)) continue;
-    const key=json([e.datasetSha256,e.provenance,m.currency,e.repeatK,m.samples]);
+      !m?.passed || m.validSamples!==m.samples || !m.currency || ![m.cost,m.p95Ms,m.l1?.rate].every(Number.isFinite)) continue;
+    if (!e.config.evidenceSha256) continue;
+    const key=json([e.datasetSha256,e.config.evidenceSha256,e.provenance,m.currency,e.repeatK,m.samples]);
     if (!groups.has(key)) groups.set(key,[]);
     groups.get(key).push({id:e.id,name:e.name,source:e.provenance,accuracy:m.l1.rate,coverage:1,sampleCount:m.samples,
       p95LatencyMs:m.p95Ms,costPerValid:m.cost*m.samples/m.passed,currency:m.currency});
@@ -80,18 +90,20 @@ function diagnosticFrontiers(db) {
   return [...groups.values()].filter(items=>items.length>1).map(items=>paretoFrontier(items));
 }
 
-function prepareDataset(db,versionId,mode,repeat) {
+function prepareDataset(db,versionId,mode,repeat,provider,variant) {
   const version=decode(db.prepare('SELECT * FROM dataset_versions WHERE id=? AND frozen=1').get(versionId));
   if (!version) reject(404,'VERSION_NOT_FOUND');
   requireValue(version.itemCount*repeat<=200,'TRIAL_LIMIT');
   const items=db.prepare('SELECT * FROM dataset_items WHERE version_id=? ORDER BY item_key').all(versionId).map(decode);
+  const catalogue=provider.catalogue??provider.catalog;
+  const steps=catalogue?.variants?.[variant??catalogue.stable]?.steps??provider.workflow?.steps;
   const cases=items.map((item,i)=>{
-    const data=item.input;
-    const prompt=typeof data==='string'?data:data?.text ?? data?.prompt ?? data?.messages?.findLast(m=>m?.role==='user')?.content;
-    requireValue(typeof prompt==='string' && prompt.trim(),'INPUT_TEXT_REQUIRED');
+    const scenario=replayInput(item.input);
+    requireValue(scenario && (!scenario.initialHistory||provider.supportsHistory===true),'INPUT_NOT_REPLAYABLE');
+    if (scenario.revision||scenario.revisions?.length)
+      requireValue(steps?.some(step=>step.confirm===true),'INPUT_NOT_REPLAYABLE');
     requireValue(Object.keys(item.assertions).length,'ASSERTION_REQUIRED');
-    const entry={id:'case-'+i,prompt,revision:data?.revision,attachments:data?.attachments,
-      revisions:data?.revisions,mustRetainAcrossRevisions:data?.mustRetainAcrossRevisions,l1Assertions:item.assertions};
+    const entry={id:'case-'+i,...scenario,l1Assertions:item.assertions};
     if (mode==='live') {
       const decision=independentReview(db,item);
       if (!decision) reject(409,'HUMAN_REVIEW_REQUIRED');
@@ -121,7 +133,7 @@ export function createExperiments({db,provider,baseUrl,rollout,jobs,redactor,eva
     const repeat=integer(body.repeat,1,1,20), k=integer(body.k,repeat,1,repeat);
     const versionId=textField(body.versionId);
     const evalMode=mode==='replay'?'fixture':mode==='native'?'live':'pack';
-    const {version,items,cases}=prepareDataset(db,versionId,evalMode,repeat);
+    const {version,items,cases}=prepareDataset(db,versionId,evalMode,repeat,provider,variant);
     const id=randomUUID(), now=Date.now(), controller=new AbortController();
     const name=redactor.text(textField(body.name ?? variant ?? 'L1',120));
     const agentHash=variantInfo?.hash ?? null;
@@ -142,7 +154,7 @@ export function createExperiments({db,provider,baseUrl,rollout,jobs,redactor,eva
     const done=runEvaluation({baseUrl:baseUrl(),dataset:cases,mode:evalMode,variant,repeat,k,sessionToken,signal})
       .then(result=>{
         signal.throwIfAborted();
-        const results=result.results.map((row,i)=>({...row,id:items[i].itemKey,input:items[i].input}));
+        const results=result.results.map((row,i)=>({...row,id:items[i].itemKey}));
         transaction(db,()=>storeExperiment(db,{...result,provider:mode,results,repeat,k,name,versionId,agentVersion,agentHash,
           agentId:runtime.agentId},{id,userId:user.id,existing:true,trusted:true,redactor}));
       }).catch(error=>{
@@ -185,7 +197,8 @@ export function createExperiments({db,provider,baseUrl,rollout,jobs,redactor,eva
       return {live:jobs?.list().pareto ?? {available:false},diagnostic:diagnosticFrontiers(db)};
     }
     if (route==='GET /api/v1/experiments/gates') {
-      const gates=jobs?.list() ?? {runs:[],capabilities:{},pareto:{available:false}};
+      const owner=user.role==='key'?db.prepare("SELECT created_by FROM api_keys WHERE 'key:'||id=?").get(user.id)?.created_by:user.id;
+      const gates=jobs?.list(owner??user.id) ?? {runs:[],capabilities:{},pareto:{available:false}};
       // The packaged mutation suite checks the example's document rules.
       // Its results are never evidence about another agent's assertions.
       let meta = null;
@@ -200,13 +213,14 @@ export function createExperiments({db,provider,baseUrl,rollout,jobs,redactor,eva
         const remaining=(gates.capabilities.L2?.reasonCodes ?? []).filter(code=>code!=='HUMAN_CALIBRATION_REQUIRED');
         gates.capabilities.L2={...gates.capabilities.L2,available:false,reasonCodes:remaining.length?remaining:['LIVE_RUNTIME_REQUIRED']};
       }
-      return {...gates,calibration,meta};
+      const runs=user.role==='key'?gates.runs.map(({details, ...summary})=>summary):gates.runs;
+      return {...gates,runs,calibration,meta};
     }
     if (route==='POST /api/v1/experiments/gates') {
       if (!jobs) reject(409,'EVALUATION_DRIVER_NOT_CONFIGURED');
       const {stage}=await read();
       requireValue(['L1','security','L2','L3'].includes(stage),'INVALID_STAGE');
-      const run=await jobs.start(stage);
+      const run=await jobs.start(stage,user.id);
       platform.audit(user.id,'evaluation_started',{id:run.id,stage});
       return run;
     }

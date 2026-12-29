@@ -11,6 +11,7 @@ import { claimApplicationLock } from './application-lock.mjs';
 import { createEvaluationJobs } from './evaluation-jobs.mjs';
 import { createControlPlane } from './control-plane.mjs';
 import { validateSliceMetadata } from '../eval/dataset.mjs';
+import { conversationInput, validHistory } from '../eval/conversation.mjs';
 import { validateRubric } from '../eval/calibration.mjs';
 import { exportDatasetTarget } from '../eval/dataset-export.mjs';
 import { validateDocChecks } from '../eval/doc-checks.mjs';
@@ -52,6 +53,7 @@ import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from
 import { mkdir, readFile, writeFile, lstat, readdir, realpath, rm } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { createCore } from '../core/api.mjs';
+import { frozenRegressions } from '../core/reviewed-regressions.mjs';
 import { importLegacyRun } from '../core/legacy.mjs';
 import { serveConsole } from './console-assets.mjs';
 import { backupBeforeUpgrade } from '../core/migration.mjs';
@@ -145,6 +147,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   if (!all('PRAGMA table_info(tasks)').some((column) => column.name === 'agent_variant')) db.exec('ALTER TABLE tasks ADD COLUMN agent_variant TEXT');
+  if (!all('PRAGMA table_info(tasks)').some(column=>column.name==='history_json')) db.exec('ALTER TABLE tasks ADD COLUMN history_json TEXT');
   if (q("SELECT sql FROM sqlite_master WHERE name='triage'").sql.includes('UNIQUE(session_id,step_index)')) {
     db.exec(`PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;
       CREATE TEMP TABLE triage_copy AS SELECT * FROM triage; CREATE TEMP TABLE cases_copy AS SELECT * FROM cases;
@@ -186,14 +189,15 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     // Preserve old unscoped walkthrough cases only inside the demonstration.
     // Authorization checks only need revision IDs, never customer text.
     const scope = "(json_extract(case_json,'$.agentId')=? OR (? AND json_extract(case_json,'$.agentId') IS NULL))";
-    const params = [platform.agentId, Number(replayProfile?.kind === 'bundled-example')];
+    const allowLocalUnscoped = replayProfile?.kind === 'bundled-example';
+    const params = [platform.agentId, Number(allowLocalUnscoped)];
     evaluationJobs = ownedEvaluationJobs = createEvaluationJobs({
       dataDir, db, liveRunner, replayProfile,
-      listCases: () => all('SELECT case_json FROM cases WHERE '+scope+' ORDER BY rowid',...params)
-        .map(row => parse(row.case_json)),
-      caseRevision: () => all('SELECT id,content_hash FROM cases WHERE '+scope+
+      listCases: ownerId => all('SELECT case_json FROM cases WHERE '+scope+' ORDER BY rowid',...params)
+        .map(row => parse(row.case_json)).concat(frozenRegressions(db,platform.agentId,{ownerId,allowLocalUnscoped})),
+      caseRevision: ownerId => all('SELECT id,content_hash FROM cases WHERE '+scope+
         " AND coalesce(json_extract(case_json,'$.targetDataset'),'regression')!='calibration' ORDER BY rowid",...params)
-        .map(row => [row.id,row.content_hash]),
+        .map(row => [row.id,row.content_hash]).concat(frozenRegressions(db,platform.agentId,{ownerId,revisionOnly:true,allowLocalUnscoped})),
     });
   }
   const releases = createReleaseControl({ db, rollout, platform, transaction, jobs: evaluationJobs });
@@ -362,6 +366,8 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     const steps = workflowStepsFor(task);
     const stepConfig = steps[task.step_index] || steps.at(-1);
     const stepId = stepConfig.id;
+    const history=parse(task.history_json,[]);
+    const question=history.length?conversationInput(task.prompt,history):{text:task.prompt};
     const isFinalStep = task.step_index >= steps.length - 1;
     run('DELETE FROM task_streams WHERE owner_id=? AND task_id=?',task.owner_id,task.id);
     const turnId = randomUUID(); let traceId = randomBytes(16).toString('hex'), spanId = randomBytes(8).toString('hex');
@@ -369,7 +375,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
     let observationContext = provider.observability?.startStep({ ownerId: task.owner_id, threadId: task.session_id, step: stepId, reviseCount: task.revise_count, queuedAtMs: task.updated_ms,
       environment: providerMode === 'replay' ? 'replay' : provider.evidenceMode === 'protocol-fixture' ? 'native-protocol-fixture' : 'production',
       agentHash: task.agent_hash, previousTrace: previous ? { traceId: previous.trace_id, spanId: previous.span_id } : null,
-      input: { text: task.prompt, attachments: parse(task.attachments_json, []).map(({ path, sha256 }) => ({ path, sha256 })) } });
+      input: { ...question, attachments: parse(task.attachments_json, []).map(({ path, sha256 }) => ({ path, sha256 })) } });
     const endObservation = (outcome) => { if (!observationContext) return null; const context = observationContext; observationContext = null; return context.end(outcome); };
     let result, status, turnStatus, nextStepIndex = task.step_index, observedGeneration, failureUsage, knownFailure;
     try {
@@ -380,7 +386,9 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       }
       // A rollback may have landed while this task waited in the queue or staged files.
       if (rollout.dispatchBlock(task)) fail(409, 'CANARY_ROLLED_BACK');
+      if (history.length && provider.supportsHistory!==true) fail(409,'INPUT_NOT_REPLAYABLE');
       const generated = observedGeneration = await provider.generate({ prompt: task.prompt, step: stepId, stepIndex: task.step_index, stepConfig, revision: task.revision,
+        ...(history.length?{history}:{}),
         attachments, ownerId: task.owner_id, threadId: task.session_id, taskId: task.id, reviseCount: task.revise_count, queuedAtMs: task.updated_ms, observationContext,
         previousTrace: previous ? { traceId: previous.trace_id, spanId: previous.span_id } : null,
         onDelta(delta){if(closing || controller.signal.aborted || delta.ownerId!==task.owner_id || delta.threadId!==task.session_id || delta.taskId!==task.id || typeof delta.text!=='string' || q('SELECT status FROM tasks WHERE owner_id=? AND id=?',task.owner_id,task.id)?.status!=='running')return;
@@ -448,7 +456,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       result = { reply: '', text: '', tools: [], artifacts: [], checks: [], traceId, stepId, error: { code: safeCode(error),detail:platform.redactor.text(String(error.message || '')).slice(0,2000), message: error.uncertain ? 'The native result is uncertain. Review before retrying.' : 'This step failed. No successful artifact was accepted.' }, mode: providerMode, ...(error.observation ? { observation: error.observation } : {}) };
     }
     if(result.error && (observedGeneration?.usage || failureUsage)){const usage=observedGeneration?.usage || failureUsage;if(Number.isSafeInteger(usage.inputTokens) && usage.inputTokens>=0 && Number.isSafeInteger(usage.outputTokens) && usage.outputTokens>=0 && typeof usage.source==='string' && ((Number.isFinite(usage.estimatedCost) && usage.estimatedCost>=0 && ['CNY','USD'].includes(usage.currency)) || (providerMode==='native' && usage.priced===false && usage.estimatedCost===null))){result.usage=platform.redactor.object(usage);result.observedTools=platform.redactor.object(observedGeneration?.tools || []);result.rejectedOutput=platform.redactor.text(String(observedGeneration?.text || '')).slice(0,MAX_BODY);result.selectedModel=observedGeneration?.selectedModel || null;result.modelSource=observedGeneration?.modelSource || null;}}
-    result.input={text:task.prompt,revision:task.revision,attachments:parse(task.attachments_json,[])};
+    result.input={...question,revision:task.revision,attachments:parse(task.attachments_json,[])};
     result.agentId = platform.agentId;
     result.evidenceMode = provider.evidenceMode;
     const elapsed = Math.round(performance.now() - monotonicStart);
@@ -675,10 +683,16 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       if(!/^[A-Za-z0-9_.@:-]{1,128}$/.test(id))fail(400,'INVALID_TASK_ID');
       const variant = req.headers['x-eval-agent-variant'] || null;
       if (variant) { if (!/^eval_trial_[a-f0-9]{32}$/.test(user.username)) fail(403, 'EVAL_CAPABILITY_REQUIRED'); if (!provider.availableVariants?.includes(variant)) fail(400, 'INVALID_VARIANT'); }
+      const {history}=input;
+      if (history!==undefined) {
+        if (!/^eval_trial_[a-f0-9]{32}$/.test(user.username)) fail(403,'EVAL_CAPABILITY_REQUIRED');
+        if (provider.supportsHistory!==true || !validHistory(history) || !history.length ||
+            json(core.redactor.object(history))!==json(history)) fail(400,'INPUT_NOT_REPLAYABLE');
+      }
       const attachments = await captureAttachments(user.id, input.attachments);
-      const requestHash = hash(json({ threadId: session.id, prompt, attachments, variant }));
+      const requestHash = hash(json({ threadId: session.id, prompt, attachments, variant, history }));
       const duplicate = q('SELECT * FROM tasks WHERE owner_id=? AND id=?', user.id, id);
-      if (duplicate) { const legacy = variant === null ? hash(json({ threadId: session.id, prompt, attachments })) : null; if (duplicate.request_hash !== requestHash && duplicate.request_hash !== legacy) fail(409, 'IDEMPOTENCY_CONFLICT'); return send(res, 200, { taskId: id, duplicate: true }); }
+      if (duplicate) { const legacy = variant === null && !history ? hash(json({ threadId: session.id, prompt, attachments })) : null; if (duplicate.request_hash !== requestHash && duplicate.request_hash !== legacy) fail(409, 'IDEMPOTENCY_CONFLICT'); return send(res, 200, { taskId: id, duplicate: true }); }
       releases.monitor();
       const halted = rollout.dispatchBlock(session);
       if (halted) return send(res, 409, halted);
@@ -687,7 +701,7 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       transaction(() => {
         if (q("SELECT COUNT(*) AS n FROM tasks WHERE status IN ('queued','running')").n >= 200 || q("SELECT COUNT(*) AS n FROM tasks WHERE session_id=? AND status IN ('queued','running')", session.id).n >= 100) fail(429, 'QUEUE_FULL');
         run('INSERT INTO tasks(owner_id,id,session_id,status,request_hash,prompt,attachments_json,storage_key,created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?)', user.id, id, session.id, 'queued', requestHash, prompt, json(attachments), hash(`${user.id}:${id}`).slice(0, 24), Date.now(), Date.now());
-        run('UPDATE tasks SET agent_variant=?,agent_hash=? WHERE owner_id=? AND id=?',binding.variant,binding.agentHash,user.id,id);
+        run('UPDATE tasks SET agent_variant=?,agent_hash=?,history_json=? WHERE owner_id=? AND id=?',binding.variant,binding.agentHash,history?json(history):null,user.id,id);
         run('UPDATE sessions SET updated_ms=? WHERE id=?', Date.now(), session.id);
         platform.taskFact(q('SELECT * FROM tasks WHERE owner_id=? AND id=?',user.id,id));
       });
@@ -1025,8 +1039,8 @@ export function createApplication({ dataDir, provider, accounts = null, allowDem
       return send(res, 200, exported);
     }
     if(route==='GET /admin/flywheel'){requireAdmin(user);return send(res,200,await platform.flywheel());}
-    if(route==='GET /admin/evals'){requireAdmin(user);return send(res,200,evaluationJobs?.list() || {runs:[],capabilities:{L1:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},security:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},L2:{available:false,reasonCodes:['HUMAN_CALIBRATION_REQUIRED']},L3:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}},pareto:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}});}
-    if(route==='POST /admin/evals'){requireAdmin(user);const input=await body(req);if(!evaluationJobs)fail(409,'EVALUATION_DRIVER_NOT_CONFIGURED');const result=await evaluationJobs.start(input.stage);platform.audit(user.id,'evaluation_started',{id:result.id,stage:input.stage});return send(res,202,{...result,run:result.run || result});}
+    if(route==='GET /admin/evals'){requireAdmin(user);return send(res,200,evaluationJobs?.list(user.id) || {runs:[],capabilities:{L1:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},security:{available:false,reasonCodes:['EVALUATION_DRIVER_NOT_CONFIGURED']},L2:{available:false,reasonCodes:['HUMAN_CALIBRATION_REQUIRED']},L3:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}},pareto:{available:false,reasonCodes:['LIVE_BASELINE_REQUIRED']}});}
+    if(route==='POST /admin/evals'){requireAdmin(user);const input=await body(req);if(!evaluationJobs)fail(409,'EVALUATION_DRIVER_NOT_CONFIGURED');const result=await evaluationJobs.start(input.stage,user.id);platform.audit(user.id,'evaluation_started',{id:result.id,stage:input.stage});return send(res,202,{...result,run:result.run || result});}
     if (route === 'GET /admin/evals/runs') {
       requireAdmin(user);
       const rawLimit = url.searchParams.get('limit');

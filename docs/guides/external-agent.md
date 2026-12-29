@@ -55,6 +55,12 @@ Each external step waits at most 180 seconds. Two cases have special live-mode h
 > [!NOTE]
 > Replay results remain protocol fixtures (no live model samples).
 
+## Review rejected work before comparing versions
+
+A CrewOS rejection is a candidate for a regression test. The comparison and pack-upgrade commands stop before executing either version when a row only checks formatting or still needs a business rule. This also applies to old exports that only carry the rejection reason.
+
+For an explicit correction, check that the exported rule rejects the original answer and accepts the corrected one. For an ambiguous rejection, create a separate reviewed case with the intended behavior and verify it on both answers. Keep the original rejection for reference. An automatically extracted correction does not count as human review for a live run.
+
 ## Next steps
 
 - Review variable names and defaults in [environment and configuration](../reference/env-and-config.md).
