@@ -2,23 +2,49 @@ import defaults from '../eval/defaults.json' with { type: 'json' };
 import { validRepeat } from '../eval/stability.mjs';
 import { randomUUID } from 'node:crypto';
 import { DAY, nextStep, stageOf } from '../eval/release-readiness.mjs';
+import { matchesLiveBuild } from './live-builds.mjs';
 
 function conflict(code, status = 409) {
   throw Object.assign(new Error(code), { code, status });
 }
 
-function stageEvidence(jobs, policy) {
+function stageEvidence(jobs, policy, versions) {
   const { runs = [], capabilities = {} } = jobs?.list() || {};
+  // configure() resolves names again when advancing. Check the loaded
+  // catalogue too, in case the stored rollout still points to an older pack.
+  const current = (variant, hash) => versions.some(v => v.variant === variant && v.hash === hash);
+  const bound = run => current(policy.stableVersion, policy.stableHash) && current(policy.canaryVersion, policy.canaryHash)
+    && matchesLiveBuild(run?.reports?.baseline, policy.stableVersion, policy.stableHash, run?.sampleCount)
+    && matchesLiveBuild(run?.reports?.candidate, policy.canaryVersion, policy.canaryHash, run?.sampleCount);
+  const obligations = jobs?.requiredReceipts?.() ?? [];
+  const sameL1Build = (row, digest) => capabilities.L1?.available && row?.scope === 'agent-pack' &&
+    row.agentId === policy.agentId && row.agentHash === policy.canaryHash &&
+    row.candidateVariant === policy.canaryVersion && row.configurationSha256 &&
+    row.configurationSha256 === digest;
+  const semantic = runs.find(r => r.stage === 'L2');
   return ['L1', 'L2', 'L3', 'security'].map(stage => {
     const run = runs.find(r => r.stage === stage);
     const live = stage === 'L2' || stage === 'L3';
     // A successful walkthrough or an earlier pack cannot satisfy this
     // release's L1 gate. Security remains an application-wide contract.
-    const scopedL1 = stage !== 'L1' || (capabilities.L1?.available && run?.scope === 'agent-pack' &&
-      run.agentId === policy.agentId && run.agentHash === policy.canaryHash &&
-      run.candidateVariant === policy.canaryVersion && run.configurationSha256 &&
-      run.configurationSha256 === capabilities.L1.configDigest);
-    const matched = !live ? scopedL1 : (run?.source === 'live-model' && run.candidateVariant === policy.canaryVersion
+    if (stage==='L1' && obligations.length) {
+      const reasons = new Set();
+      for (const {run:receipt,configDigest} of obligations) {
+        if (!receipt) reasons.add('L1_REVIEW_RECEIPT_REQUIRED');
+        else if (receipt.status!=='passed' || !(receipt.sampleCount>0)) reasons.add('L1_REVIEW_NOT_PASSED');
+        else if (!sameL1Build(receipt,configDigest)) reasons.add('L1_REVIEW_RECEIPT_STALE');
+      }
+      const passed = reasons.size===0;
+      const receipts = obligations.map(item=>item.run).filter(Boolean);
+      // Do not expose another owner's case text, identifiers or individual results.
+      return { stage, runId:null, status:passed?'passed':'blocked', passed, reasons:[...reasons],
+        updatedAt:receipts.length?Math.max(...receipts.map(r=>r.updatedAt)):null,
+        sampleCount:receipts.reduce((n,r)=>n+(r.sampleCount??0),0),multiTurn:null,passHatK:null };
+    }
+    const scopedL1 = stage !== 'L1' || sameL1Build(run,capabilities.L1?.configDigest);
+    const buildsMatch = live && bound(run) && (stage !== 'L3' || !bound(semantic) ||
+      ['baseline','candidate'].every(arm => run.reports[arm].selectedModel === semantic.reports[arm].selectedModel));
+    const matched = !live ? scopedL1 : (buildsMatch && run?.source === 'live-model' && run.candidateVariant === policy.canaryVersion
       && run.baselineVariant === policy.stableVersion && run.releaseGate?.passed === true
       && capabilities[stage]?.available && run.configurationSha256 && run.configurationSha256 === capabilities[stage].configDigest);
     const multiTurn = stage === 'L3' ? run?.multiTurn ?? null : null;
@@ -28,7 +54,8 @@ function stageEvidence(jobs, policy) {
       && multiTurn.trials === repeat * multiTurn.scenarios && multiTurn.retained === multiTurn.trials);
     return { stage, runId: run?.id ?? null, status: run?.status || 'missing', updatedAt: run?.updatedAt || null,
       passed: run?.status === 'passed' && Boolean(matched) && complete && run.sampleCount > 0, multiTurn,
-      reasons: run?.reasonCodes || capabilities[stage]?.reasonCodes || [],
+      reasons: live && run?.status === 'passed' && !buildsMatch ? ['LIVE_BUILD_BINDING_INVALID']
+        : run?.reasonCodes || capabilities[stage]?.reasonCodes || [],
       sampleCount: run?.sampleCount ?? null, passHatK: run?.metrics?.candidate?.passHatK ?? null };
   });
 }
@@ -76,7 +103,7 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
   }
 
   function progress() {
-    const policy = rollout.policy(), latest = last(), stages = stageEvidence(jobs, policy);
+    const policy = rollout.policy(), latest = last(), versions = rollout.versions(), stages = stageEvidence(jobs, policy, versions);
     const safety = rollout.safety({ since: latest.managed ? latest.at : 0 });
     const shadow = rollout.shadowSummary();
     const ab = policy.mode === 'ab_50_50' ? rollout.abMetrics(safety) : null;
@@ -89,7 +116,7 @@ export function createReleaseControl({ db, rollout, platform, transaction, jobs,
     }
     return { revision: latest.revision, policy, stages, safety, shadow, ab, step,
       drill: Boolean(latest.drill && policy.mode !== 'off'), drillAvailable: Boolean(rollout.fixture),
-      versions: rollout.versions(), live: rollout.live };
+      versions, live: rollout.live };
   }
 
   function overview() {

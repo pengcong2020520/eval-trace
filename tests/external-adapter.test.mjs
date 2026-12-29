@@ -5,6 +5,9 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as tick } from 'node:timers/promises';
+import { login, request } from '../scripts/test-helpers.mjs';
+import { digest } from '../app/eval/validation.mjs';
 import { createExternalAdapter, MAX_EXTERNAL_AGENT_TIMEOUT_MS, resolveExternalAgentTimeoutMs } from '../app/runtime/external-adapter.mjs';
 import { createApplication } from '../app/server/application.mjs';
 import { runEvaluation } from '../app/eval/runner.mjs';
@@ -84,6 +87,104 @@ test('webhook adapter runs a one-step pack with bounded input, L1 evidence and u
   assert.equal(received[0].attachments[0].sha256, attachment.sha256);
   assert.equal(received[0].agent.hash, catalogue.variants[catalogue.stable].hash);
   assert.equal(report.results[0].trials[0].usage.source, 'external-agent');
+});
+
+test('frozen chat trials send the original turns to the webhook and keep opposite constraints isolated',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'eval-chat-pack-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const catalogue=await pack(root,['deliver']);
+  const received=[];
+  const url=await serve(t,payload=>{
+    received.push(payload);
+    return {text:'# Answer\n'+payload.history?.[0]?.content,tools:[]};
+  });
+  const {app}=await appFor(t,createExternalAdapter({url,catalogue}));
+  const {token}=await login(app.baseUrl,'admin');
+  const post=(path,body,status=200)=>request(app.baseUrl,path,{token,body,method:'POST',status});
+  const get=path=>request(app.baseUrl,path,{token});
+  const base='/api/v1/datasets/'+(await post('/api/v1/datasets',{name:'history'})).id;
+  const prompt='Should I include it?';
+  const byKey=new Map();
+  for(const answer of ['include','omit']) {
+    const messages=[{role:'user',content:answer},{role:'assistant',content:'Which detail?'},{role:'user',content:prompt}];
+    byKey.set(answer,messages);
+    await post('/api/v1/traces',{traceId:answer,spanId:'root',input:{messages},output:[{role:'assistant',content:'wrong'}]});
+    await post(base+'/items/from-trace',{itemKey:answer,traceId:answer,assertions:{expectedReplies:['# Answer\n'+answer]}});
+  }
+  const {id:threadId}=await post('/sessions',{},201);
+  await post('/messages',{threadId,clientMessageId:'ordinary',text:prompt,history:byKey.get('omit').slice(0,2)},403);
+  const {id:versionId}=await post(base+'/versions',{});
+  let run=await post('/api/v1/experiments',{action:'run',versionId,repeat:2});
+  const deadline=Date.now()+15000;
+  while(run.status==='running'&&Date.now()<deadline) {
+    await tick(25);
+    run=await get('/api/v1/experiments/'+run.id);
+  }
+  assert.equal(run.status,'completed',JSON.stringify(run.summary));
+  assert.equal(received.length,4);
+  assert.equal(new Set(received.map(r=>r.ownerId)).size,4);
+  for(const [id,messages] of byKey) {
+    const matching=received.filter(r=>r.history?.[0]?.content===id);
+    assert.equal(matching.length,2);
+    for(const payload of matching) {
+      assert.deepEqual(payload.history,messages.slice(0,-1));
+      assert.equal(payload.prompt,prompt);
+      assert.doesNotMatch(JSON.stringify(payload),/wrong|expectedReplies/);
+    }
+    const row=run.items.find(item=>item.id===id);
+    assert.equal(row.inputHash,digest({messages}));
+    const trace=await get('/api/v1/traces/'+row.traceId);
+    assert.equal(trace.output,'# Answer\n'+id);
+    assert.deepEqual(trace.input,{messages});
+  }
+  assert.equal(run.summary.passed,4);
+  assert.equal(run.summary.cost,null);
+  assert.equal(run.config.admission,'diagnostic_only');
+});
+
+test('a complete chat attachment reaches the adapter intact and unsupported revision steps are rejected before dispatch',async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'eval-chat-files-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const catalogue=await pack(root,['deliver']);
+  const received=[];
+  const url=await serve(t,payload=>{
+    received.push(payload);
+    return {text:'# Answer\n'+payload.attachments[0]?.content,tools:[]};
+  });
+  const {app}=await appFor(t,createExternalAdapter({url,catalogue}));
+  const {token}=await login(app.baseUrl,'admin');
+  const api=(path,body,status=200)=>request(app.baseUrl,'/api/v1'+path,{token,body,method:body?'POST':'GET',status});
+  const messages=[{role:'user',content:'Only quote the source'},{role:'assistant',content:'Which file?'},
+    {role:'user',content:'See the attachment'}];
+  const input={messages,attachments:[attachment]};
+  const assertions={mustInclude:[attachment.content]};
+  for (const extra of [{revision:'change the answer'},{revisions:['change the answer']}]) {
+    const path='/datasets/'+(await api('/datasets',{name:'no confirmation step'})).id;
+    await api(path+'/items',{input:{...input,...extra},assertions});
+    const {id:versionId}=await api(path+'/versions',{});
+    assert.equal((await api('/experiments',{action:'run',versionId},400)).code,'INPUT_NOT_REPLAYABLE');
+  }
+  assert.equal((await api('/experiments')).total,0);
+  assert.equal(received.length,0);
+  await api('/traces',{traceId:'chat-with-file',spanId:'root',input,output:[{role:'assistant',content:'wrong'}]});
+  const base='/datasets/'+(await api('/datasets',{name:'with attachment'})).id;
+  const item=await api(base+'/items/from-trace',{traceId:'chat-with-file',assertions});
+  assert.deepEqual(item.input,input);
+  assert.equal(item.replayable,true);
+  const {id:versionId}=await api(base+'/versions',{});
+  let run=await api('/experiments',{action:'run',versionId});
+  const deadline=Date.now()+15000;
+  while(run.status==='running'&&Date.now()<deadline) {
+    await tick(25);
+    run=await api('/experiments/'+run.id);
+  }
+  assert.equal(run.status,'completed',JSON.stringify(run.summary));
+  assert.equal(run.summary.passed,1);
+  assert.equal(run.summary.validSamples,1);
+  assert.equal(received.length,1);
+  assert.deepEqual(received[0].history,messages.slice(0,-1));
+  assert.deepEqual(received[0].attachments,[attachment]);
+  assert.equal(run.items[0].inputHash,digest(input));
 });
 
 test('external adapter preserves only explicit replay-fixture usage provenance', async (t) => {

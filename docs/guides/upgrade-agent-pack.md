@@ -3,9 +3,9 @@
 > **Audience**: Agent builders reviewing a role or skill change<br>
 > **Time**: Minutes for replay. Live duration depends on the provider.<br>
 > **Prerequisites**: Node.js 24, two declarative Agent Packs and a nonempty case file<br>
-> **Result**: A JSON and Markdown report with L1, pass^k and a four-dimension comparison
+> **Result**: JSON and Markdown reports with L1 coverage, pass^k and the status of the four-dimensional gate
 
-Test a role or skill change before shipping by running both declarative Agent Packs against the same case file through the shared trial runner. You get JSON and Markdown reports with L1 results, `pass^k` and a four-dimension gate verdict.
+Test a role or skill change by running both declarative Agent Packs against the same case file. The default command runs an offline replay.
 
 ```bash
 npm run eval:pack-upgrade -- --baseline-dir ./packs/baseline --candidate-dir ./packs/candidate --dataset ./cases.json --repeat 3 --output artifacts/pack-upgrade.json
@@ -23,11 +23,8 @@ Each trial runs in a fresh account, workspace and session. The report labels fix
 
 ## Read the gate verdict
 
-The comparison uses L1 pass rate as its accuracy proxy unless both `--calibration` and `--rubric` are supplied for an admitted binary judge. It compares four dimensions.
+Start with `l1Gate`. It checks whether L1 assertion coverage or `pass^k` fell. Without a calibrated judge, both packs have `accuracy: null`, the report shows no Pareto ranking, and `gate.available` and `gate.passed` are both false.
 
-- **Accuracy** (higher)
-- **Coverage** (higher)
-- **P95 latency** (lower)
-- **Cost per valid result** (lower)
+For a four-dimensional comparison, supply both `--calibration` and `--rubric` and configure the [calibrated binary judge](../playbook/04-l2-binary-judge-and-rogan-gladen-calibration.md). The judge must score each output pair in both orders. The comparison favors higher corrected accuracy and L1 coverage, lower P95 latency and lower cost per valid result.
 
-Unknown cost makes the four-dimension release gate fail closed. Lower L1 coverage or lower `pass^k` also fails the candidate. Empty datasets and regressions return exit code `1`. Replay results validate the upgrade workflow only and do not establish real model quality or a production A/B result.
+For automation, check `gate.passed` in the JSON report. Replay exits with `0` when only the judge is absent and the L1 checks pass. Native and external runs exit with `1` when the judge is absent. Missing cost or latency, an empty dataset or a regression also returns `1`. Replay validates the workflow only and cannot establish live model quality or a production A/B result.

@@ -10,6 +10,7 @@ import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
 import { executeTrial, runEvaluation } from '../eval/runner.mjs';
 import { createRedactor } from '../observability/redaction.mjs';
 import { migrateLegacyTables, openDatabase } from '../data/sqlite-store.mjs';
+import { replayInput } from '../core/replay-input.mjs';
 
 const owners = new Set();
 const SECURITY_MODULE_FILE = new URL('../eval/security.mjs', import.meta.url);
@@ -65,7 +66,7 @@ async function runIsolatedReplayCase(scenario, signal, profile) {
     await abortable(app.listen(), signal);
     // A pack version must be selected by a real isolated evaluation account.
     // Ordinary application users are never granted the variant override.
-    const trial = profile.variant ? (await runEvaluation({
+    const trial = profile.variant || scenario.initialHistory ? (await runEvaluation({
       baseUrl: app.baseUrl, dataset:[{...scenario, source:'fixture', l1Assertions:scenario.assertions}],
       mode:'fixture', variant:profile.variant, timeoutMs:15000, signal,
     })).results[0].trials[0] : await executeTrial({
@@ -82,16 +83,17 @@ async function runIsolatedReplayCase(scenario, signal, profile) {
       requireBilling: false,
     });
     if (signal.aborted) problem('EVALUATION_INTERRUPTED');
+    const missingTape=[trial.taskFailureCode,trial.failureCode].includes('REPLAY_TAPE_MISSING');
     return {
       id: scenario.id,
       type: scenario.type,
-      passed: trial.pass,
-      status: trial.status,
+      passed: !missingTape && trial.pass,
+      status: missingTape?'blocked':trial.status,
       failures: trial.failures,
       checks: trial.checks || [],
       artifactHashes: trial.artifactHashes || [],
       elapsedMs: trial.elapsedMs ?? trial.wallElapsedMs,
-      ...(trial.taskFailureCode ? { taskErrorCode: trial.taskFailureCode } : {}),
+      ...(trial.taskFailureCode || missingTape ? { taskErrorCode: trial.taskFailureCode??trial.failureCode } : {}),
     };
   } finally {
     if (app) await app.close();
@@ -135,6 +137,8 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
     migrateLegacyTables(db, dataDir, 'evaluation-jobs.sqlite', [
       ['evaluation_jobs', 'evaluation_jobs', 'id,stage,status,owner_pid,created_ms,updated_ms,result_json,reason_json'],
     ]);
+    if (!db.prepare('PRAGMA table_info(evaluation_jobs)').all().some(column=>column.name==='owner_id'))
+      db.exec('ALTER TABLE evaluation_jobs ADD COLUMN owner_id TEXT');
     db.exec("UPDATE evaluation_jobs SET status='passed' WHERE status='completed'");
   } catch (error) {
     if (ownsDb) db.close();
@@ -186,16 +190,32 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
   let controller = null;
   let closePromise;
 
-  function capabilities() {
+  function l1Config(ownerId) {
+    const version = replayProfile && caseRevision ? caseRevision(ownerId) : null;
+    const snapshots=new Map();
+    for (const row of version??[]) {
+      if (!row.versionId) continue;
+      if (!snapshots.has(row.versionId)) snapshots.set(row.versionId,{
+        datasetId:row.datasetId,versionId:row.versionId,version:row.version,contentSha256:row.contentSha256,count:0,
+      });
+      if (row.itemId) snapshots.get(row.versionId).count++;
+    }
+    return {
+      empty:version && !version.some(row=>!row.versionId||row.itemId) && !replayProfile.cases.length,
+      configDigest:version ? digest([replayProfile.configDigest,version]) : replayProfile?.configDigest,
+      regressionVersions:[...snapshots.values()],
+    };
+  }
+
+  function capabilities(ownerId) {
     const securityAvailable = existsSync(SECURITY_MODULE_FILE);
-    const version = replayProfile && caseRevision ? caseRevision() : null;
-    const empty = version && !version.length && !replayProfile.cases.length;
+    const {empty,configDigest,regressionVersions}=l1Config(ownerId);
     return {
       L1: {
         available: !closing && !!replayProfile && !empty,
         reasonCodes: closing ? ['EVALUATION_DRIVER_CLOSED'] : !replayProfile ? ['EVALUATION_REPLAY_NOT_CONFIGURED'] :
           empty ? ['EVALUATION_CORE_EMPTY'] : [],
-        configDigest: version ? digest([replayProfile.configDigest,version]) : replayProfile?.configDigest,
+        configDigest,regressionVersions,
         candidateVariant: replayProfile?.variant, agentHash: replayProfile?.agentHash,
         scope: replayProfile?.kind,
         source: 'handwritten-protocol-fixture',
@@ -245,7 +265,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
     );
   }
 
-  async function execute(id, stage, signal, capability) {
+  async function execute(id, stage, signal, capability, ownerId) {
     const isLive = ['L2', 'L3'].includes(stage);
     const base = isLive
       ? {
@@ -260,7 +280,8 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
           failed: null,
         }
       : {
-          ...(stage === 'L1' ? { scope: capability.scope, configurationSha256: capability.configDigest } : {}),
+          ...(stage === 'L1' ? { scope: capability.scope, configurationSha256: capability.configDigest,
+            regressionVersions:capability.regressionVersions } : {}),
           source: stage === 'L1' ? 'handwritten-protocol-fixture' : 'application-boundary-contract',
           modelApiCalls: 0,
           cost: 0,
@@ -324,7 +345,8 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
         const core = replayProfile.cases;
         if (!Array.isArray(core)) problem('EVALUATION_CASE_SOURCE_INVALID');
 
-        const listed = await abortable(Promise.resolve().then(() => listCases()), signal);
+        const listed = await abortable(Promise.resolve().then(() => listCases(ownerId)), signal);
+        if (l1Config(ownerId).configDigest!==capability.configDigest) problem('EVALUATION_CASES_CHANGED');
         const entries = Array.isArray(listed) ? listed : listed?.cases;
         if (!Array.isArray(entries) || entries.some((item) => !item || typeof item !== 'object')) {
           problem('EVALUATION_CASE_SOURCE_INVALID');
@@ -336,6 +358,10 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
 
         let payloadBytes = 0;
         for (const item of selected) {
+          if (item.versionId) {
+            payloadBytes+=Buffer.byteLength(JSON.stringify(item.input));
+            continue;
+          }
           payloadBytes += Buffer.byteLength(typeof item.input?.text === 'string' ? item.input.text : '');
           for (const attachment of Array.isArray(item.input?.attachments) ? item.input.attachments : []) {
             payloadBytes += Buffer.byteLength(typeof attachment.content === 'string' ? attachment.content : '');
@@ -353,7 +379,10 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
             assertions: item.l1Assertions,
             attachments: item.attachments ?? [],
           })),
-          ...reviewed.map((item) => ({
+          ...reviewed.map((item) => item.versionId ? {
+            id:item.id,type:'reviewed-regression',versionId:item.versionId,itemId:item.itemId,
+            assertions:item.assertionSpec,...(replayInput(item.input)??{blocked:'INPUT_NOT_REPLAYABLE'}),
+          } : ({
             id: item.id,
             type: 'reviewed-regression',
             prompt: item.input?.text,
@@ -373,6 +402,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
           regressionCaseCount: reviewed.length,
           excludedCalibrationCases: entries.length - reviewed.length,
           datasetSha256: digest(scenarios),
+          planned:scenarios.length,
           details,
         };
 
@@ -380,6 +410,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
           if (signal.aborted) problem('EVALUATION_INTERRUPTED');
           let report;
           try {
+            if (scenario.blocked) problem(scenario.blocked);
             if (
               typeof scenario.id !== 'string' ||
               !scenario.id ||
@@ -406,19 +437,23 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
               id: scenario.id || '[invalid case]',
               type: scenario.type,
               passed: false,
-              status: 'failed',
+              status: scenario.versionId?'blocked':'failed',
               failures: [safeCode(error)],
             };
           }
           const safe = redactor.object(report);
+          if (scenario.versionId) Object.assign(safe,{versionId:scenario.versionId,itemId:scenario.itemId});
           if (report.artifactHashes) safe.artifactHashes = report.artifactHashes;
           details.push(safe);
           result.sampleCount = details.length;
           result.passed = details.filter((item) => item.passed).length;
           result.failed = details.length - result.passed;
+          result.blockedCaseCount=details.filter(item=>item.status==='blocked').length;
+          result.evaluatedCaseCount=result.sampleCount-result.blockedCaseCount;
           update(id, 'running', result);
         }
 
+        if (l1Config(ownerId).configDigest!==capability.configDigest) problem('EVALUATION_CASES_CHANGED');
         update(
           id,
           result.sampleCount > 0 && result.failed === 0 ? 'passed' : 'failed',
@@ -438,27 +473,52 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
     }
   }
 
+  // Resolve obligations outside the history page. A completed check for a
+  // different administrator cannot replace a missing or stale one. Only the
+  // release controller sees these receipts, never a caller of list(ownerId).
+  function requiredReceipts() {
+    if (!caseRevision || !replayProfile) return [];
+    const revisions = caseRevision(null);
+    const owners = new Set(revisions.map(row => row.snapshotOwner).filter(Boolean));
+    if (!owners.size) return [];
+    const last = db.prepare(`SELECT * FROM evaluation_jobs WHERE stage='L1' AND owner_id=?
+      ORDER BY created_ms DESC,rowid DESC LIMIT 1`);
+    return [...owners].map(owner => {
+      const revision = revisions.filter(row => !row.snapshotOwner || row.snapshotOwner===owner);
+      const row = last.get(owner);
+      return { configDigest:digest([replayProfile.configDigest,revision]), run:row ? view(row) : null };
+    });
+  }
+
   return {
-    list() {
+    requiredReceipts,
+    list(ownerId=null) {
       if (closed) problem('EVALUATION_DRIVER_CLOSED');
-      const runs = all('SELECT * FROM evaluation_jobs ORDER BY created_ms DESC,rowid DESC LIMIT 200').map(view);
+      // The internal release check uses the full application revision. A
+      // receipt for just one owner cannot clear another owner's obligations.
+      const runs = all(`SELECT * FROM evaluation_jobs WHERE owner_id IS NULL OR ? IS NULL OR owner_id=?
+        ORDER BY created_ms DESC,rowid DESC LIMIT 200`,ownerId,ownerId).map(view);
       const latestLive = runs.find(
         (item) => ['L2', 'L3'].includes(item.stage) && item.status === 'passed' && item.pareto?.available === true,
       );
+      const current=capabilities(ownerId);
+      for (const run of runs) if (run.stage==='L1') {
+        run.current=!!current.L1.available && !!run.configurationSha256 && run.configurationSha256===current.L1.configDigest;
+      }
       return {
         source: 'persisted-key-free-evaluation',
         runs,
-        capabilities: capabilities(),
+        capabilities: current,
         pareto: latestLive
           ? { ...latestLive.pareto, runId: latestLive.id }
           : { available: false, reasonCodes: ['LIVE_PARETO_EVIDENCE_REQUIRED'] },
       };
     },
 
-    async start(stage) {
+    async start(stage, ownerId=null) {
       if (closing) problem('EVALUATION_DRIVER_CLOSED');
       if (!['L1', 'security', 'L2', 'L3'].includes(stage)) problem('EVALUATION_STAGE_INVALID', 400);
-      const capability = capabilities()[stage];
+      const capability = capabilities(ownerId)[stage];
       if (!capability.available) problem(capability.reasonCodes[0]);
       if (active) problem('EVALUATION_BUSY');
 
@@ -470,13 +530,14 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
           problem('EVALUATION_BUSY');
         }
         run(
-          'INSERT INTO evaluation_jobs(id,stage,status,owner_pid,created_ms,updated_ms,result_json) VALUES(?,?,?,?,?,?,?)',
+          'INSERT INTO evaluation_jobs(id,stage,status,owner_pid,created_ms,updated_ms,owner_id,result_json) VALUES(?,?,?,?,?,?,?,?)',
           id,
           stage,
           'queued',
           process.pid,
           now,
           now,
+          stage==='L1'?ownerId:null,
           JSON.stringify({
             source: capability.source,
             sampleCount: null,
@@ -490,7 +551,7 @@ export function createEvaluationJobs({ dataDir, db: sharedDb = null, listCases, 
 
       controller = new AbortController();
       active = Promise.resolve()
-        .then(() => execute(id, stage, controller.signal, capability))
+        .then(() => execute(id, stage, controller.signal, capability, ownerId))
         .finally(() => {
           active = null;
           controller = null;

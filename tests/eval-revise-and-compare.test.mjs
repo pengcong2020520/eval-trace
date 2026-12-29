@@ -534,7 +534,7 @@ async function writeTape(tapeDir, { prompt, step, revision = '', instructions, o
   );
 }
 
-test('eval-compare CLI compares variants across --repeat 3 with multi-turn revise, pass^3 <= pass@3, calibrated L2 and 4D Pareto', async (t) => {
+test('eval-compare CLI compares variants across --repeat 3 with multi-turn revise, pass^3 <= pass@3, and no inferred semantic score from fixture calibration', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'eval-compare-cli-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -678,10 +678,17 @@ test('eval-compare CLI compares variants across --repeat 3 with multi-turn revis
   assert.ok(report.candidate.passAllK <= report.candidate.passAtK);
   assert.equal(report.baseline.passAllK, 0.5);
   assert.equal(report.candidate.passAllK, 1);
-  assert.equal(report.l2.available, true);
-  assert.equal(report.pareto.available, true);
+  assert.equal(report.l2.available, false);
+  assert.deepEqual(report.l2.reasonCodes, ['LIVE_CALIBRATION_REQUIRED']);
+  assert.equal(report.l2.baseline.observedRate, null);
+  assert.equal(report.l2.candidate.correctedRate, null);
+  assert.equal(report.delta.calibratedL2, undefined);
+  assert.equal(report.pareto.available, false);
+  assert.equal(report.pareto.frontierIds, undefined);
+  assert.equal(report.pareto.candidates.length, 2);
+  assert.ok(report.pareto.candidates.every(row => row.accuracy === null && row.isFrontier === undefined));
   assert.deepEqual(report.pareto.dimensions, ['accuracy', 'coverage', 'p95LatencyMs', 'costPerValid']);
-  assert.ok(report.pareto.frontierIds.includes('spec-agent@2.0.0'));
+  assert.match(markdown, /unavailable \(LIVE_CALIBRATION_REQUIRED/);
 
   assert.match(markdown, /# Variant Comparison Report/);
   assert.match(markdown, /replay-fixture/);
@@ -738,7 +745,10 @@ test('eval-compare distinguishes pass^3 < pass@3 under flaky provider across rep
   assert.equal(report.candidate.passAllK, 1);
   assert.equal(report.candidate.passAtK, 1);
   assert.ok(report.candidate.passAllK <= report.candidate.passAtK);
-  assert.equal(report.pareto.available, true);
+  assert.equal(report.pareto.available, false);
+  assert.equal(report.pareto.frontierIds, undefined);
+  assert.equal(report.pareto.candidates.length, 2);
+  assert.ok(report.pareto.candidates.every(row => row.accuracy === null && row.isFrontier === undefined));
 });
 
 test('eval-compare --fail-on-regression exits 0 on improvement and 1 on regression', async (t) => {

@@ -142,7 +142,7 @@ test('a slower candidate trades latency for accuracy, while an equally fast or f
   }
 });
 
-test('eval-compare CLI on showcase-v1-to-v2.jsonl proves v1.0.0 F1/F2/F3/F4 failures, v2.0.0 100% pass and observed Pareto tradeoffs', async (t) => {
+test('eval-compare CLI on showcase-v1-to-v2.jsonl proves v1.0.0 F1/F2/F3/F4 failures, v2.0.0 100% pass and explicit lack of judge evidence', async (t) => {
   const catalogue = loadVersionedCatalogue();
   assert.equal(catalogue.stable, 'doc-architect@1.0.0');
   assert.equal(catalogue.candidate, 'doc-architect@2.0.0');
@@ -239,28 +239,27 @@ test('eval-compare CLI on showcase-v1-to-v2.jsonl proves v1.0.0 F1/F2/F3/F4 fail
   );
 
   // Replay content is deterministic, while scheduling and disk time vary across hosts.
-  assert.equal(report.pareto.available, true);
+  assert.equal(report.pareto.available, false);
+  assert.ok(report.pareto.reasonCodes.includes('CALIBRATION_NOT_SUPPLIED'));
+  assert.equal(report.pareto.frontierIds, undefined);
   assert.deepEqual(report.pareto.dimensions, ['accuracy', 'coverage', 'p95LatencyMs', 'costPerValid']);
   const paretoV1 = report.pareto.candidates.find((row) => row.variant === 'doc-architect@1.0.0');
   const paretoV2 = report.pareto.candidates.find((row) => row.variant === 'doc-architect@2.0.0');
-  assert.equal(paretoV2.isFrontier, true);
-  assert.equal(paretoV2.dominatedBy, null);
+  assert.ok(paretoV1 && paretoV2);
   for (const [entry,arm] of [[paretoV1,report.baseline],[paretoV2,report.candidate]]) {
     const timings=arm.cases.flatMap(item=>item.trials.map(t=>t.elapsedMs)).sort((a,b)=>a-b);
     assert.equal(entry.p95LatencyMs,timings[Math.ceil(0.95*timings.length)-1]);
-    assert.equal(entry.accuracy,arm.l1PassRate);
+    assert.equal(entry.accuracy,null);
+    assert.equal(entry.accuracyBasis,null);
+    assert.equal(entry.isFrontier,undefined);
+    assert.equal(entry.dominatedBy,undefined);
     assert.equal(entry.coverage,arm.passAllK);
     assert.equal(entry.costPerValid,0);
   }
-  const dominates=paretoV2.p95LatencyMs<=paretoV1.p95LatencyMs;
-  assert.deepEqual(report.pareto.frontierIds,dominates?[paretoV2.id]:[paretoV1.id,paretoV2.id]);
-  assert.equal(paretoV1.isFrontier,!dominates);
-  assert.equal(paretoV1.dominatedBy,dominates?paretoV2.id:null);
-
   assert.match(markdown, /replay-fixture/);
   assert.match(markdown, /doc-architect@1\.0\.0/);
   assert.match(markdown, /doc-architect@2\.0\.0/);
-  assert.equal(markdown.includes('Dominated by `doc-architect@2.0.0`'),dominates);
+  assert.doesNotMatch(markdown, /Dominated by/);
 });
 
 test('verifyCaseRedGreen confirms verified_red_green (1.0.0 RED -> 2.0.0 GREEN) across Cases 2, 3, and 4', async (t) => {

@@ -100,7 +100,7 @@ npm run eval:pack-upgrade -- --baseline-dir ./my-pack-v1 --candidate-dir ./my-pa
 
 For a catalogue, compare named variants with `npm run eval:compare -- --agent-dir ./my-catalogue --baseline my-agent@1.0.0 --candidate my-agent@1.1.0 --dataset ./cases.json --repeat 3 --provider native`.
 
-Each trial runs with a fresh account, workspace, and session. Reports bind dataset, input, output, and artifact hashes. `pack-upgrade` fails on accuracy, L1 coverage, or pass^k regression and when complete latency/cost evidence is unavailable. `eval:compare` additionally writes multi-turn retention and explicit `pass^k` versus `pass@k` summaries.
+Each trial runs with a fresh account, workspace, and session. Reports bind dataset, input, output, and artifact hashes. Without a calibrated judge, the native and external `eval:pack-upgrade` commands above write L1 diagnostics and exit with `1`. Follow the [pack upgrade guide](upgrade-agent-pack.md#read-the-gate-verdict) to enable the four-dimensional gate and interpret the result. `eval:compare` additionally writes multi-turn retention and explicit `pass^k` versus `pass@k` summaries.
 
 ## Read evidence and choose the next loop (25–30 minutes)
 

@@ -4,6 +4,7 @@ import { runMetrics } from '../eval/paired-statistics.mjs';
 import { decode, hash, integer, isObject, json, parse, reject, requireValue, textField } from './contracts.mjs';
 import { normalize } from './telemetry.mjs';
 import { storeSpans } from './trace-store.mjs';
+import { trialEvidence, trialPlan } from './trial-evidence.mjs';
 
 const amount = value => Number.isFinite(value) && value>=0 ? value : null;
 const known = value => typeof value === 'string' && value.trim() ? value.slice(0,256) : null;
@@ -17,11 +18,10 @@ function provenanceOf(input, trusted) {
   return 'external-agent';
 }
 
-function prepareTrial(row,raw,versionItem) {
+function prepareTrial(report,row,raw,versionItem,plan,server) {
   requireValue(isObject(raw),'INVALID_TRIAL');
   const outcome = raw.pass ?? raw.passed;
   requireValue(typeof outcome === 'boolean','BINARY_OUTCOME_REQUIRED');
-  const input = versionItem?.input ?? row.input ?? row.prompt ?? raw.input ?? null;
   const output = raw.output ?? raw.reply ?? raw.text ?? null;
   const usage = raw.usage ?? raw.observedUsage ?? {};
   const elapsedMs = amount(raw.elapsedMs);
@@ -30,18 +30,18 @@ function prepareTrial(row,raw,versionItem) {
   const costCurrency = ['USD','CNY'].includes(currency) ? currency : null;
   const totalTokens = amount(raw.totalTokens ?? usage.totalTokens) ??
     (amount(usage.inputTokens) !== null && amount(usage.outputTokens) !== null ? usage.inputTokens+usage.outputTokens : null);
-  const inputHash = input == null ? known(raw.inputSha256) : digest(input);
   const failed = raw.status === 'failed' || raw.status === 'cancelled';
   const passed = !failed && outcome;
   const result = {
-    title:known(row.title),inputHash,input,output,usage,totalTokens,passed,
+    title:known(row.title),...trialEvidence(report,row,raw,versionItem,plan,server),output,usage,totalTokens,passed,
+    reportedStatus:known(raw.status),
     failureCode:known(raw.failureCode),failures:Array.isArray(raw.failures)?raw.failures.slice(0,50):[],
     checks:Array.isArray(raw.checks)?raw.checks.slice(0,100):[],
     roleSteps:Array.isArray(raw.roleSteps)?raw.roleSteps.slice(0,64):[],
     artifacts:Array.isArray(raw.artifacts)?raw.artifacts.slice(0,32):[],
     disagreement:raw.disagreement === true || raw.judgeDisagreement === true,
     stateRetentionPassed:raw.stateRetentionPassed ?? null,
-    reportedTraceId:known(raw.traceId),assertions:versionItem?.assertions ?? row.assertions ?? row.l1Assertions ?? null,
+    reportedTraceId:known(raw.traceId),
     traceIds:Array.isArray(raw.traceIds) ? raw.traceIds.map(known).filter(Boolean).slice(0,128) : [],
     tools:Array.isArray(raw.tools)?raw.tools.slice(0,128):[],
   };
@@ -51,7 +51,7 @@ function prepareTrial(row,raw,versionItem) {
     result.total=row.total; result.successes=row.successes;
   }
   return {passed:Number(passed), elapsedMs,costAmount,costCurrency,result,
-    status:result.total?'aggregate':failed?'error':'completed'};
+    status:result.total?'aggregate':result.reasons.length?'blocked':failed?'error':'completed'};
 }
 
 function trialSpans(trial, run, redactor) {
@@ -59,7 +59,7 @@ function trialSpans(trial, run, redactor) {
   const spanId=hash(traceId).slice(0,16);
   const root = {
     traceId,spanId,kind:'agent',name:trial.itemKey,agentId:run.agentId,agentVersion:run.agentVersion,agentHash:run.agentHash,
-    status:trial.status==='error'?'ERROR':'OK',errorCode:result.failureCode,elapsedMs,input:result.input,output:result.output,
+    status:['error','blocked'].includes(trial.status)?'ERROR':'OK',errorCode:result.failureCode,elapsedMs,input:result.input,output:result.output,
     usage:result.usage,costAmount:trial.costAmount,costCurrency:trial.costCurrency,model:result.usage?.model,
     links:result.traceIds.map(traceId=>({traceId})),
     metadata:{ sourceTraceId:result.reportedTraceId,artifacts:result.artifacts,checks:result.checks,details:trial.status },
@@ -94,6 +94,7 @@ export function storeExperiment(db,source,{userId,redactor,trusted=false,id=rand
   const name = known(input.name ?? input.label) ?? armVersion ?? 'Experiment';
   const provenance = provenanceOf(input,trusted);
   const seen = new Set(),trials=[];
+  const sampleCount=rows.reduce((n,row)=>n+(Array.isArray(row?.trials)?row.trials.length:1),0);
   for(const row of rows) {
     requireValue(isObject(row),'INVALID_CASE');
     const itemKey=textField(row.itemKey ?? row.id,160);
@@ -103,17 +104,20 @@ export function storeExperiment(db,source,{userId,redactor,trusted=false,id=rand
     if (item && row.input != null && digest(row.input)!==digest(item.input)) reject(409,'ITEM_INPUT_MISMATCH');
     const samples = row.trials ?? [row];
     requireValue(Array.isArray(samples) && samples.length>=1 && samples.length<=100 && trials.length+samples.length<=5000,'INVALID_TRIAL_COUNT');
-    for(const [index,sample] of samples.entries()) {
-      const trial = prepareTrial(row,sample,item);
+    const plan=trialPlan(input,row,samples,sampleCount);
+    const order=['trialIndex','trial'].find(key=>Number.isSafeInteger(samples[0]?.[key]));
+    const ordered=order&&!plan.reasons.includes('TRIAL_INDEX_CONFLICT')?samples.toSorted((a,b)=>a[order]-b[order]):samples;
+    for(const [index,sample] of ordered.entries()) {
+      const trial = prepareTrial(input,row,sample,item,plan,trusted&&existing);
       trials.push({ ...trial,id:randomUUID(),itemKey,itemId:item?.id ?? null,trialIndex:index,
         traceId:hash(json([id,itemKey,index])).slice(0,32) });
     }
   }
   const metrics = runMetrics(trials,k);
-  const datasetSha = version?.content_sha256 ?? known(input.datasetSha256) ??
-    digest(rows.map(r=>[r.itemKey ?? r.id,r.input ?? r.prompt ?? null,r.assertions ?? r.l1Assertions ?? null])
-      .sort(([a],[b])=>a.localeCompare(b)));
-  const config=json({groupId,arm,kind:known(input.kind),origin:trusted?'local':'import',k,admission:'diagnostic_only'});
+  const evidenceSha256=digest(trials.map(({itemKey,result:r})=>
+    [itemKey,r.inputType,r.inputHash,r.inputBindingSha256??null,r.revisionHash??null,r.scoringHash]).sort(([a],[b])=>a.localeCompare(b)));
+  const datasetSha = version?.content_sha256 ?? known(input.datasetSha256) ?? evidenceSha256;
+  const config=json({groupId,arm,kind:known(input.kind),origin:trusted?'local':'import',k,admission:'diagnostic_only',evidenceSha256});
   if (existing) {
     const saved=db.prepare(`UPDATE experiments SET status='completed',summary_json=?,config_json=?,provenance=?,updated_ms=?
       WHERE id=? AND status='running' AND created_by=?`).run(json(metrics),config,provenance,Date.now(),id,userId);
@@ -132,7 +136,7 @@ export function storeExperiment(db,source,{userId,redactor,trusted=false,id=rand
     storeSpans(db,trialSpans(t,run,redactor),{ownerId:userId,source:'experiment',provenance,now:run.createdMs,
       experimentId:id,itemId:t.itemId,trialIndex:t.trialIndex});
     add.run(t.id,id,t.itemId,t.itemKey,t.trialIndex,t.traceId,t.status,t.passed,t.elapsedMs,t.costAmount,t.costCurrency,json(t.result));
-    score.run(randomUUID(),t.id,t.traceId,t.passed,trusted?'observed':'reported',run.createdMs);
+    if (!t.result.reasons.length) score.run(randomUUID(),t.id,t.traceId,t.passed,trusted?'observed':'reported',run.createdMs);
   }
   return { id,name,provenance,summary:metrics };
 }
@@ -160,12 +164,18 @@ export function experiment(db,id) {
 export function loadTrials(db,id,item=null,detail=false) {
   const args=item?[id,item]:[id];
   const fields = detail ? 'result_json' : `json_object('title',json_extract(result_json,'$.title'),'inputHash',json_extract(result_json,'$.inputHash'),
+    'inputType',json_extract(result_json,'$.inputType'),'planned',json_extract(result_json,'$.planned'),'reasons',json_extract(result_json,'$.reasons'),
+    'revisionHash',json_extract(result_json,'$.revisionHash'),
+    'scoringHash',json_extract(result_json,'$.scoringHash'),'inputBindingSha256',json_extract(result_json,'$.inputBindingSha256'),
     'totalTokens',json_extract(result_json,'$.totalTokens'),'disagreement',json_extract(result_json,'$.disagreement'),
     'failureCode',json_extract(result_json,'$.failureCode'),'total',json_extract(result_json,'$.total'),
     'successes',json_extract(result_json,'$.successes')) AS result_json`;
   return db.prepare(`SELECT id,item_key,trial_index,trace_id,status,passed,elapsed_ms,cost_amount,cost_currency,${fields}
     FROM trials WHERE experiment_id=?${item?' AND item_key=?':''} ORDER BY item_key,trial_index`).all(...args).map(row=>{
     const t = decode(row);
+    // Older stored rows could overwrite a conflicting observation with the
+    // case header. Keep the receipt visible without certifying it again.
+    if (!Array.isArray(t.result.reasons)) t.result.reasons=['OUTCOME_UNVERIFIED'];
     if (t.result?.disagreement === 1) t.result.disagreement=true;
     return t;
   });

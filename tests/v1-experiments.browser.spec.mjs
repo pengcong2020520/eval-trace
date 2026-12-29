@@ -226,3 +226,27 @@ test('the import dialog rejects malformed reports and opens a paired comparison 
   await expect(button(page,/Fixed 1/)).toBeVisible();
   await fits(page);
 });
+
+test('missing repeats are excluded from comparison cards and remain inspectable in the drawer',async({page,request})=>{
+  const api=await apiClient(request);
+  const arm=complete=>({repeat:2,cases:Array.from({length:6},(_,i)=>({
+    id:'partial-'+i,input:'request '+i,trials:complete?[{pass:false},{pass:true}]:[{pass:true}],
+  }))});
+  const pair=await api('experiments',{baseline:arm(true),candidate:arm(false)});
+  await signIn(page,'/experiments?baseline='+pair.baseline.id+'&candidate='+pair.candidate.id);
+  await expect(page.getByText('Paired cases 0 / 6')).toBeVisible();
+  await expect(button(page,/Fixed 0/)).toBeVisible();
+  await expect(page.getByText('Significant',{exact:true})).toHaveCount(0);
+  await expect(page.getByTestId('stats-l1').locator('..')).toContainText('— → —');
+  await button(page,/Unknown 6/).click();
+  await button(page,'partial-0').click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('Recorded trials differ from the plan');
+  await expect(dialog.getByText('Unscored',{exact:true})).toBeVisible();
+  await expect(dialog).toContainText('No answers recorded for comparison.');
+  await expect(dialog).not.toContainText('null');
+  await expect(button(dialog,'Queue blind pair')).toHaveCount(0);
+  await dialog.getByLabel('Trial',{exact:true}).selectOption('1');
+  await expect(dialog).toContainText('Missing trial');
+  await fits(page);
+});

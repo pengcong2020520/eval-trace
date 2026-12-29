@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { digest, nonempty, timestamp, fail } from './validation.mjs';
 import { evaluateL1Assertions } from './l1-assertions.mjs';
 import { normalizeAttachments } from '../runtime/text-attachments.mjs';
+import { validHistory } from './conversation.mjs';
 
 export const VALID_TIERS = new Set(defaults.slices.tiers);
 export const VALID_CASE_TYPES = new Set(defaults.slices.caseTypes);
@@ -33,14 +34,39 @@ export function validateSliceMetadata(row, slices = defaults.slices) {
   return metadata;
 }
 
+// Validate the raw row before adapters discard provenance or choose an assertion alias.
+// Legacy exports carried just the rejection reason and a format check.
+export function requireCandidateRule(row, {live = false} = {}) {
+  const meta = row?.metadata;
+  const legacy = meta && ['packId','packVersion','nodeId','roleId','reason'].every(key => Object.hasOwn(meta,key));
+  if (row?.source !== 'crewos-candidate' && !legacy) return;
+  const checks = row.l1Assertions?.checks;
+  const includes = (type, target) => checks.some(check => {
+    if (check?.type !== type || check.target !== target) return false;
+    const values = check.patterns ?? [check.pattern];
+    return Array.isArray(values) && values.length > 0 && values.every(s => typeof s === 'string' && s.trim());
+  });
+  const corrected = meta?.ruleStatus === 'explicit_correction' && !row.assertionSpec && !row.assertions &&
+    Array.isArray(checks) && includes('regexInclude','document') && includes('regexExclude','all') &&
+    !checks.some(check => check?.id === 'requires-business-rule');
+  if (!corrected) fail('EVAL_BUSINESS_RULE_REQUIRED',
+    'This rejection needs a verified business rule. Review the failed and corrected answers before scoring.');
+  if (live) fail('EVAL_DATASET_PROVENANCE_REQUIRED');
+  // Keep proof of origin but do not copy a private rejection or project metadata.
+  return {source:'crewos-candidate', metadata:{ruleStatus:meta.ruleStatus}};
+}
+
 export function validateDataset(rows, { mode = 'fixture', allowGeneratedRedteam = false, slices = defaults.slices } = {}) {
   if (!['fixture', 'live'].includes(mode)) fail('EVAL_MODE_INVALID');
   if (!Array.isArray(rows) || !rows.length) fail('EVAL_DATASET_EMPTY');
   const ids = new Set(), inputs = new Set();
   return rows.map((row) => {
+    const candidate = requireCandidateRule(row);
     nonempty(row?.id, 'case.id', 100);
     if (ids.has(row.id)) fail('EVAL_DATASET_DUPLICATE_ID'); ids.add(row.id);
     const prompt = row.input?.text ?? row.prompt;
+    const {initialHistory=[]}=row;
+    if (!validHistory(initialHistory) || initialHistory.length && mode==='live') fail('INPUT_NOT_REPLAYABLE');
     const revision = row.input?.revision ?? row.revision ?? '';
     const attachments = row.input?.attachments ?? row.attachments ?? [];
     nonempty(prompt, 'case prompt');
@@ -70,7 +96,8 @@ export function validateDataset(rows, { mode = 'fixture', allowGeneratedRedteam 
     if (row.rubricIds !== undefined && (!Array.isArray(row.rubricIds) || !row.rubricIds.length || new Set(row.rubricIds).size !== row.rubricIds.length || row.rubricIds.some((r) => typeof r !== 'string' || !r.trim()))) fail('EVAL_DATASET_RUBRIC_INVALID');
     return {
       id: row.id, prompt, revision, attachments: validatedAttachments, l1Assertions: assertions,
-      source: row.source || 'fixture', rubricIds: row.rubricIds || [], securityAssertions: row.securityAssertions || null,
+      ...(initialHistory.length?{initialHistory:structuredClone(initialHistory)}:{}),
+      source: row.source || 'fixture', ...candidate, rubricIds: row.rubricIds || [], securityAssertions: row.securityAssertions || null,
       ...(revisions ? { revisions } : {}),
       ...(retention ? { mustRetainAcrossRevisions: retention } : {}),
       ...sliceMetadata,

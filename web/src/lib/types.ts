@@ -56,6 +56,7 @@ export interface Snapshot {
 }
 export interface Collection extends Dataset { versions:Snapshot[] }
 export interface Sample {
+  replayable?:boolean;
   id:string;itemKey:string;split:Split;tags:string[];input:unknown;expected:unknown;assertions:Record<string,unknown>;
   sourceTraceId:string|null;sourceSpanId:string|null;status:string;tddStatus:string;versionId:string|null;
   tier:string|null;caseType:string|null;

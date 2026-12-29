@@ -3,10 +3,11 @@ import { decode, hash, json } from './contracts.mjs';
 import { autoRepair,refreshRepairs } from './repair-runner.mjs';
 import { autoStudy } from './cause-studies.mjs';
 import { message } from './badcase-analysis.mjs';
+import { readEvaluations } from './evaluation-receipts.mjs';
 import { compareProof, compareVersions, completeSession, orderAttempts } from './regression-evidence.mjs';
 import { completeTrials, plannedRepeat } from '../eval/stability.mjs';
 
-const select=`SELECT b.*,r.cohort,r.trial,json_extract(r.result_json,'$.repeat') repeat,t.agent_version,t.output_json,q.status review_status,d.verdict,
+const select=`SELECT b.*,r.owner_id,r.source,r.session_id,r.cohort,r.trial,json_extract(r.result_json,'$.repeat') repeat,t.agent_version,t.output_json,q.status review_status,d.verdict,
   json_extract(d.data_json,'$.regressionId') item_id,
   json_extract(d.data_json,'$.fields.correctedOutput') correction
   FROM badcase_index b JOIN traces t USING(trace_id) JOIN trace_requests r USING(trace_id) LEFT JOIN review_queue q ON b.queue_id=q.id
@@ -39,6 +40,9 @@ function judge(db,source,candidate) {
     return ['unknown','unresolved'];
   if(business!=='passed'||!['L1','L2'].every(k=>gate.some(([name])=>name===k))||gate.some(([,v])=>!green(v)))
     return ['unknown','gates'];
+  // A bound request grade can contradict a green producer claim. It cannot
+  // replace missing evidence, a human decision or a failed assertion.
+  if(readEvaluations(db,candidate).judge?.status==='failed')return ['unknown','judge_disagreement'];
   const missing=compareProof(source,candidate,reply);
   return missing?['unknown',missing]:['passed','matched'];
 }
@@ -96,6 +100,20 @@ export function compareIncoming(db,id) {
     compare(db,source,candidate);
     summarize(db,source);
   }
+}
+
+// Both imported and locally judged receipts commit on the application
+// connection. Reuse the full attempt ordering here so a late vote on an
+// older revision cannot revoke a newer verified panel.
+export function watchRetestVerdicts(db) {
+  db.function('recheck_retest', id => { compareIncoming(db,id); return null; });
+  db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS bc_request_verdict AFTER INSERT ON main.evaluation_receipts
+    WHEN new.scope='request' AND json_extract(new.grade_json,'$.status')='failed'
+    BEGIN SELECT recheck_retest(new.anchor); END`);
+  const stale=db.prepare(`SELECT DISTINCT r.candidate_id FROM badcase_runs r
+    JOIN evaluation_receipts e ON e.anchor=r.candidate_id AND e.scope='request'
+    WHERE r.status='passed' AND json_extract(e.grade_json,'$.status')='failed'`).all();
+  for(const row of stale)compareIncoming(db,row.candidate_id);
 }
 
 // Rebuild on second review and undo as well as on import. A machine proposal

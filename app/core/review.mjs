@@ -4,11 +4,12 @@ import { activeFailure, taxonomy } from './taxonomy.mjs';
 import { decode, isObject, json, paging, reject, requireValue, textField } from './contracts.mjs';
 import { transaction } from './sql.mjs';
 import { enqueue, loadReview, syncQueue } from './review-material.mjs';
+import { reviewedInput } from './replay-input.mjs';
+import { reviewUndoMs as undoWindow } from './reviewed-regressions.mjs';
 
 import { syncRecurrences } from './badcases.mjs';
 import { reviewChanged } from './badcase-runs.mjs';
 
-const undoWindow=5000;
 function list({db,url,user}) {
   const {limit,offset}=paging(url.searchParams);
   const from=`FROM review_queue q
@@ -63,7 +64,7 @@ function ensureSet(db,kind) {
 
 function promote(db,row,material,fields,id,verified) {
   const fail=fields.verdict==='fail';
-  const input=material.messages.length===1 ? material.messages[0].content : {messages:material.messages};
+  const input=reviewedInput(material);
   const expected={decisionId:id,humanPass:!fail,candidateOutput:material.outputs[0],
     ...(fail?{failedOutput:material.outputs[0],correctedOutput:fields.correctedOutput.trim()}:{}),note:fields.note};
   const entry={input,expected,itemKey:id,sourceTraceId:row.traceId,sourceSpanId:material.spanId,tags:fail?[fields.failureId]:[]};
@@ -71,7 +72,9 @@ function promote(db,row,material,fields,id,verified) {
   // answer quote to a binary judge. Keep it out of the calibration set.
   const calibration=material.outputs[0].trim()?saveItem(db,ensureSet(db,'calibration'),{...entry,split:'dev'},{reviewed:true}):null;
   const regression=fail ? saveItem(db,ensureSet(db,'regression'),{...entry,split:'regression',assertions:verified.assertions},{reviewed:true}) : null;
-  return {calibrationId:calibration?.id ?? null,regressionId:regression?.id ?? null};
+  return {calibrationId:calibration?.id ?? null,regressionId:regression?.id ?? null,
+    ...(regression?{regressionDatasetId:regression.datasetId,agentId:Object.hasOwn(material,'agentId')?material.agentId:db.prepare('SELECT agent_id FROM traces WHERE trace_id=?')
+      .get(row.traceId)?.agent_id??null}:{})};
 }
 
 function scoreDecision(db,id,row,material,verdict,role,now) {

@@ -2,6 +2,7 @@ import { demo, demoPasswordFor } from './demo-accounts.mjs';
 import { randomUUID } from 'node:crypto';
 import { roleStepsFromTurns } from '../runtime/external-adapter.mjs';
 import { validateDataset } from './dataset.mjs';
+import { conversationInput, trialBinding } from './conversation.mjs';
 import { endpoint, nonempty, finite, digest, fail } from './validation.mjs';
 import { passHatK, percentile } from './metrics.mjs';
 import { evaluateL1Assertions } from './l1-assertions.mjs';
@@ -456,7 +457,9 @@ export async function executeTrial({
   const request = createApiClient({ baseUrl: base, fetchImpl, variant, requestTimeoutMs });
   const assertions = scenario.l1Assertions ?? scenario.assertions;
   const attachments = Array.isArray(scenario.attachments) ? scenario.attachments : [];
-  const revision = scenario.revision || '';
+  const history=scenario.initialHistory??[];
+  const inputSha256=digest(conversationInput(scenario.prompt,history));
+  const binding=trialBinding({...scenario,revisions:undefined,attachments});
   const shouldStopOnWaiting = stopOnWaiting ?? assertions?.expectedStatus === 'waiting';
   const simulator = resolveReviseSimulator(scenario, reviseSimulator);
   const mustRetain = validateRetentionList(scenario.mustRetainAcrossRevisions);
@@ -516,6 +519,7 @@ export async function executeTrial({
         threadId,
         clientMessageId,
         text: scenario.prompt,
+        ...(history.length?{history}:{}),
         attachments: attachments.map((attachment) => ({ path: attachment.path, sha256: attachment.sha256 })),
       },
       requestSignal: trialSignal,
@@ -690,9 +694,7 @@ export async function executeTrial({
     }
 
     const output = artifacts.map((artifact) => artifact.content).join('\n') || evidence.replyText;
-    const inputBinding = usesMultiTurn
-      ? { prompt: scenario.prompt, revision, revisions: revisionHistory, attachments }
-      : { prompt: scenario.prompt, revision, attachments };
+    const inputBinding = usesMultiTurn ? {...binding,revisions:revisionHistory} : binding;
     outcome = {
       trialId,
       trialAccount: username,
@@ -717,7 +719,7 @@ export async function executeTrial({
           (gate.pass ? null : !retention.stateRetentionPassed ? 'F4_CROSS_TURN_STATE_LOSS' : 'L1_ASSERTION_FAILED')),
       output,
       outputSha256: digest(output),
-      inputSha256: digest(scenario.prompt),
+      inputSha256,
       inputBindingSha256: digest(inputBinding),
       artifactHashes: artifacts.map((artifact) => artifact.sha256),
       traceIds: turns.map(turn => turn.traceId).filter(Boolean),
@@ -766,8 +768,8 @@ export async function executeTrial({
       stepElapsedMs: turns
         .filter((turn) => turn.taskId === clientMessageId && Number.isFinite(turn.elapsedMs) && turn.elapsedMs >= 0)
         .map((turn) => turn.elapsedMs),
-      inputSha256: digest(scenario.prompt),
-      inputBindingSha256: digest({ prompt: scenario.prompt, revision, attachments }),
+      inputSha256,
+      inputBindingSha256: digest(binding),
       artifactHashes: [],
     };
     return assignRoleSteps(outcome, turns, clientMessageId);
@@ -846,6 +848,7 @@ export async function runEvaluation({
         for (let trialIndex = 0; trialIndex < repeat; trialIndex++) trials.push(await isolatedTrial(scenario));
         const successes = trials.filter((trial) => trial.pass).length;
         results[index] = {
+          ...(scenario.source==='crewos-candidate'?{source:scenario.source,metadata:scenario.metadata}:{}),
           id: scenario.id,
           ...(scenario.tier ? { tier: scenario.tier } : {}),
           ...(scenario.tags ? { tags: scenario.tags } : {}),

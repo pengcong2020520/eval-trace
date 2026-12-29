@@ -1,8 +1,8 @@
 import {createHash} from 'node:crypto';
+import {validHistory,validText} from './conversation.mjs';
 
 const hash=text=>createHash('sha256').update(text).digest('hex');
 const fingerprint=value=>hash(JSON.stringify(value));
-const validText=v=>typeof v==='string'&&!!v.trim()&&!v.includes('[REDACTED');
 function check(value,code) {
   if(!value)throw Object.assign(new Error(code),{code});
 }
@@ -14,9 +14,7 @@ export function trialManifest(definition) {
   check(conditions&&typeof conditions==='object'&&Array.isArray(scenarios),'INVALID_TRIAL_PLAN');
   return {series,cohort,agent,model,revision,conditionDigest:fingerprint(conditions),repeat,
     scenarios:scenarios.map(({caseId,topic,initialHistory=[],inputs})=>{
-      check(Array.isArray(inputs)&&inputs.every(validText)&&Array.isArray(initialHistory)&&
-        initialHistory.every(m=>m&&['assistant','user'].includes(m.role)&&validText(m.content)&&
-          Object.keys(m).every(k=>k==='role'||k==='content')),'INVALID_TRIAL_INPUT');
+      check(Array.isArray(inputs)&&inputs.every(validText)&&validHistory(initialHistory),'INVALID_TRIAL_INPUT');
       return {caseId,topic,initialHash:fingerprint(initialHistory),inputs:inputs.map(hash)};
     })};
 }

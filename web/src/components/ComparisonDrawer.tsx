@@ -4,7 +4,7 @@ import type { ComparisonCase, Pair, Trial } from '../lib/experiments';
 import type { Line } from '../lib/diff';
 import { collapse, lineDiff } from '../lib/diff';
 import { useAbortableFetch } from '../lib/hooks';
-import { api } from '../lib/api';
+import { api, message } from '../lib/api';
 import { duration, number, object, pretty, useLang } from '../lib/i18n';
 import { href } from '../lib/router';
 import { Badge, Busy, CodeBlock, Dialog, Problem, Tabs } from './Shared';
@@ -65,7 +65,8 @@ function Comparison({data}:{data:ComparisonCase}){
   const size=Math.max(data.baseline.length,data.candidate.length);
   const checks=trials.map(fields),names=[...new Set(checks.flatMap(m=>[...m.keys()]))];
   const roles=trials.map(roleList),keys=[...new Set(roles.flatMap(m=>[...m.keys()]))];
-  const outputs=trials.map((trial,i)=>pretty(role?roles[i].get(role)?.output:trial?.result.output));
+  const rawOutputs=trials.map((trial,i)=>role?roles[i].get(role)?.output:trial?.result.output);
+  const outputs=rawOutputs.map(value=>value==null?'':pretty(value));
   async function enqueue(pair:boolean) {
     save(true);setError(undefined);setStatus('');
     try {
@@ -76,6 +77,7 @@ function Comparison({data}:{data:ComparisonCase}){
     } catch(e){setError(e);}finally{save(false);}
   }
   return <div className={'column '+styles.comparison}>
+    {!data.paired&&data.reasons?.map(reason=><p key={reason} className="small danger">{message(reason,t)}</p>)}
     <div className="row wrap">
       {size>1&&<div className="grow">
         <select aria-label={t('第几次采样','Trial')} value={index} onChange={e=>{
@@ -84,25 +86,34 @@ function Comparison({data}:{data:ComparisonCase}){
       </div>}
       {b?.traceId&&<button className="button dense" disabled={pending} onClick={()=>enqueue(false)}>
         <ClipboardList size={14}/>{t('标注候选回答','Review candidate')}</button>}
-      {a?.traceId&&b?.traceId&&<button className="button dense" disabled={pending} onClick={()=>enqueue(true)}>{t('送成对盲评','Queue blind pair')}</button>}
+      {data.paired&&a?.traceId&&b?.traceId&&<button className="button dense" disabled={pending} onClick={()=>enqueue(true)}>{t('送成对盲评','Queue blind pair')}</button>}
       {status&&<span className="positive small" role="status">{status}</span>}
     </div>
     <Problem error={error}/>
     <div className={styles.arms}>{trials.map((trial,i)=><div key={i}>
       <div className="row spread wrap"><h3>{i?t('候选','Candidate'):t('基线','Baseline')}</h3>
-        {trial&&<Badge tone={trial.passed?'good':'bad'}>{trial.passed?t('通过','Passed'):t('失败','Failed')}</Badge>}</div>
+        {trial&&(trial.result.reasons?.length?<Badge tone="warn">{t('未计分','Unscored')}</Badge>:
+          <Badge tone={trial.passed?'good':'bad'}>{trial.passed?t('通过','Passed'):t('失败','Failed')}</Badge>)}</div>
       {trial?<>
-        <span className="small quiet">{duration(trial.elapsedMs)} · {number(trial.result.totalTokens)} tokens</span>
+        {(trial.elapsedMs!=null||trial.result.totalTokens!=null)&&<span className="small quiet">
+          {[trial.elapsedMs!=null?duration(trial.elapsedMs):null,trial.result.totalTokens!=null?
+            number(trial.result.totalTokens)+t(' 个词元',' tokens'):null].filter(Boolean).join(' · ')}</span>}
         {trial.traceId&&<a href={href('traces',{trace:trial.traceId,tab:'path'})} className="link">
           {t('查看调用链','View spans')}<ArrowUpRight size={14}/></a>}
         {trial.sourceTraceIds?.map((trace,j)=><a key={trace} href={href('traces',{trace,tab:'path'})} className="link">
           {t('原始调用链','Original trace')} {j+1}<ArrowUpRight size={14}/></a>)}
-        {Array.isArray(trial.result.failures)&&trial.result.failures.map((entry,j)=><p key={j} className="small break danger">{pretty(entry)}</p>)}
+        {Array.isArray(trial.result.failures)&&trial.result.failures.map((entry,j)=><p key={j} className="small break danger">
+          {typeof entry==='string'&&/^[A-Z][A-Z0-9_]+$/.test(entry)?message(entry,t):pretty(entry)}</p>)}
       </>:<span className="quiet">{t('无对应采样','Missing trial')}</span>}
     </div>)}</div>
     <details><summary>{t('输入与规则','Inputs and rules')}</summary>
       {trials.map((trial,i)=>trial&&<CodeBlock key={i} label={i?t('候选','Candidate'):t('基线','Baseline')}
-        value={{input:trial.result.input,assertions:trial.result.assertions,tools:trial.result.tools,usage:trial.result.usage}}/>)}
+        value={{input:trial.result.input,revisionHistory:trial.result.revisionHistory,
+          inputHash:trial.result.inputHash,declaredInputHash:trial.result.declaredInputHash,
+          reportedInputSha256:trial.result.reportedInputSha256,inputBindingSha256:trial.result.inputBindingSha256,
+          reportedTrialIndex:trial.result.reportedTrialIndex,reportedStatus:trial.result.reportedStatus,
+          assertions:trial.result.assertions,scoringHash:trial.result.scoringHash,scoringEvidence:trial.result.scoringEvidence,
+          tools:trial.result.tools,usage:trial.result.usage}}/>)}
     </details>
     {names.length>0&&<div className="table-wrap">
       <table><thead><tr><th>{t('规则','Assertion')}</th><th>{t('基线','Baseline')}</th><th>{t('候选','Candidate')}</th></tr></thead>
@@ -121,7 +132,9 @@ function Comparison({data}:{data:ComparisonCase}){
         <>{pretty(step.status)} · {duration(typeof step.elapsedMs==='number'?step.elapsedMs:null)}
           <span>{pretty(step.skillsUsed)}</span></>:t('未记录该步骤','No matching role')}</div>;
     })}</div>}
-    <OutputDiff key={index+':'+role} before={outputs[0]} after={outputs[1]}/>
+    {rawOutputs.every(value=>value==null)
+      ? <p className="small quiet">{t('没有记录回答内容，暂时无法对比。','No answers recorded for comparison.')}</p>
+      : <OutputDiff key={index+':'+role} before={outputs[0]} after={outputs[1]}/>}
   </div>;
 }
 export default function ComparisonDrawer({pair,itemKey,close}:{pair:Pair;itemKey:string;close:()=>void}) {

@@ -32,7 +32,9 @@ Run these commands from the repository root with Node.js 24 or later to launch l
 
 ## Export and verify reviewed data
 
-For the v0.2 case archive, send an authenticated administrator request to [`POST /admin/dataset/export`](platform-console-api.md#reviewed-datasets) with target `all` and save the result as `artifacts/reviews.json`. With at least one L1 case that has a matching replay tape, run the commands below. For current cases, use [snapshot export](evaluation-api.md#save-a-case) and run the experiment on that snapshot.
+**Console snapshots.** In **Datasets**, select the published snapshot and choose **Run experiment**. API clients can [run the same version](evaluation-api.md#run-and-compare) with its `versionId`. Console JSON and JSONL exports carry case data but omit the server's review decisions. Both `eval:dataset` and `eval:compare` stop before converting these files. Renaming fields or extracting the final message can lose conversation history and cannot establish who reviewed a case.
+
+**v0.2 case archives.** Send an authenticated administrator request to [`POST /admin/dataset/export`](platform-console-api.md#reviewed-datasets) with target `all` and save the result as `artifacts/reviews.json`. With at least one L1 case that has a matching replay tape, run the commands below.
 
 ```sh
 npm run eval:dataset -- --input artifacts/reviews.json --target regression --dataset-version 1.0.0
@@ -119,7 +121,7 @@ Use `--repeats 2` with `eval:calibrate` to test repeatability on fresh binary ju
 
 ### Compare agent variants
 
-`eval:compare` writes JSON and Markdown reports covering L1 pass rate, multi-turn `/revise` retention, `pass^k` vs `pass@k`, per-case outputs/checks/failures/usage/roleSteps, and the 4D Pareto frontier.
+`eval:compare` writes JSON and Markdown reports covering L1 pass rate, multi-turn `/revise` retention, `pass^k` vs `pass@k`, and per-case outputs, checks, failures, usage and role steps.
 
 | Flag | Default or values | Purpose |
 | --- | --- | --- |
@@ -129,7 +131,7 @@ Use `--repeats 2` with `eval:calibrate` to test repeatability on fresh binary ju
 | `--dataset` | Selected pack’s `l1Suite`, or the built-in suite for the default replay | JSON or JSONL. Supply a dataset when the selected pack has no suite. |
 | `--repeat` | `3` | Trial count `k` |
 | `--provider` | `replay` (default), `native`, `external` | Execution provider |
-| `--calibration` | Optional | Applies Rogan–Gladen L2 correction |
+| `--calibration` | Optional | Use a validated live calibration for Rogan–Gladen correction after a configured judge scores each output pair in both orders |
 | `--fail-on-regression` | Off | Exits with status `1` whenever candidate `l1PassRate`, `passAllK`, or `reviseRetentionRate` regresses below baseline |
 | `--timeout-ms` | `1,000`–`3,600,000` ms | Whole trial budget. Also sets the per-call timeout (capped at `1,500,000` ms) for an external provider without `EXTERNAL_AGENT_TIMEOUT_MS` |
 | `--save-db <dataDir>` | Optional | Persists evaluated baseline and candidate snapshots directly into `<dataDir>/eval-trace.sqlite` (`eval_run_records`) |
@@ -142,7 +144,9 @@ Without `--timeout-ms`, `EVAL_TRIAL_TIMEOUT_MS` sets the whole trial budget. Oth
 > [!IMPORTANT]
 > When an external adapter declares `usage.source: "replay-fixture"`, comparison reports and saved runs retain `replay-fixture` provenance, and reports set `syntheticEvidence: true`. This labels deterministic replay evidence and never represents live model evidence.
 
-The 4D Pareto calculation follows the same rules for all providers. See the [short video growth pack](../../examples/short-video-growth/README.md) for a deterministic four-role example.
+The 4D Pareto frontier requires measured L2 accuracy, coverage, latency and comparable cost. Without a configured judge and valid live calibration, the report keeps the rule results, sets `l2.available` and `pareto.available` to `false`, leaves accuracy empty and omits the L2 delta. Fixture calibration alone supplies no judgments. Invalid live evidence or a failed judge call still stops the comparison.
+
+See the [short video growth pack](../../examples/short-video-growth/README.md) for a deterministic four-role example.
 
 ### Verify observability and live security
 

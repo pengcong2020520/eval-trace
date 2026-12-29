@@ -1,6 +1,7 @@
 import type { CaseMetrics, Comparison, Experiment, TestResult } from '../lib/experiments';
 import type { Translate } from '../lib/i18n';
 import { duration, number, percent, useLang } from '../lib/i18n';
+import { message } from '../lib/api';
 import { Badge } from './Shared';
 import styles from '../pages/Experiments.module.css';
 
@@ -15,7 +16,12 @@ export function Outcome({bucket}:{bucket:string}) {
 }
 export function CaseStatus({item}:{item?:CaseMetrics|null}){
   const {t}=useLang();
-  if(!item||item.passed===null)return <span className="quiet">—</span>;
+  if(!item)return <span className="quiet">—</span>;
+  if(item.passed===null)return <span className="small quiet">
+    {item.planned!=null&&item.planned!==item.total?
+      t('已记录 ','Recorded ')+item.total+t(' 次，计划 ',' trials, planned ')+item.planned+t(' 次',''):
+      item.reasons?.length?message(item.reasons[0],t):'—'}
+  </span>;
   return <div className="column">
     <span className={item.passed?'positive':'danger'}>
       {item.passed?t('通过','Pass'):t('失败','Fail')} · {item.successes} / {item.total}
@@ -36,7 +42,7 @@ function Evidence({test}:{test?:TestResult}){
 }
 type Metric='l1'|'passAtK'|'passHatK'|'p95Ms'|'tokens'|'cost';
 function value(run:Experiment,key:Metric) {
-  const s=run.summary;
+  const s=run.pairedSummary??run.summary;
   if(key==='l1')return percent(s.l1?.rate);
   if(key==='p95Ms')return duration(s.p95Ms);
   if(key==='cost')return s.cost==null?'—':(s.currency||'')+' '+number(s.cost,6);
@@ -60,6 +66,7 @@ function Bootstrap({test,metric}:{test:TestResult;metric:Metric}){
 export function Metrics({data}:{data:Comparison}) {
   const {t}=useLang();
   const {baseline:a,candidate:b,k,statistics:s}=data;
+  const left=a.pairedSummary??a.summary,right=b.pairedSummary??b.summary;
   const keys:[Metric,string][]=[['l1',t('L1 通过率','L1 pass rate')],['passAtK','pass@'+k],['passHatK','pass^'+k],
     ['p95Ms',t('P95 耗时','P95 latency')],['tokens',t('词元与费用','Tokens and cost')]];
   return <div className={styles.metrics}>
@@ -74,8 +81,8 @@ export function Metrics({data}:{data:Comparison}) {
         <details data-testid={'stats-'+key}><summary>{t('统计依据','Statistics')}</summary>
           {key==='l1'&&<>
             <p>{t('全数通过的配对用例','Cases passing every trial')} · {test.discordant} {t('对不一致','discordant pairs')}</p>
-            <p>Wilson 95% · {t('基线','Baseline')} {percent(a.summary.l1?.low)} … {percent(a.summary.l1?.high)}</p>
-            <p>Wilson 95% · {t('候选','Candidate')} {percent(b.summary.l1?.low)} … {percent(b.summary.l1?.high)}</p>
+            <p>Wilson 95% · {t('基线','Baseline')} {percent(left.l1?.low)} … {percent(left.l1?.high)}</p>
+            <p>Wilson 95% · {t('候选','Candidate')} {percent(right.l1?.low)} … {percent(right.l1?.high)}</p>
           </>}
           {key==='passAtK'&&<p>{t('抽取 k 次至少一次通过的概率。','Chance of at least one pass in k draws.')}</p>}
           {key==='passHatK'&&<p>{t('抽取 k 次全部通过的概率。','Chance of passing all k draws.')}</p>}

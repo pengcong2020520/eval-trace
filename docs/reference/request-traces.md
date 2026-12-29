@@ -92,6 +92,8 @@ For an integration, get `evaluation.evidenceHash` from the trace and send `{"evi
 
 Retries return the same receipt. An existing external vote or a different profile cannot be replaced. A missing delivery, stale binding, invalid vote or changed model leaves the layer unscored. Each captured vote is diagnostic evidence only. A separate blind review and calibration are needed for claims about judge accuracy.
 
+If a request judge later rejects an answer the producer marked as passed, open the retest conversation to compare the original claim with the quoted evidence. The disputed attempt becomes unknown. A case verified by that attempt returns to **Inconclusive** in both the list and the detail view. The original reviews stay intact. A complete passing panel on a newer revision can verify the case again. A session score alone cannot change a request verdict.
+
 ## Run an independent trial plan
 
 Use the [trial runner](../../app/eval/trial-runner.mjs) when you can run your agent again. Configure local scoring first. From a trusted Node integration, pass your in-memory administrator session, fixed inputs and a function that opens an isolated agent session.

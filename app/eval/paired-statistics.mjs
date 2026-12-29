@@ -94,11 +94,24 @@ export function summarizeCases(rows,k) {
     const result=representative.result;
     const total=aggregate ? result.total ?? 1 : trials.length;
     const successes=aggregate ? result.successes ?? representative.passed : trials.reduce((sum,t)=>sum+t.passed,0);
-    const complete=Number.isSafeInteger(successes) && successes>=0 && successes<=total &&
-      (!aggregate || total===1 || Number.isSafeInteger(result.successes));
+    const reasons=new Set(trials.flatMap(t=>t.result.reasons??[]));
+    const distinct=key=>new Set(trials.map(t=>t.result[key]??null));
+    const inputs=distinct('inputHash'),bindings=distinct('inputBindingSha256');
+    if (inputs.has(null)||bindings.size>1&&bindings.has(null)) reasons.add('INPUT_UNVERIFIED');
+    if (distinct('inputType').size>1||inputs.size>1&&!inputs.has(null)||bindings.size>1&&!bindings.has(null)) reasons.add('INPUT_CONFLICT');
+    if (distinct('revisionHash').size>1) reasons.add('INPUT_CONFLICT');
+    if (distinct('scoringHash').size>1) reasons.add('SCORING_CONFLICT');
+    const planned=result.planned??null;
+    if (planned!==null&&planned!==total || distinct('planned').size>1) reasons.add('TRIAL_COUNT_MISMATCH');
+    if (!Number.isSafeInteger(total)||total<=0||!Number.isSafeInteger(successes)||successes<0||successes>total||
+        trials.some(t=>![0,1].includes(t.passed))||aggregate&&total>1&&!Number.isSafeInteger(result.successes))
+      reasons.add('OUTCOME_UNVERIFIED');
+    const complete=!reasons.size;
     const currency=trials.every(t=>t.costCurrency===representative.costCurrency)?representative.costCurrency:null;
     return {
-      id,title:result.title ?? id,traceId:representative.traceId,inputHash:result.inputHash ?? null,
+      id,title:result.title ?? id,traceId:representative.traceId,inputHash:result.inputHash ?? null,inputType:result.inputType,
+      inputBindingSha256:result.inputBindingSha256??null,scoringHash:result.scoringHash??null,planned,reasons:[...reasons],
+      revisionHash:result.revisionHash??null,
       successes:complete ? successes : null,total,passed:complete ? successes===total : null,
       passRate:complete ? successes/total : null, interval:complete ? wilson(successes,total) : null,
       ...(complete?sampleRates(successes,total,k):{passAtK:null,passHatK:null}),
@@ -111,12 +124,13 @@ export function summarizeCases(rows,k) {
 }
 
 export function runMetrics(rows,k) {
-  const cases=summarizeCases(rows,k);
+  const all=summarizeCases(rows,k);
+  const cases=all.filter(c=>c.passed!==null);
   const total=cases.reduce((sum,c)=>sum+c.total,0);
   const passed=known(cases.map(c=>c.successes), values=>values.reduce((a,b)=>a+b,0));
   const currencies=new Set(cases.map(c=>c.currency));
   const currency=currencies.size===1 ? cases[0].currency : null;
-  return { samples:total, cases:cases.length, passed, k,
+  return { samples:all.reduce((sum,c)=>sum+c.total,0), cases:all.length,validSamples:total,validCases:cases.length,passed,k,
     l1:passed===null ? null : wilson(passed,total),
     passAtK:known(cases.map(c=>c.passAtK)), passHatK:known(cases.map(c=>c.passHatK)),
     p95Ms:known(cases.map(c=>c.elapsedMs), values=>values.sort((a,b)=>a-b)[Math.ceil(0.95*values.length)-1]),
@@ -127,10 +141,21 @@ export function compareCases(left,right) {
   const before = new Map(left.map(row=>[row.id,row])),after = new Map(right.map(row=>[row.id,row]));
   const cases = [...new Set([...before.keys(),...after.keys()])].map(id=>{
     const a=before.get(id),b=after.get(id);
-    const aligned=a && b && (!a.inputHash || !b.inputHash || a.inputHash===b.inputHash);
-    const bucket=!a?'candidateOnly':!b?'baselineOnly':!aligned?'inputChanged':
-      a.passed==null||b.passed==null?'unknown':a.passed ? (b.passed?'passing':'regressed') : (b.passed?'fixed':'stillFailing');
-    return { id,bucket,before:a??null,after:b??null,paired:Boolean(aligned && a.passed!=null && b.passed!=null),
+    const reasons=new Set([...(a?.reasons??[]),...(b?.reasons??[])]);
+    if (!a||!b) reasons.add('UNPAIRED_ITEMS_EXCLUDED');
+    else {
+      if (!a.inputHash||!b.inputHash) reasons.add('INPUT_UNVERIFIED');
+      else if (a.inputHash!==b.inputHash||a.inputType!==b.inputType||a.revisionHash!==b.revisionHash) reasons.add('INPUT_CHANGED');
+      if (a.inputBindingSha256!==b.inputBindingSha256)
+        reasons.add(a.inputBindingSha256&&b.inputBindingSha256?'INPUT_CHANGED':'INPUT_UNVERIFIED');
+      if (a.scoringHash!==b.scoringHash) reasons.add('SCORING_CHANGED');
+      // An unqualified single verdict cannot stand in for repeated observations.
+      if ((a.planned??a.total)!==(b.planned??b.total)) reasons.add('REPEAT_COUNT_CHANGED');
+      if (!reasons.size&&(a.passed==null||b.passed==null)) reasons.add('OUTCOME_UNVERIFIED');
+    }
+    const bucket=!a?'candidateOnly':!b?'baselineOnly':reasons.has('INPUT_CHANGED')?'inputChanged':
+      reasons.size?'unknown':a.passed ? (b.passed?'passing':'regressed') : (b.passed?'fixed':'stillFailing');
+    return { id,bucket,before:a??null,after:b??null,paired:!reasons.size,reasons:[...reasons],
       highVariance:Boolean(a?.highVariance || b?.highVariance),disagreement:Boolean(a?.disagreement || b?.disagreement) };
   });
   const paired=cases.filter(c=>c.paired);

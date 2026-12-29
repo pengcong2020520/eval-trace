@@ -15,7 +15,7 @@ import {flagPanel} from './panel-replay.mjs';
 import {initIssues,issueFilter,issueKey} from './issues.mjs';
 import { initChecks,applyChecks,coverageTarget,deliveredAnswer,detectionRoute,screen } from './independent-checks.mjs';
 import { snapshot, view } from './review-material.mjs';
-import { syncRegression, compareIncoming, readRuns, reviewChanged } from './badcase-runs.mjs';
+import { syncRegression, compareIncoming, readRuns, reviewChanged, watchRetestVerdicts } from './badcase-runs.mjs';
 
 // Only sealed requests have immutable receipts, position and a validated
 // predecessor chain. Runtime triage and partial OTLP spans keep their own flow.
@@ -55,6 +55,7 @@ export function initializeCases(db,rate) {
         trace_id IN (SELECT source_id FROM badcase_runs WHERE candidate_id=old.trace_id);
     END;`);
     installReceipts(db);
+    watchRetestVerdicts(db);
     initChecks(db);
     initStudies(db);
     initRepairs(db);
@@ -349,8 +350,7 @@ function detail(db,id,user) {
     outputEffects:replay.rechecks.filter(r=>r.projection).map(r=>({id:r.id,spanId:r.projection.writerId,
       assemblyId:r.projection.assemblyId,status:r.projection.check.status,fixed:r.projection.check.fixed,
       sameText:r.projection.sameText,semantic:r.projection.sameText?r.status:null,admission:'diagnostic_only'}))};
-  // The stored gate tuples remain the producer's original claims. Project
-  // late evidence only into the detail response, never into triage inputs.
+  // Preserve the producer's original claims separately from late evidence.
   row.report.evaluation=requestEvaluation(db,t,{stability:diagnosis.stability,report:row.report});
   row.report.producerGate=row.report.gate;
   row.report.gate=row.report.evaluation.gates.map(g=>[g.layer,g.status]);

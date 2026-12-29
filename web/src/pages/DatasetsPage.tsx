@@ -143,7 +143,8 @@ export default function DatasetsPage() {
                   <span className="truncate quiet small">{messages(s.input).find(m=>m.role==='user')?.content||asText(s.input)}</span>
                 </button></td>
                 <td>{splitName(s.split,t)}</td>
-                <td><Verification status={s.tddStatus}/>{s.status==='reviewed'&&<Badge tone="teal">{t('经人工标注','Labeled')}</Badge>}</td>
+                <td><Verification status={s.tddStatus}/>{s.status==='reviewed'&&<Badge tone="teal">{t('经人工标注','Labeled')}</Badge>}
+                  {s.replayable===false&&<p className="small danger">{message('INPUT_NOT_REPLAYABLE',t)}</p>}</td>
                 <td>{s.sourceTraceId?<button className="link" onClick={()=>show(s)}>{t('来源链路','Source trace')}<ArrowUpRight size={13}/></button>:'—'}</td>
               </tr>)}</tbody>
             </table>

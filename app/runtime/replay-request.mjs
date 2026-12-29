@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
 import { loadWalkthrough } from '../eval/walkthrough.mjs';
+import { validHistory } from '../eval/conversation.mjs';
 
 export function variantRequestOptions(variant) {
   const skills = [...variant.requiredSkills];
@@ -37,6 +38,7 @@ function buildSkillReadTools(skills) {
 
 export async function buildReplayRequest({
   prompt,
+  history = [],
   step,
   revision = '',
   attachments = [],
@@ -55,6 +57,7 @@ export async function buildReplayRequest({
   if (
     typeof prompt !== 'string' ||
     !prompt.trim() ||
+    !validHistory(history) ||
     typeof normalizedStep !== 'string' ||
     !validSteps.includes(normalizedStep) ||
     typeof revision !== 'string' ||
@@ -79,7 +82,9 @@ export async function buildReplayRequest({
     model: 'handwritten-protocol-fixture',
     stream: true,
     instructions: resolvedInstructions,
-    input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: prompt }] }],
+    input: [...history,{role:'user',content:prompt}].map(({role,content})=>({
+      type:'message',role,content:[{type:role==='assistant'?'output_text':'input_text',text:content}],
+    })),
     workflow: { step: normalizedStep, revision },
     references,
     tools: buildSkillReadTools(resolvedSkills),

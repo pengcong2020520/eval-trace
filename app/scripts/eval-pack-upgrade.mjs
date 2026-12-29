@@ -14,6 +14,7 @@ import { createBinaryJudge } from '../eval/judge.mjs';
 import { validateRubric, validateCalibrationArtifact } from '../eval/calibration.mjs';
 import { digest, finite, fail } from '../eval/validation.mjs';
 import { parseJsonOrJsonlText } from './eval-calibrate.mjs';
+import { requireCandidateRule } from '../eval/dataset.mjs';
 import { saveReport } from '../core/cli-store.mjs';
 
 function nativePricing() {
@@ -49,19 +50,19 @@ async function runPack(directory, dataset, { providerName, repeat, timeoutMs }) 
   }
 }
 
-async function optionalL2(baseline, candidate, dataset, { calibrationFile, rubricFile }) {
+async function optionalL2(baseline, candidate, dataset, { calibrationFile, rubricFile, judgeEnv: env = process.env, judgeFetch }) {
   if (!calibrationFile && !rubricFile) return { available: false, reasonCodes: ['L2_NOT_CONFIGURED'] };
   if (!calibrationFile || !rubricFile) fail('L2_CONFIG_INCOMPLETE');
   const calibration = JSON.parse(await readFile(calibrationFile, 'utf8'));
   const rubric = validateRubric(JSON.parse(await readFile(rubricFile, 'utf8')));
-  const model = process.env.EVAL_JUDGE_MODEL || process.env.CODEX_MODEL;
-  const modelRevision = process.env.EVAL_JUDGE_MODEL_REVISION || model;
-  const revisionPolicy = process.env.EVAL_JUDGE_REVISION_POLICY || (process.env.EVAL_JUDGE_MODEL_REVISION ? 'response-revision' : 'declared-model');
-  const config = { baseUrl: process.env.EVAL_JUDGE_URL || process.env.AGENT_GATEWAY_URL,
-    apiKey: process.env.EVAL_JUDGE_API_KEY || process.env.AGENT_GATEWAY_KEY,
+  const model = env.EVAL_JUDGE_MODEL || env.CODEX_MODEL;
+  const modelRevision = env.EVAL_JUDGE_MODEL_REVISION || model;
+  const revisionPolicy = env.EVAL_JUDGE_REVISION_POLICY || (env.EVAL_JUDGE_MODEL_REVISION ? 'response-revision' : 'declared-model');
+  const config = { baseUrl: env.EVAL_JUDGE_URL || env.AGENT_GATEWAY_URL,
+    apiKey: env.EVAL_JUDGE_API_KEY || env.AGENT_GATEWAY_KEY,
     model, modelRevision, revisionPolicy };
   validateCalibrationArtifact(calibration, { ...config, rubric, requireLive: true });
-  const judge = createBinaryJudge(config);
+  const judge = createBinaryJudge(config, { fetchImpl: judgeFetch });
   const values = { baseline: [], candidate: [] };
   for (let index = 0; index < dataset.length; index++) {
     const input = dataset[index].input?.text || dataset[index].prompt;
@@ -78,30 +79,41 @@ async function optionalL2(baseline, candidate, dataset, { calibrationFile, rubri
     accuracy: Object.fromEntries(Object.entries(values).map(([name, rows]) => [name, roganGladen(rows.filter(Boolean).length / rows.length, calibration.tpr, calibration.tnr)])) };
 }
 
-function comparison(baseline, candidate, l2) {
+export async function comparePackReports(baseline, candidate, dataset, options = {}) {
+  const l2 = await optionalL2(baseline, candidate, dataset, options);
   const metrics = [baseline, candidate].map((report, index) => ({
     id: index ? 'candidate' : 'baseline', source: report.source, sampleCount: report.sampleCount,
-    accuracy: l2.available ? l2.accuracy[index ? 'candidate' : 'baseline'] : report.passed / report.sampleCount,
-    accuracyBasis: l2.available ? 'calibrated-binary-judge' : 'L1-assertion-pass-rate',
+    accuracy: l2.available ? l2.accuracy[index ? 'candidate' : 'baseline'] : null,
+    accuracyBasis: l2.available ? 'calibrated-binary-judge' : null,
     coverage: report.passed / report.sampleCount, passHatK: report.results.reduce((sum, row) => sum + row.passHatK, 0) / report.results.length,
     p95LatencyMs: report.p95LatencyMs, costPerValid: report.costPerValid, currency: report.currency,
     ...(l2.available ? { calibrationFingerprint: l2.calibrationSha256 } : {}),
   }));
-  const complete = metrics.every((row) => Number.isFinite(row.p95LatencyMs) && Number.isFinite(row.costPerValid) && row.currency);
-  const frontier = complete ? paretoFrontier(metrics) : null;
-  const [base, next] = frontier || metrics;
-  const reasons = [];
-  if (next.accuracy < base.accuracy) reasons.push('ACCURACY_REGRESSED');
-  if (next.coverage < base.coverage) reasons.push('L1_COVERAGE_REGRESSED');
-  if (next.passHatK < base.passHatK) reasons.push('PASS_HAT_K_REGRESSED');
-  if (!complete) reasons.push('FOUR_DIMENSION_COST_OR_LATENCY_MISSING');
-  else if (!checkRegression(next, base, { minAccuracy: 0, maxAccuracyDrop: 0 }).passed) reasons.push('PARETO_REGRESSION');
-  return { metrics, pareto: complete ? { available: true, candidates: frontier } : { available: false, reasonCodes: ['FOUR_DIMENSION_COST_OR_LATENCY_MISSING'] },
-    gate: { passed: !reasons.length, reasonCodes: reasons } };
+  const [base, next] = metrics;
+  const l1Reasons = [];
+  if (next.coverage < base.coverage) l1Reasons.push('L1_COVERAGE_REGRESSED');
+  if (next.passHatK < base.passHatK) l1Reasons.push('PASS_HAT_K_REGRESSED');
+
+  const missing = l2.available ? [] : [...l2.reasonCodes];
+  if (metrics.some(row => !Number.isFinite(row.p95LatencyMs) || !Number.isFinite(row.costPerValid) || !row.currency)) {
+    missing.push('FOUR_DIMENSION_COST_OR_LATENCY_MISSING');
+  }
+  const pareto = missing.length
+    ? { available: false, reasonCodes: missing }
+    : { available: true, candidates: paretoFrontier(metrics) };
+  const reasons = [...missing, ...l1Reasons];
+  if (l2.available && next.accuracy < base.accuracy) reasons.push('ACCURACY_REGRESSED');
+  if (pareto.available) {
+    const [baselineRow, candidateRow] = pareto.candidates;
+    if (!checkRegression(candidateRow, baselineRow, { minAccuracy: 0, maxAccuracyDrop: 0 }).passed) reasons.push('PARETO_REGRESSION');
+  }
+  return { l2, metrics, pareto,
+    l1Gate: { passed: !l1Reasons.length, reasonCodes: l1Reasons },
+    gate: { available: pareto.available, passed: !reasons.length, reasonCodes: reasons } };
 }
 
 export async function upgradePacks({ baselineDir, candidateDir, datasetFile, providerName = 'replay', repeat = 1,
-  saveDb = null,
+  saveDb = null, judgeEnv, judgeFetch,
   timeoutMs = 180000, output = 'artifacts/pack-upgrade.json', calibrationFile = null, rubricFile = null } = {}) {
   if (!['replay', 'native', 'external'].includes(providerName)) fail('EVAL_PROVIDER_INVALID');
   finite(repeat, 'repeat', { min: 1, max: 100, integer: true });
@@ -109,22 +121,43 @@ export async function upgradePacks({ baselineDir, candidateDir, datasetFile, pro
   if (!rawText.trim()) fail('EVAL_DATASET_EMPTY');
   const dataset = parseJsonOrJsonlText(rawText, 'dataset');
   if (!Array.isArray(dataset) || !dataset.length) fail('EVAL_DATASET_EMPTY');
+  dataset.forEach(row => requireCandidateRule(row,{live:providerName==='native' || !!calibrationFile || !!rubricFile}));
   const baseline = await runPack(baselineDir, dataset, { providerName, repeat, timeoutMs });
   const candidate = await runPack(candidateDir, dataset, { providerName, repeat, timeoutMs });
-  const l2 = await optionalL2(baseline, candidate, dataset, { calibrationFile, rubricFile });
-  const compared = comparison(baseline, candidate, l2);
+  const compared = await comparePackReports(baseline, candidate, dataset, { calibrationFile, rubricFile, judgeEnv, judgeFetch });
   const report = { schemaVersion: 1, kind: 'eval-pack-upgrade', provider: providerName,
-    datasetSha256: digest(dataset), repeat, k: repeat, baseline, candidate, l2, ...compared };
+    datasetSha256: digest(dataset), repeat, k: repeat, baseline, candidate, ...compared };
   if (saveDb) {
     const withInput=arm=>({...arm,results:arm.results.map((row,i)=>({...row,
       input:dataset[i].input ?? dataset[i].prompt,assertions:dataset[i].assertionSpec ?? dataset[i].l1Assertions}))});
     report.savedRuns=saveReport(saveDb,{...report,baseline:withInput(baseline),candidate:withInput(candidate)});
   }
-  const markdown = `# Agent Pack upgrade\n\n- Provider: ${providerName}\n- Cases: ${dataset.length}; repeats: ${repeat}; pass^${repeat} gate\n- L1: ${baseline.passed}/${baseline.sampleCount} → ${candidate.passed}/${candidate.sampleCount}\n- Pareto frontier: ${compared.pareto.available ? compared.pareto.candidates.filter((row) => row.isFrontier).map((row) => row.id).join(', ') : 'unavailable'}\n- Gate: ${compared.gate.passed ? 'passed' : `failed (${compared.gate.reasonCodes.join(', ')})`}\n`;
   await mkdir(path.dirname(output), { recursive: true });
   await writeFile(output, JSON.stringify(report, null, 2) + '\n');
-  await writeFile(output.replace(/\.json$/i, '') + '.md', markdown);
+  await writeFile(output.replace(/\.json$/i, '') + '.md', renderPackUpgradeMarkdown(report));
   return report;
+}
+
+export function renderPackUpgradeMarkdown({ provider, baseline, candidate, repeat, l1Gate, l2, pareto, gate }) {
+  return [
+    '# Agent Pack upgrade', '',
+    `- Provider: ${provider}`,
+    `- Cases: ${baseline.results.length}, repeats: ${repeat}`,
+    `- L1: ${baseline.passed}/${baseline.sampleCount} → ${candidate.passed}/${candidate.sampleCount}`,
+    `- L1 coverage and pass^${repeat} gate: ${l1Gate.passed ? 'passed' : 'failed'}`,
+    `- Calibrated L2 accuracy: ${l2.available ? `${l2.accuracy.baseline} → ${l2.accuracy.candidate}` : 'unavailable'}`,
+    `- Pareto frontier: ${pareto.available ? pareto.candidates.filter(row => row.isFrontier).map(row => row.id).join(', ') : 'unavailable'}`,
+    `- Four-dimensional gate: ${!gate.available ? 'unavailable' : gate.passed ? 'passed' : 'failed'}`,
+    ...(gate.passed ? [] : [`- Reasons: ${gate.reasonCodes.join(', ')}`]), '',
+  ].join('\n');
+}
+
+export function packUpgradeExitCode({ provider, gate, l1Gate }) {
+  if (gate.passed) return 0;
+  // Only a clean offline replay can finish without a four-dimensional verdict.
+  const diagnostic = provider === 'replay' && l1Gate.passed &&
+    gate.reasonCodes.length === 1 && gate.reasonCodes[0] === 'L2_NOT_CONFIGURED';
+  return diagnostic ? 0 : 1;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -141,7 +174,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       saveDb: values['save-db'],
       datasetFile: values.dataset, providerName: values.provider, repeat: Number(values.repeat),
       output: values.output, calibrationFile: values.calibration, rubricFile: values.rubric });
-    console.log(JSON.stringify({ gate: report.gate, pareto: report.pareto, output: values.output }, null, 2));
-    if (!report.gate.passed) process.exitCode = 1;
+    const { l1Gate, gate, pareto } = report;
+    console.log(JSON.stringify({ l1Gate, gate, pareto, output: values.output }, null, 2));
+    process.exitCode = packUpgradeExitCode(report);
   } catch (error) { console.error(error.code || error.message); process.exitCode = 1; }
 }

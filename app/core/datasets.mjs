@@ -5,6 +5,8 @@ import { evaluateL1Assertions } from '../eval/l1-assertions.mjs';
 import { verifyCaseRedGreen } from '../eval/tdd-verify.mjs';
 import { decode, isObject, json, paging, parse, reject, requireValue, textField } from './contracts.mjs';
 import { transaction } from './sql.mjs';
+import { replayInput, sourceExample } from './replay-input.mjs';
+import { reviewUndoMs } from './reviewed-regressions.mjs';
 
 const splits = ['regression','capability','train','dev','test'];
 const kinds = ['regression','capability','calibration','mixed'];
@@ -49,13 +51,14 @@ function dataset(db,id) {
   return { ...decode(row),versions };
 }
 
-function requireSource(db,traceId,spanId) {
+function requireSource(db,traceId,spanId,conversation) {
   if (!traceId) { requireValue(!spanId,'TRACE_REQUIRED'); return null; }
   requireValue(typeof traceId === 'string' && (!spanId || typeof spanId === 'string'),'INVALID_SOURCE');
-  const row = spanId ? db.prepare('SELECT * FROM spans WHERE trace_id=? AND span_id=?').get(traceId,spanId)
-    : db.prepare('SELECT * FROM traces WHERE trace_id=?').get(traceId);
+  if (conversation) return sourceExample(db,traceId,spanId,conversation);
+  const row = spanId ? db.prepare('SELECT 1 FROM spans WHERE trace_id=? AND span_id=?').get(traceId,spanId)
+    : db.prepare('SELECT 1 FROM traces WHERE trace_id=?').get(traceId);
   if (!row) reject(404,'SOURCE_NOT_FOUND');
-  return decode(row);
+  return row;
 }
 
 export function verifyItem(input) {
@@ -71,17 +74,17 @@ export function verifyItem(input) {
   });
 }
 
-function cleanItem(db,data,kind,fromTrace) {
+function cleanItem(db,data,kind,fromTrace,conversation) {
   requireValue(isObject(data),'INVALID_ITEM');
   const sourceTraceId = data.sourceTraceId ?? data.traceId ?? null, sourceSpanId = data.sourceSpanId ?? data.spanId ?? null;
-  const source = requireSource(db,sourceTraceId,sourceSpanId);
-  if (fromTrace && !source) reject(400,'TRACE_REQUIRED');
+  const example = requireSource(db,sourceTraceId,sourceSpanId,conversation);
+  if (fromTrace && !example) reject(400,'TRACE_REQUIRED');
   const itemKey = textField(data.itemKey ?? data.key ?? randomUUID(),160);
   const split = data.split ?? ({capability:'capability',calibration:'dev'})[kind] ?? 'regression';
   requireValue(splits.includes(split),'INVALID_SPLIT');
-  const input = data.input ?? data.prompt ?? source?.input;
+  const input = data.input ?? data.prompt ?? example?.input;
   requireValue(input != null && (typeof input !== 'string' || input.trim()) && Buffer.byteLength(json(input)) <= 131072,'INVALID_INPUT');
-  const expected = data.expected ?? (source ? { failedOutput:typeof source.output === 'string' ? source.output : json(source.output) } : null);
+  const expected = data.expected ?? (example ? {failedOutput:example.failedOutput} : null);
   const tags = data.tags ?? [];
   requireValue(Array.isArray(tags) && tags.length <= 32 && tags.every(t => typeof t === 'string' && t.length <= 120),'INVALID_TAGS');
   const assertions = data.assertions ?? data.assertionSpec ?? data.l1Assertions ?? {};
@@ -104,8 +107,10 @@ function values(item) {
     json(item.assertions),item.sourceTraceId,item.sourceSpanId,item.tddStatus,item.status];
 }
 
-export function saveItem(db,ds,body,{ previous=null, fromTrace=false, reviewed=false }={}) {
-  const item = cleanItem(db,previous ? { ...previous,...body } : body,ds.kind,fromTrace);
+const present=item=>({...item,replayable:!!replayInput(item.input)});
+
+export function saveItem(db,ds,body,{ previous=null, fromTrace=false, reviewed=false, conversation }={}) {
+  const item = cleanItem(db,previous ? { ...previous,...body } : body,ds.kind,fromTrace,conversation);
   const id = previous?.id ?? randomUUID(), now = Date.now();
   if (reviewed) item.status='reviewed';
   const conflicting = db.prepare('SELECT id FROM dataset_items WHERE dataset_id=? AND item_key=? AND version_id IS NULL').get(ds.id,item.itemKey);
@@ -115,7 +120,7 @@ export function saveItem(db,ds,body,{ previous=null, fromTrace=false, reviewed=f
       source_trace_id=?,source_span_id=?,tdd_status=?,status=? WHERE id=? AND version_id IS NULL`).run(...values(item),id);
   } else db.prepare(insert).run(id,ds.id,null,...values(item),now);
   db.prepare('UPDATE datasets SET updated_ms=? WHERE id=?').run(now,ds.id);
-  return decode(db.prepare('SELECT * FROM dataset_items WHERE id=?').get(id));
+  return present(decode(db.prepare('SELECT * FROM dataset_items WHERE id=?').get(id)));
 }
 
 function protectUndo(db,datasetId,itemId=null) {
@@ -123,8 +128,9 @@ function protectUndo(db,datasetId,itemId=null) {
     ON d.id=json_extract(i.expected_json,'$.decisionId')
     WHERE i.dataset_id=? AND i.version_id IS NULL AND (i.id=? OR ? IS NULL)
     AND i.status='reviewed' AND d.status='confirmed' AND max(d.updated_ms,coalesce(
-      (SELECT s.updated_ms FROM review_decisions s WHERE s.id=json_extract(d.data_json,'$.approvedBy')),0))>? LIMIT 1`)
-    .get(datasetId,itemId,itemId,Date.now()-5000);
+      (SELECT max(s.updated_ms) FROM review_decisions s WHERE s.queue_id=d.queue_id
+        AND s.role='independent' AND s.status='confirmed'),0))>? LIMIT 1`)
+    .get(datasetId,itemId,itemId,Date.now()-reviewUndoMs);
   if (active) reject(409,'REVIEW_UNDO_PENDING');
 }
 
@@ -162,11 +168,11 @@ function listItems(db,ds,params,all=false,version=null) {
   if (params.get('q')) { filter += " AND (instr(item_key,?)>0 OR instr(input_json,?)>0)"; args.push(params.get('q'),params.get('q')); }
   const total = db.prepare('SELECT count(*) AS n'+filter).get(...args).n;
   const { limit,offset } = all ? {limit:total,offset:0} : paging(params);
-  const items = db.prepare('SELECT *'+filter+' ORDER BY item_key LIMIT ? OFFSET ?').all(...args,limit,offset).map(decode);
+  const items = db.prepare('SELECT *'+filter+' ORDER BY item_key LIMIT ? OFFSET ?').all(...args,limit,offset).map(decode).map(present);
   return { items,total,limit,offset };
 }
 
-export async function datasetRoute({ db,user,url,route,read,redactor,platform }) {
+export async function datasetRoute({ db,user,url,route,read,redactor,platform,conversation }) {
   const params = url.searchParams, parts = url.pathname.split('/').slice(4);
   const [id,resource,sub,action] = parts;
   const method = route.split(' ')[0];
@@ -208,7 +214,7 @@ export async function datasetRoute({ db,user,url,route,read,redactor,platform })
   if (resource==='items' && !sub && method==='GET') return listItems(db,ds,params);
   if (resource==='items' && sub==='verify' && method==='POST') return verifyItem(body);
   if (resource==='items' && method==='POST' && (!sub || sub==='from-trace')) {
-    return transaction(db,()=>saveItem(db,ds,body,{fromTrace:sub==='from-trace'}));
+    return transaction(db,()=>saveItem(db,ds,body,{fromTrace:sub==='from-trace',conversation}));
   }
   if (method==='POST' && (resource==='import' || (resource==='items' && sub==='import'))) {
     let rows = body.items;
@@ -219,17 +225,17 @@ export async function datasetRoute({ db,user,url,route,read,redactor,platform })
       } catch { reject(400,'INVALID_IMPORT'); }
     }
     requireValue(Array.isArray(rows) && rows.length && rows.length<=1000,'INVALID_IMPORT');
-    return transaction(db,()=>({items:rows.map(row=>saveItem(db,ds,redactor.object(row)))}));
+    return transaction(db,()=>({items:rows.map(row=>saveItem(db,ds,redactor.object(row),{conversation}))}));
   }
   if (resource==='items' && (method==='DELETE' || method==='PATCH' || (sub && method==='GET'))) {
     const itemId = textField(sub ?? body.id ?? params.get('id'));
     const previous = decode(db.prepare('SELECT * FROM dataset_items WHERE dataset_id=? AND id=?').get(id,itemId));
     if (!previous) reject(404,'ITEM_NOT_FOUND');
-    if (method==='GET') return previous;
+    if (method==='GET') return present(previous);
     if (previous.versionId) reject(409,'VERSION_FROZEN');
     return transaction(db,()=>{
       protectUndo(db,ds.id,itemId);
-      if (method==='PATCH') return saveItem(db,ds,body,{previous,
+      if (method==='PATCH') return saveItem(db,ds,body,{previous,conversation,
         reviewed:previous.status==='reviewed' && Object.keys(body).every(k=>['split','id','tags'].includes(k))});
       db.prepare('DELETE FROM dataset_items WHERE id=?').run(itemId);
       db.prepare('UPDATE datasets SET updated_ms=? WHERE id=?').run(Date.now(),id);
