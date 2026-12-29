@@ -244,7 +244,9 @@ test('missing repeats are excluded from comparison cards and remain inspectable 
   await expect(dialog).toContainText('Recorded trials differ from the plan');
   await expect(dialog.getByText('Unscored',{exact:true})).toBeVisible();
   await expect(dialog).toContainText('No answers recorded for comparison.');
-  await expect(dialog).not.toContainText('null');
+  // The collapsed evidence panel retains the submitted JSON for diagnostics.
+  await expect(dialog).not.toContainText('null',{useInnerText:true});
+  await expect(dialog.locator('details[open]')).toHaveCount(0);
   await expect(button(dialog,'Queue blind pair')).toHaveCount(0);
   await dialog.getByLabel('Trial',{exact:true}).selectOption('1');
   await expect(dialog).toContainText('Missing trial');
